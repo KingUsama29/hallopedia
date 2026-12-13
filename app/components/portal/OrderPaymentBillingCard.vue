@@ -125,7 +125,7 @@ function handleConfirmCancel() {
         <div class="text-[9px] font-bold tracking-[1.4px] text-[#525252] uppercase">SISA TAGIHAN</div>
         <div
           class="mt-1 truncate text-[clamp(15px,2vw,17px)] font-black tabular-nums"
-          :class="order.paymentSummary.remainingIdr > 0 && order.status !== 'CANCELLED' ? 'text-[#ed3541]' : 'text-[#0b0b0b]'"
+          :class="order.paymentSummary.remainingIdr > 0 && order.status !== 'CANCELLED' ? 'text-[#b81d28]' : 'text-[#0b0b0b]'"
         >
           {{ formatIdr(order.status === 'CANCELLED' ? 0 : order.paymentSummary.remainingIdr) }}
         </div>
@@ -155,7 +155,7 @@ function handleConfirmCancel() {
       >
         <div class="min-w-0">
           <div class="flex items-center gap-2">
-            <span class="text-[10px] font-black tracking-[1.2px] text-[#ed3541] tabular-nums">{{ item.stepNumber }}</span>
+            <span class="text-[10px] font-black tracking-[1.2px] text-[#b81d28] tabular-nums">{{ item.stepNumber }}</span>
             <span class="font-bold text-[#0b0b0b]">{{ item.title }}</span>
           </div>
           <div class="mt-0.5 text-[11px] text-[#525252]">{{ item.detailLabel }}</div>
@@ -169,7 +169,7 @@ function handleConfirmCancel() {
               item.state === 'DONE'
                 ? 'bg-[#0b0b0b] text-white'
                 : item.state === 'ACTIVE'
-                  ? 'bg-[#ed3541] text-white'
+                  ? 'bg-[#c81e2b] text-white'
                   : 'border border-black/15 bg-[#f6f5f2] text-[#525252]'
             "
           >
@@ -191,7 +191,7 @@ function handleConfirmCancel() {
       </div>
       <button
         type="button"
-        class="min-h-[44px] cursor-pointer bg-[#ed3541] px-5 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
+        class="min-h-[44px] cursor-pointer bg-[#c81e2b] px-5 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
         @click="emit('openPayment')"
       >
         {{ order.paymentSummary.paidIdr > 0 ? `LUNASI SISA DP (${formatIdr(order.paymentSummary.remainingIdr)}) →` : 'BAYAR SEKARANG →' }}
@@ -217,7 +217,7 @@ function handleConfirmCancel() {
         </button>
         <button
           type="button"
-          class="min-h-[44px] cursor-pointer border border-[#ed3541] bg-white px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-[#ed3541] uppercase transition-colors hover:bg-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+          class="min-h-[44px] cursor-pointer border border-[#c81e2b] bg-white px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-[#b81d28] uppercase transition-colors hover:bg-[#c81e2b] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
           @click="handleInvoiceAction('SETTLE')"
         >
           TANDAI INVOICE LUNAS
@@ -256,7 +256,7 @@ function handleConfirmCancel() {
         <div class="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
-            class="min-h-[44px] cursor-pointer bg-[#ed3541] px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
+            class="min-h-[44px] cursor-pointer bg-[#c81e2b] px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
             @click="handleConfirmCancel"
           >
             KONFIRMASI BATALKAN

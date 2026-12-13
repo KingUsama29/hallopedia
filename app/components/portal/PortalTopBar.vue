@@ -77,7 +77,7 @@ async function handleLogout() {
           </NuxtLink>
           <NuxtLink
             to="/register"
-            class="inline-flex min-h-[40px] shrink-0 items-center whitespace-nowrap border border-[#ed3541] bg-[#ed3541] px-3 py-1.5 text-[10px] font-bold tracking-[1.2px] text-white uppercase no-underline transition-colors hover:bg-[#ff4754] sm:px-3.5 sm:tracking-[1.3px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
+            class="inline-flex min-h-[40px] shrink-0 items-center whitespace-nowrap border border-[#c81e2b] bg-[#c81e2b] px-3 py-1.5 text-[10px] font-bold tracking-[1.2px] text-white uppercase no-underline transition-colors hover:bg-[#ed3541] sm:px-3.5 sm:tracking-[1.3px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
           >
             DAFTAR AKUN
           </NuxtLink>

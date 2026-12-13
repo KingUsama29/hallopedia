@@ -1,17 +1,18 @@
 import {
   CATALOG_PACKAGES,
   MEDIA_ACCOUNTS,
-  isValidConfiguredOrderDraft,
-  normalizeOrderDraft,
+  isValidOrderNotaDraft,
+  normalizeNotaDraft,
   type CatalogPackage,
-  type ConfiguredOrderDraft,
   type MediaAccount,
+  type OrderNotaDraft,
 } from '~/data/catalog'
 
-const STORAGE_KEY = 'hallopedia:order-draft:v1'
+const STORAGE_KEY = 'hallopedia:order-draft:v2'
+const LEGACY_STORAGE_KEY = 'hallopedia:order-draft:v1'
 
 export function useOrderDraft() {
-  const orderDraft = useState<ConfiguredOrderDraft | null>(
+  const orderDraft = useState<OrderNotaDraft | null>(
     'hallopedia:order-draft',
     () => null,
   )
@@ -22,39 +23,38 @@ export function useOrderDraft() {
   ) {
     if (!import.meta.client) return
     try {
+      window.sessionStorage.removeItem(LEGACY_STORAGE_KEY)
       const raw = window.sessionStorage.getItem(STORAGE_KEY)
       if (!raw) return
       const parsed: unknown = JSON.parse(raw)
-      if (!isValidConfiguredOrderDraft(parsed, activeAccounts, activePackages)) {
+      if (!isValidOrderNotaDraft(parsed, activeAccounts, activePackages)) {
         window.sessionStorage.removeItem(STORAGE_KEY)
+        orderDraft.value = null
         return
       }
-      orderDraft.value = normalizeOrderDraft(
-        parsed,
-        activeAccounts,
-        activePackages,
-      )
+      orderDraft.value = normalizeNotaDraft(parsed, activeAccounts, activePackages)
     } catch {
       window.sessionStorage.removeItem(STORAGE_KEY)
+      orderDraft.value = null
     }
   }
 
   function saveOrderDraft(
-    draft: ConfiguredOrderDraft,
+    draft: Pick<OrderNotaDraft, 'items' | 'paymentScheme'>,
     activeAccounts: readonly MediaAccount[] = MEDIA_ACCOUNTS,
     activePackages: readonly CatalogPackage[] = CATALOG_PACKAGES,
   ) {
-    const normalized = normalizeOrderDraft(
-      draft,
-      activeAccounts,
-      activePackages,
-    )
+    const normalized = normalizeNotaDraft(draft, activeAccounts, activePackages)
+    if (normalized.items.length === 0 || normalized.totalPriceIdr <= 0) {
+      clearOrderDraft()
+      return
+    }
     orderDraft.value = normalized
     if (!import.meta.client) return
     try {
       window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(normalized))
     } catch {
-      // Ignore storage quota / privacy mode restrictions cleanly
+      // Abaikan batasan kuota/mode privasi secara aman
     }
   }
 
@@ -64,7 +64,7 @@ export function useOrderDraft() {
     try {
       window.sessionStorage.removeItem(STORAGE_KEY)
     } catch {
-      // Ignore storage access errors
+      // Abaikan error akses storage
     }
   }
 

@@ -125,7 +125,7 @@ async function handleInstallApp() {
           v-if="notificationPermission === 'default'"
           type="button"
           :disabled="isWorking"
-          class="min-h-[44px] cursor-pointer bg-[#ed3541] px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60"
+          class="min-h-[44px] cursor-pointer bg-[#c81e2b] px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60"
           @click="handleEnableNotifications"
         >
           AKTIFKAN NOTIFIKASI BROWSER

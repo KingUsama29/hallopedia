@@ -12,7 +12,7 @@ interface NavDestination {
   target: `#${string}`
 }
 
-const { accounts } = useCatalogData()
+const { sellableAccounts } = useCatalogData()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
 
 onMounted(() => {
@@ -29,7 +29,7 @@ const navDestinations = computed<readonly NavDestination[]>(() => [
   {
     number: '02',
     label: 'Katalog & Harga Iklan',
-    description: `Publikasi langsung, visit produksi & konfigurator ${accounts.value.length} akun`,
+    description: `Paket Hemat All In, Tarif Satuan (${sellableAccounts.value.length} akun) & Paket Visit + Talent`,
     target: '#katalog',
   },
   {
@@ -231,13 +231,13 @@ async function navigateToPortal(path: string) {
                 LAYANAN PERIKLANAN DIGITAL
               </div>
               <p class="mt-2 mb-4 text-[12px] leading-[1.6] text-[#ccc]">
-                Pilih paket publikasi langsung, kunjungan produksi, atau konfigurasi manual {{ accounts.length }} akun jaringan Kalimantan.
+                Pilih Paket Hemat All In, Tarif Satuan ({{ sellableAccounts.length }} akun Feed &amp; Story), atau Paket Visit + Talent dalam 1 nota checkout.
               </p>
               <a
                 href="#katalog"
-                class="flex w-full items-center justify-between bg-[#ed3541] px-5 py-3.5 text-[11px]
+                class="flex w-full items-center justify-between bg-[#c81e2b] px-5 py-3.5 text-[11px]
                   font-bold tracking-[1.4px] text-white uppercase no-underline transition-colors
-                  duration-200 hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2
+                  duration-200 hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2
                   focus-visible:outline-offset-2 focus-visible:outline-white max-[700px]:min-h-[44px]"
                 @click.prevent="navigateToSection('#katalog')"
               >

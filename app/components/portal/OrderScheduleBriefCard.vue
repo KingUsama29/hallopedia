@@ -4,14 +4,7 @@ import OrderBriefReadSummary from '~/components/portal/OrderBriefReadSummary.vue
 import OrderMaterialsEditor from '~/components/portal/OrderMaterialsEditor.vue'
 import WitaDateTimePicker from '~/components/portal/WitaDateTimePicker.vue'
 import { useOrderPortal } from '~/composables/useOrderPortal'
-import {
-  formatIndonesianFullDateTime,
-  getLocalTodayIsoDate,
-  sanitizeGoogleDriveOrHttpsUrl,
-  type OrderBriefSpec,
-  type OrderMaterialItem,
-  type OrderRecord,
-} from '~/data/orders'
+import { formatIndonesianFullDateTime, getLocalTodayIsoDate, sanitizeGoogleDriveOrHttpsUrl, type OrderBriefSpec, type OrderMaterialItem, type OrderRecord } from '~/data/orders'
 import { buildInitialBriefDraft, canSubmitOrderBrief } from '~/data/order-workspace'
 
 const props = defineProps<{
@@ -22,6 +15,9 @@ const { saveOrderBrief } = useOrderPortal()
 
 const todayIsoDate = computed(() => getLocalTodayIsoDate())
 const canSubmit = computed(() => canSubmitOrderBrief(props.order))
+const hasMixedDirectAndVisit = computed(
+  () => props.order.serviceType === 'VISIT_PRODUCTION' && Boolean(props.order.itemsSnapshot?.some((i) => i.itemKind !== 'VISIT_PACKAGE')),
+)
 
 const isEditing = ref(false)
 const draftBrief = ref<OrderBriefSpec>(buildInitialBriefDraft(props.order))
@@ -149,7 +145,7 @@ async function handleSubmitBrief() {
     <div class="border border-black/15 bg-white p-6">
       <div class="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-black/10 pb-3">
         <div>
-          <div class="text-[10px] font-bold tracking-[1.6px] text-[#ed3541] uppercase">
+          <div class="text-[10px] font-bold tracking-[1.6px] text-[#b81d28] uppercase">
             BRIEF KAMPANYE &amp; LAMPIRAN MATERI
           </div>
           <h2 class="mt-1.5 mb-0 text-[20px] font-extrabold tracking-[-0.03em] text-[#0b0b0b]">
@@ -286,6 +282,9 @@ async function handleSubmitBrief() {
         </template>
 
         <template v-else-if="draftBrief.serviceType === 'VISIT_PRODUCTION'">
+          <div v-if="hasMixedDirectAndVisit" class="border border-black/15 bg-[#f6f5f2] px-3.5 py-2.5 text-[12px] leading-[1.55] text-[#0b0b0b]">
+            <strong class="font-bold">Nota Gabungan Visit + Publikasi Langsung:</strong> Tuliskan caption &amp; jadwal tayang item Feed/Instastory pada kolom Poin Produksi di bawah, lalu lampirkan folder Google Drive materi di bagian lampiran.
+          </div>
           <div class="grid gap-4 sm:grid-cols-2">
             <div>
               <label for="brief-visit-location" class="mb-1.5 block text-[10px] font-bold tracking-[1.3px] text-[#525252] uppercase">
@@ -377,7 +376,7 @@ async function handleSubmitBrief() {
           <button
             type="submit"
             :disabled="!canSubmit"
-            class="flex min-h-[48px] flex-1 cursor-pointer items-center justify-between bg-[#ed3541] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ff4754] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
+            class="flex min-h-[48px] flex-1 cursor-pointer items-center justify-between bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
           >
             <span>{{ order.brief ? 'SIMPAN PERUBAHAN BRIEF & JADWAL' : 'KIRIM BRIEF & JADWAL SEKARANG' }}</span>
             <span aria-hidden="true">→</span>

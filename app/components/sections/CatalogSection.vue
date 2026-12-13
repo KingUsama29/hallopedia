@@ -2,174 +2,165 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import AllInPickerDrawer from '~/components/sections/catalog/AllInPickerDrawer.vue'
+import CatalogAlaCarteList from '~/components/sections/catalog/CatalogAlaCarteList.vue'
 import CatalogDraftBanner from '~/components/sections/catalog/CatalogDraftBanner.vue'
 import CatalogPackageCard from '~/components/sections/catalog/CatalogPackageCard.vue'
-import PackageConfiguratorDrawer from '~/components/sections/catalog/PackageConfiguratorDrawer.vue'
+import OrderNotaDrawer from '~/components/sections/catalog/OrderNotaDrawer.vue'
 import { useAssistantWidget } from '~/composables/useAssistantWidget'
 import { useCatalogData } from '~/composables/useCatalogData'
-import { useOrderDraft } from '~/composables/useOrderDraft'
-import {
-  REGIONAL_SCOPE_LABELS,
-  type CatalogPackage,
-  type ConfiguredOrderDraft,
-  type RegionalScope,
-  type ServiceType,
-} from '~/data/catalog'
+import { useNotaComposer } from '~/composables/useNotaComposer'
+import { formatIdr, type CatalogPackage, type DirectContentFormat, type PublicationStyle, type ResolvedNotaLineItem, type SmartSavingsSuggestion } from '~/data/catalog'
 
-type ServiceFilter = 'ALL' | ServiceType
-type ScopeFilter = 'ALL' | 'SINGLE' | RegionalScope
+type CatalogTab = 'ALL_IN' | 'ALA_CARTE' | 'VISIT'
 
 const catalogSection = ref<HTMLElement | null>(null)
-const activeServiceFilter = ref<ServiceFilter>('ALL')
-const activeScopeFilter = ref<ScopeFilter>('ALL')
-const isConfiguratorOpen = ref(false)
-const selectedPackage = ref<CatalogPackage | null>(null)
-const editingDraft = ref<ConfiguredOrderDraft | null>(null)
+const activeTab = ref<CatalogTab>('ALL_IN')
+const isNotaOpen = ref(false)
+const pickerState = ref<{ isOpen: boolean; pkg: CatalogPackage | null; initialIds: string[]; initialStyle: PublicationStyle; editingItemId: string | null; replaceItemIds: string[] }>({
+  isOpen: false, pkg: null, initialIds: [], initialStyle: 'SEPARATE', editingItemId: null, replaceItemIds: [],
+})
 
-const { catalogState, accounts: activeAccounts, packages: activePackages, regionGroups, loadCatalog } = useCatalogData()
-const { orderDraft: activeOrderDraft, hydrateOrderDraft, saveOrderDraft, clearOrderDraft } = useOrderDraft()
+const { catalogState, accounts: allAccounts, sellableAccounts, packages: activePackages, sellableRegionGroups, loadCatalog } = useCatalogData()
+const composer = useNotaComposer({ accounts: allAccounts, packages: activePackages })
 const { openWidget } = useAssistantWidget()
 const route = useRoute()
 const router = useRouter()
 
 let animationContext: { revert: () => void } | undefined
 
-const serviceFilters: { value: ServiceFilter; label: string }[] = [
-  { value: 'ALL', label: 'Semua' },
-  { value: 'DIRECT_POST', label: 'Publikasi Langsung' },
-  { value: 'VISIT_PRODUCTION', label: 'Kunjungan (Visit)' },
-]
-
-const scopeFilters = computed<{ value: ScopeFilter; label: string }[]>(() => {
-  const filters: { value: ScopeFilter; label: string }[] = [{ value: 'ALL', label: 'Semua Wilayah' }]
-  if (activePackages.value.some((pkg) => pkg.distributionMode === 'SINGLE_ACCOUNT')) {
-    filters.push({ value: 'SINGLE', label: '1 Akun' })
-  }
-  const seenCodes = new Set<string>()
-  for (const pkg of activePackages.value) {
-    if (seenCodes.has(pkg.regionalScope)) continue
-    seenCodes.add(pkg.regionalScope)
-    const rawLabel = pkg.regionalLabel || REGIONAL_SCOPE_LABELS[pkg.regionalScope] || pkg.regionalScope
-    filters.push({ value: pkg.regionalScope, label: rawLabel.replace(/^(Regional|Jaringan)\s+/i, '') })
-  }
-  return filters
-})
-
-watch(scopeFilters, (filters) => {
-  if (!filters.some((item) => item.value === activeScopeFilter.value)) activeScopeFilter.value = 'ALL'
-})
-
-const filteredPackages = computed(() =>
-  activePackages.value.filter((pkg) => {
-    const matchService = activeServiceFilter.value === 'ALL' || pkg.serviceType === activeServiceFilter.value
-    if (!matchService) return false
-    if (activeScopeFilter.value === 'ALL') return true
-    if (activeScopeFilter.value === 'SINGLE') return pkg.distributionMode === 'SINGLE_ACCOUNT'
-    return pkg.regionalScope === activeScopeFilter.value
-  }),
+const allInFeedPackages = computed(() =>
+  activePackages.value.filter((pkg) => pkg.pricingStrategy === 'PICK_N_BUNDLE' && pkg.contentFormat === 'FEED_REELS'),
+)
+const allInStoryPackages = computed(() =>
+  activePackages.value.filter((pkg) => pkg.pricingStrategy === 'PICK_N_BUNDLE' && pkg.contentFormat === 'INSTASTORY'),
+)
+const visitPackages = computed(() =>
+  activePackages.value.filter((pkg) => pkg.serviceType === 'VISIT_PRODUCTION'),
 )
 
-function openPackageConfigurator(pkg: CatalogPackage) {
-  selectedPackage.value = pkg
-  editingDraft.value = null
-  isConfiguratorOpen.value = true
+const catalogTabs = computed<{ value: CatalogTab; label: string; meta: string }[]>(() => [
+  { value: 'ALL_IN', label: 'Paket Hemat All In', meta: `${allInFeedPackages.value.length + allInStoryPackages.value.length} Paket` },
+  { value: 'ALA_CARTE', label: `Tarif Satuan (${sellableAccounts.value.length} Akun)`, meta: 'Feed & Story' },
+  { value: 'VISIT', label: 'Paket Visit + Talent', meta: `${visitPackages.value.length} Paket` },
+])
+
+function openAllInPicker(
+  pkg: CatalogPackage,
+  opts: { initialIds?: readonly string[]; initialStyle?: PublicationStyle; editingItemId?: string | null; replaceItemIds?: readonly string[] } = {},
+) {
+  pickerState.value = {
+    isOpen: true,
+    pkg,
+    initialIds: [...(opts.initialIds ?? [])],
+    initialStyle: opts.initialStyle ?? 'SEPARATE',
+    editingItemId: opts.editingItemId ?? null,
+    replaceItemIds: [...(opts.replaceItemIds ?? [])],
+  }
 }
 
-function openCustomConfigurator() {
-  selectedPackage.value = null
-  editingDraft.value = null
-  isConfiguratorOpen.value = true
+function handlePackageSelect(pkg: CatalogPackage) {
+  if (pkg.serviceType === 'VISIT_PRODUCTION') {
+    composer.toggleVisitPackage(pkg)
+    return
+  }
+  openAllInPicker(pkg)
 }
 
-function editActiveDraft() {
-  const draft = activeOrderDraft.value
-  if (!draft) return
-  selectedPackage.value =
-    activePackages.value.find(
-      (pkg) =>
-        (draft.sourcePackageId && pkg.id === draft.sourcePackageId) ||
-        (draft.sourcePackageSku && pkg.sku === draft.sourcePackageSku),
-    ) ?? null
-  editingDraft.value = draft
-  isConfiguratorOpen.value = true
+function handlePickerConfirm(payload: {
+  pkg: CatalogPackage
+  selectedAccountIds: string[]
+  publicationStyle: PublicationStyle
+  editingItemId?: string | null
+  replaceItemIds?: readonly string[]
+}) {
+  composer.upsertAllInBundle(payload)
+  pickerState.value.isOpen = false
+  isNotaOpen.value = true
 }
 
-function closeConfigurator() {
-  isConfiguratorOpen.value = false
+function handlePickerSwitchToAlaCarte(payload: { contentFormat: DirectContentFormat; selectedAccountIds: string[]; publicationStyle: PublicationStyle }) {
+  const removeIds = [
+    ...(pickerState.value.editingItemId ? [pickerState.value.editingItemId] : []),
+    ...pickerState.value.replaceItemIds,
+  ]
+  composer.replaceItemsWithAlaCarte({
+    contentFormat: payload.contentFormat,
+    selectedAccountIds: payload.selectedAccountIds,
+    publicationStyle: payload.publicationStyle,
+    removeItemIds: removeIds,
+  })
+  pickerState.value.isOpen = false
+  isNotaOpen.value = true
 }
 
-function handleOrderProceed(draft: ConfiguredOrderDraft) {
-  saveOrderDraft(draft, activeAccounts.value, activePackages.value)
-  editingDraft.value = null
-  isConfiguratorOpen.value = false
+function handleEditAllInLine(line: ResolvedNotaLineItem) {
+  const pkg = activePackages.value.find((p) => p.id === line.packageId)
+  if (!pkg) return
+  isNotaOpen.value = false
+  openAllInPicker(pkg, {
+    initialIds: line.accounts.map((a) => a.account.id),
+    initialStyle: line.publicationStyle ?? 'SEPARATE',
+    editingItemId: line.id,
+  })
 }
 
-async function handleOrderCheckout(draft: ConfiguredOrderDraft) {
-  saveOrderDraft(draft, activeAccounts.value, activePackages.value)
-  editingDraft.value = null
-  isConfiguratorOpen.value = false
+function handleApplySavings(suggestion: SmartSavingsSuggestion) {
+  if (suggestion.direction === 'UPGRADE_TO_ALL_IN' && suggestion.missingSlotsCount > 0) {
+    const pkg = activePackages.value.find((p) => p.id === suggestion.targetPackageId)
+    if (!pkg) return
+    const firstAffected = composer.items.value.find((item) => suggestion.affectedItemIds.includes(item.id))
+    const preservedStyle: PublicationStyle =
+      pkg.contentFormat === 'FEED_REELS' && firstAffected?.itemKind === 'A_LA_CARTE' ? firstAffected.publicationStyle : 'SEPARATE'
+    isNotaOpen.value = false
+    openAllInPicker(pkg, { initialIds: suggestion.currentAccountIds, initialStyle: preservedStyle, replaceItemIds: suggestion.affectedItemIds })
+    return
+  }
+  composer.applyDirectSavingsConversion(suggestion)
+}
+
+function handleCatalogTabKeydown(event: KeyboardEvent) {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  const order: CatalogTab[] = ['ALL_IN', 'ALA_CARTE', 'VISIT']
+  const nextIdx = (order.indexOf(activeTab.value) + (event.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length
+  activeTab.value = order[nextIdx]!
+  nextTick(() => document.getElementById(`catalog-tab-${activeTab.value}`)?.focus())
+}
+
+async function handleProceedCheckout() {
+  isNotaOpen.value = false
   await nextTick()
   await navigateTo('/checkout')
 }
 
-watch([filteredPackages, () => catalogState.value.status], async () => {
+watch([activeTab, () => catalogState.value.status], async () => {
   if (!import.meta.client) return
   await nextTick()
   ScrollTrigger.refresh()
 })
 
 onMounted(() => {
-  hydrateOrderDraft(activeAccounts.value, activePackages.value)
+  composer.hydrateOrderDraft(allAccounts.value, activePackages.value)
   const section = catalogSection.value
-  if (route.query.editDraft === '1' && activeOrderDraft.value) {
+  if (route.query.editDraft === '1' && composer.orderDraft.value) {
     section?.querySelector<HTMLElement>('#catalog-section-title')?.focus({ preventScroll: true })
-    editActiveDraft()
+    isNotaOpen.value = true
     const { editDraft: _removed, ...restQuery } = route.query
     void router.replace({ query: restQuery, hash: route.hash || '#katalog' })
   }
   if (!section || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
 
   gsap.registerPlugin(ScrollTrigger)
-
   animationContext = gsap.context(() => {
     const headerItems = gsap.utils.toArray<HTMLElement>('[data-catalog-reveal]', section)
     const rules = gsap.utils.toArray<HTMLElement>('[data-catalog-rule]', section)
-    const gridStage = section.querySelector<HTMLElement>('[data-catalog-grid-stage]')
-
-    const headerTl = gsap.timeline({
-      scrollTrigger: { trigger: section, start: 'top 82%', once: true },
-    })
-
+    const tl = gsap.timeline({ scrollTrigger: { trigger: section, start: 'top 82%', once: true } })
     if (rules.length) {
-      headerTl.from(rules, {
-        scaleX: 0,
-        transformOrigin: 'left center',
-        duration: 0.75,
-        ease: 'power4.out',
-        stagger: 0.08,
-        force3D: true,
-        clearProps: 'transform',
-      })
+      tl.from(rules, { scaleX: 0, transformOrigin: 'left center', duration: 0.7, ease: 'power4.out', stagger: 0.08, force3D: true, clearProps: 'transform' })
     }
-
     if (headerItems.length) {
-      headerTl.from(
-        headerItems,
-        { y: 20, opacity: 0, duration: 0.55, stagger: 0.06, ease: 'power3.out', force3D: true, clearProps: 'transform,opacity' },
-        '<0.05',
-      )
-    }
-
-    if (gridStage) {
-      gsap.from(gridStage, {
-        y: 20,
-        opacity: 0,
-        duration: 0.5,
-        ease: 'power3.out',
-        force3D: true,
-        clearProps: 'transform,opacity',
-        scrollTrigger: { trigger: gridStage, start: 'top 88%', once: true },
-      })
+      tl.from(headerItems, { y: 18, opacity: 0, duration: 0.5, stagger: 0.06, ease: 'power3.out', force3D: true, clearProps: 'transform,opacity' }, '<0.05')
     }
   }, section)
 })
@@ -191,12 +182,12 @@ onBeforeUnmount(() => {
       <div data-catalog-reveal class="flex flex-wrap items-center justify-between gap-4">
         <div class="flex items-center gap-[10px] text-[10px] tracking-[2px] text-[#525252] uppercase">
           <span class="h-[7px] w-[7px] rounded-full bg-[#ed3541]" aria-hidden="true"></span>
-          KATALOG &amp; HARGA PERIKLANAN
+          KATALOG &amp; HARGA RESMI HALLOPEDIA
         </div>
-        <span class="text-[10px] tracking-[2px] text-[#595959] uppercase">PENUH · DP · INVOICE</span>
+        <span class="text-[10px] tracking-[2px] text-[#595959] uppercase">PENUH · DP 50% · INVOICE</span>
       </div>
 
-      <!-- Display Header with Generous Whitespace -->
+      <!-- Display Header -->
       <div class="mt-[clamp(32px,5vw,64px)] grid gap-10 lg:grid-cols-[1.25fr_0.75fr] lg:items-end lg:gap-16">
         <h2
           id="catalog-section-title"
@@ -205,26 +196,26 @@ onBeforeUnmount(() => {
           class="text-[clamp(38px,5.4vw,84px)] font-extrabold leading-[0.9] tracking-[-0.055em] focus:outline-none"
         >
           Paket Iklan.<br />
-          <span class="text-[#ed3541]">Harga Transparan.</span>
+          <span class="text-[#ed3541]">Harga Resmi.</span>
         </h2>
 
-        <div data-catalog-reveal class="flex flex-col items-start gap-6 lg:max-w-[380px] lg:justify-self-end">
+        <div data-catalog-reveal class="flex flex-col items-start gap-5 lg:max-w-[400px] lg:justify-self-end">
           <p class="m-0 text-[14px] leading-[1.7] text-[#555]">
-            Pilih <strong>Publikasi Langsung</strong> atau <strong>Kunjungan Produksi</strong>.
-            Tersedia paket satuan, <strong>Collab (maks. 5 akun)</strong>, hingga <strong>Post Terpisah</strong> lintas Kalimantan.
+            Pilih <strong>Paket Hemat All In</strong>, <strong>Tarif Satuan ({{ sellableAccounts.length }} Akun Feed &amp; Story)</strong>,
+            atau <strong>Paket Visit + Talent</strong>. Gabungkan beberapa layanan dalam <strong>1 nota &amp; 1 kali checkout</strong>.
           </p>
           <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
             <button
               type="button"
-              class="group inline-flex cursor-pointer items-center gap-3 border-b border-[#0b0b0b] pb-1.5 text-[11px] font-bold tracking-[1.5px] text-[#0b0b0b] uppercase transition-colors duration-300 hover:border-[#ed3541] hover:text-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541] max-[700px]:min-h-[44px]"
-              @click="openCustomConfigurator"
+              class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 border-b border-[#0b0b0b] pb-1 text-[11px] font-bold tracking-[1.4px] text-[#0b0b0b] uppercase hover:border-[#ed3541] hover:text-[#ed3541]"
+              @click="isNotaOpen = true"
             >
-              <span>ATUR PAKET CUSTOM ({{ activeAccounts.length }} AKUN)</span>
-              <span class="transition-transform duration-300 group-hover:translate-x-1" aria-hidden="true">+</span>
+              <span>BUKA NOTA ({{ composer.itemCount.value }} ITEM)</span>
+              <span aria-hidden="true">→</span>
             </button>
             <button
               type="button"
-              class="inline-flex cursor-pointer items-center gap-2 border-b border-black/25 pb-1.5 text-[11px] font-semibold tracking-[1px] text-[#525252] uppercase transition-colors hover:border-[#ed3541] hover:text-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541] max-[700px]:min-h-[44px]"
+              class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 border-b border-black/25 pb-1 text-[11px] font-semibold tracking-[1px] text-[#525252] uppercase hover:border-[#ed3541] hover:text-[#ed3541]"
               @click="openWidget({ tab: 'AI_CHAT' })"
             >
               <span>BINGUNG PILIH? TANYA AI</span>
@@ -234,137 +225,163 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Active Order Draft Summary Banner -->
+      <!-- Active Order Nota Banner + Floating Bar -->
       <CatalogDraftBanner
-        v-if="activeOrderDraft"
-        :draft="activeOrderDraft"
-        @edit="editActiveDraft"
-        @clear="clearOrderDraft"
+        v-if="composer.orderDraft.value"
+        :draft="composer.orderDraft.value"
+        :accounts="allAccounts"
+        :packages="activePackages"
+        :savings-suggestions="composer.savingsSuggestions.value"
+        :show-floating-bar="!isNotaOpen && !pickerState.isOpen"
+        @open-nota="isNotaOpen = true"
+        @clear="composer.clearOrderDraft()"
       />
 
-      <!-- Clean Single-Line Editorial Filter Bar -->
-      <div data-catalog-rule class="mt-[clamp(44px,6vw,76px)] border-t border-black/15"></div>
+      <!-- 3-Tab Editorial Switcher -->
+      <div data-catalog-rule class="mt-[clamp(44px,6vw,72px)] border-t border-black/15"></div>
 
-      <div data-catalog-reveal class="flex flex-col gap-5 py-6 lg:flex-row lg:items-center lg:justify-between">
-        <div class="flex flex-wrap items-center gap-6" role="group" aria-label="Filter jenis layanan">
+      <div class="flex flex-wrap items-center justify-between gap-4 py-5">
+        <div
+          class="flex flex-wrap items-center gap-6"
+          role="tablist"
+          aria-label="Kategori katalog harga Hallopedia"
+          @keydown="handleCatalogTabKeydown"
+        >
           <button
-            v-for="filter in serviceFilters"
-            :key="filter.value"
+            v-for="tab in catalogTabs"
+            :id="`catalog-tab-${tab.value}`"
+            :key="tab.value"
             type="button"
-            class="cursor-pointer border-b-2 bg-transparent pb-1.5 text-[12px] font-semibold tracking-[0.5px] transition-colors duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541] max-[700px]:inline-flex max-[700px]:min-h-[44px] max-[700px]:items-center"
-            :class="activeServiceFilter === filter.value ? 'border-[#ed3541] text-[#0b0b0b]' : 'border-transparent text-[#555] hover:text-[#0b0b0b]'"
-            :aria-pressed="activeServiceFilter === filter.value"
-            @click="activeServiceFilter = filter.value"
+            role="tab"
+            :aria-selected="activeTab === tab.value"
+            :aria-controls="`catalog-panel-${tab.value}`"
+            :tabindex="activeTab === tab.value ? 0 : -1"
+            class="inline-flex min-h-[44px] cursor-pointer items-baseline gap-2 border-b-2 bg-transparent pb-1.5 text-[13px] font-bold tracking-[0.2px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541]"
+            :class="activeTab === tab.value ? 'border-[#ed3541] text-[#0b0b0b]' : 'border-transparent text-[#555] hover:text-[#0b0b0b]'"
+            @click="activeTab = tab.value"
           >
-            {{ filter.label }}
+            <span>{{ tab.label }}</span>
+            <span class="text-[10px] font-semibold tracking-[1px] text-[#525252] uppercase">{{ tab.meta }}</span>
           </button>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter wilayah">
-          <button
-            v-for="scope in scopeFilters"
-            :key="scope.value"
-            type="button"
-            class="cursor-pointer px-3 py-1.5 text-[11px] tracking-[0.6px] transition-colors duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-[700px]:inline-flex max-[700px]:min-h-[44px] max-[700px]:items-center"
-            :class="activeScopeFilter === scope.value ? 'bg-[#0b0b0b] font-semibold text-white' : 'bg-transparent text-[#525252] hover:text-[#0b0b0b]'"
-            :aria-pressed="activeScopeFilter === scope.value"
-            @click="activeScopeFilter = scope.value"
-          >
-            {{ scope.label }}
-          </button>
-        </div>
+        <button
+          v-if="composer.itemCount.value > 0"
+          type="button"
+          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 bg-[#0b0b0b] px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-white uppercase hover:bg-[#c81e2b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+          @click="isNotaOpen = true"
+        >
+          <span>NOTA: {{ composer.itemCount.value }} ITEM · {{ formatIdr(composer.totalPriceIdr.value) }}</span>
+          <span aria-hidden="true">→</span>
+        </button>
       </div>
 
       <div data-catalog-rule class="border-t border-black/15"></div>
 
-      <!-- Package Cards Grid Stage (Always mounted for reliable ScrollTrigger reveal) -->
-      <div data-catalog-grid-stage>
-        <!-- Async Loading Skeleton (Pure Tailwind Editorial) -->
-        <div
-          v-if="catalogState.status === 'loading'"
-          class="mt-[clamp(36px,5vw,60px)] grid gap-7 md:grid-cols-2 xl:grid-cols-3 lg:gap-8"
-          aria-busy="true"
-          aria-label="Memuat paket katalog iklan"
-        >
-          <div v-for="idx in 3" :key="idx" class="flex flex-col justify-between border border-black/15 bg-white p-7 max-[700px]:p-5">
-            <div>
-              <div class="flex items-center justify-between border-b border-black/10 pb-4">
-                <div class="h-3 w-20 bg-black/10"></div>
-                <div class="h-4 w-28 bg-black/10"></div>
-              </div>
-              <div class="mt-5 space-y-2.5">
-                <div class="h-3 w-28 bg-[#ed3541]/25"></div>
-                <div class="h-7 w-4/5 bg-black/15"></div>
-                <div class="h-4 w-full bg-black/10"></div>
-              </div>
-              <div class="mt-6 border-y border-black/10 py-4">
-                <div class="h-9 w-40 bg-black/15"></div>
-              </div>
+      <!-- Loading / Error / Tab Views -->
+      <div v-if="catalogState.status === 'loading'" class="mt-10 grid gap-7 md:grid-cols-3" aria-busy="true">
+        <div v-for="n in 3" :key="n" class="h-80 border border-black/15 bg-white p-7"></div>
+      </div>
+
+      <div v-else-if="catalogState.status === 'error'" role="alert" class="mt-10 border border-[#ed3541] bg-white p-8 text-center">
+        <p class="text-[14px] font-semibold text-[#0b0b0b]">{{ catalogState.message }}</p>
+        <button type="button" class="mt-4 min-h-[44px] cursor-pointer bg-[#0b0b0b] px-5 py-2.5 text-[11px] font-bold tracking-[1.3px] text-white uppercase hover:bg-[#ed3541]" @click="loadCatalog()">
+          MUAT ULANG KATALOG
+        </button>
+      </div>
+
+      <Transition
+        v-else
+        mode="out-in"
+        enter-active-class="transition-opacity duration-200 ease-out motion-reduce:transition-none"
+        enter-from-class="opacity-0" enter-to-class="opacity-100"
+        leave-active-class="transition-opacity duration-150 ease-in motion-reduce:transition-none"
+        leave-from-class="opacity-100" leave-to-class="opacity-0"
+      >
+        <div v-if="activeTab === 'ALL_IN'" id="catalog-panel-ALL_IN" key="ALL_IN" role="tabpanel" aria-labelledby="catalog-tab-ALL_IN" class="mt-10 space-y-12">
+          <div>
+            <div class="mb-5 flex flex-wrap items-baseline justify-between gap-2 border-b border-black/15 pb-3">
+              <h3 class="m-0 text-[13px] font-extrabold tracking-[1.6px] uppercase">PAKET HEMAT ALL IN — FEED ATAU REELS</h3>
+              <span class="text-[11px] text-[#525252]">Bebas pilih akun · Collab atau Post Sendiri</span>
             </div>
-            <div class="mt-7 h-11 w-full bg-black/15"></div>
+            <div class="grid gap-7 md:grid-cols-2 xl:grid-cols-3">
+              <CatalogPackageCard v-for="pkg in allInFeedPackages" :key="pkg.id" :pkg="pkg" :accounts="allAccounts" @select="handlePackageSelect" />
+            </div>
+          </div>
+
+          <div>
+            <div class="mb-5 flex flex-wrap items-baseline justify-between gap-2 border-b border-black/15 pb-3">
+              <h3 class="m-0 text-[13px] font-extrabold tracking-[1.6px] uppercase">PAKET HEMAT ALL IN — INSTASTORY</h3>
+              <span class="text-[11px] text-[#525252]">1x Posting Instastory 24 jam · Bebas pilih akun</span>
+            </div>
+            <div class="grid gap-7 md:grid-cols-2">
+              <CatalogPackageCard v-for="pkg in allInStoryPackages" :key="pkg.id" :pkg="pkg" :accounts="allAccounts" @select="handlePackageSelect" />
+            </div>
           </div>
         </div>
 
-        <!-- Async Error State -->
-        <div v-else-if="catalogState.status === 'error'" role="alert" class="mt-12 border border-[#ed3541] bg-white p-8 text-center">
-          <p class="text-[14px] font-semibold text-[#0b0b0b]">{{ catalogState.message }}</p>
-          <button
-            type="button"
-            class="mt-4 cursor-pointer border border-[#0b0b0b] bg-[#0b0b0b] px-5 py-2.5 text-[11px] font-semibold tracking-[1.2px] text-white uppercase transition-colors hover:border-[#ed3541] hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-[700px]:min-h-[44px]"
-            @click="loadCatalog()"
-          >
-            MUAT ULANG KATALOG
-          </button>
-        </div>
+        <CatalogAlaCarteList
+          v-else-if="activeTab === 'ALA_CARTE'"
+          id="catalog-panel-ALA_CARTE"
+          key="ALA_CARTE"
+          role="tabpanel"
+          aria-labelledby="catalog-tab-ALA_CARTE"
+          :accounts="sellableAccounts"
+          :region-groups="sellableRegionGroups"
+          :is-selected="composer.isAlaCarteSelected"
+          :savings-suggestions="composer.savingsSuggestions.value"
+          @toggle="composer.toggleAlaCarteAccount($event.accountId, $event.format)"
+          @apply-savings="handleApplySavings"
+        />
 
-        <!-- Package Grid -->
-        <TransitionGroup
-          v-else-if="filteredPackages.length"
-          tag="div"
-          data-catalog-grid
-          class="mt-[clamp(36px,5vw,60px)] grid gap-7 md:grid-cols-2 xl:grid-cols-3 lg:gap-8"
-          enter-active-class="transition-[opacity,transform] duration-300 ease-out motion-reduce:transition-none"
-          enter-from-class="opacity-0 translate-y-3"
-          enter-to-class="opacity-100 translate-y-0"
-          leave-active-class="transition-opacity duration-150 ease-in motion-reduce:transition-none"
-          leave-from-class="opacity-100"
-          leave-to-class="opacity-0"
-        >
-          <CatalogPackageCard
-            v-for="pkg in filteredPackages"
-            :key="pkg.id"
-            :pkg="pkg"
-            :accounts="activeAccounts"
-            @select="openPackageConfigurator"
-          />
-        </TransitionGroup>
-
-        <!-- Empty Filter State -->
-        <div v-else class="mt-12 border border-black/15 bg-white p-10 text-center">
-          <p class="text-[14px] text-[#555]">
-            Belum ada paket kurasi untuk filter ini. Anda dapat memilih akun secara bebas melalui konfigurator custom.
-          </p>
-          <button
-            type="button"
-            class="mt-4 cursor-pointer border border-[#0b0b0b] bg-[#0b0b0b] px-5 py-2.5 text-[11px] font-semibold tracking-[1.2px] text-white uppercase focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-[700px]:min-h-[44px]"
-            @click="openCustomConfigurator"
-          >
-            BUKA KONFIGURATOR CUSTOM +
-          </button>
+        <div v-else id="catalog-panel-VISIT" key="VISIT" role="tabpanel" aria-labelledby="catalog-tab-VISIT" class="mt-10">
+          <div class="mb-5 flex flex-wrap items-baseline justify-between gap-2 border-b border-black/15 pb-3">
+            <h3 class="m-0 text-[13px] font-extrabold tracking-[1.6px] uppercase">KUNJUNGAN PRODUKSI VIDEO WITH TALENT / MODEL</h3>
+            <span class="text-[11px] text-[#525252]">Produksi lapangan + distribusi 5 akun utama &amp; mirroring TikTok</span>
+          </div>
+          <div class="grid gap-7" :class="visitPackages.length > 1 ? 'md:grid-cols-2' : 'max-w-[780px]'">
+            <CatalogPackageCard
+              v-for="pkg in visitPackages"
+              :key="pkg.id"
+              :pkg="pkg"
+              :accounts="allAccounts"
+              :is-added="composer.hasVisitPackageInNota(pkg.id)"
+              @select="handlePackageSelect"
+            />
+          </div>
         </div>
-      </div>
+      </Transition>
     </div>
 
-    <!-- Modular Configurator Drawer -->
-    <PackageConfiguratorDrawer
-      :is-open="isConfiguratorOpen"
-      :accounts="activeAccounts"
-      :region-groups="regionGroups"
-      :source-package="selectedPackage"
-      :initial-draft="editingDraft"
-      @close="closeConfigurator"
-      @proceed="handleOrderProceed"
-      @checkout="handleOrderCheckout"
+    <AllInPickerDrawer
+      :is-open="pickerState.isOpen"
+      :pkg="pickerState.pkg"
+      :accounts="allAccounts"
+      :region-groups="sellableRegionGroups"
+      :initial-selected-ids="pickerState.initialIds"
+      :initial-publication-style="pickerState.initialStyle"
+      :editing-item-id="pickerState.editingItemId"
+      :replace-item-ids="pickerState.replaceItemIds"
+      @close="pickerState.isOpen = false"
+      @confirm="handlePickerConfirm"
+      @switch-to-ala-carte="handlePickerSwitchToAlaCarte"
+    />
+
+    <OrderNotaDrawer
+      :is-open="isNotaOpen"
+      :draft="composer.orderDraft.value"
+      :resolved-lines="composer.resolvedLines.value"
+      :savings-suggestions="composer.savingsSuggestions.value"
+      :payment-scheme="composer.paymentScheme.value"
+      @close="isNotaOpen = false"
+      @remove-item="composer.removeLineItem($event)"
+      @remove-ala-carte-account="composer.removeAccountFromAlaCarte($event.itemId, $event.accountId)"
+      @edit-all-in-item="handleEditAllInLine"
+      @set-publication-style="composer.setItemPublicationStyle($event.itemId, $event.style)"
+      @set-payment-scheme="composer.setPaymentScheme($event)"
+      @apply-savings="handleApplySavings"
+      @clear-all="composer.clearOrderDraft()"
+      @checkout="handleProceedCheckout"
     />
   </section>
 </template>

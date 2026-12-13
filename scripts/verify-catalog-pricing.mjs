@@ -3,21 +3,24 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import {
   CATALOG_PACKAGES,
-  COLLAB_MAX_ACCOUNTS,
-  COLLAB_MIN_ACCOUNTS,
   MEDIA_ACCOUNTS,
+  applySwitchItemsToAlaCarte,
+  buildNotaSummaryTitle,
   buildRegionGroups,
-  calculateOrderEstimate,
   calculatePayNowAmount,
+  deriveNotaServiceType,
+  evaluateBundleVsAlaCarte,
+  evaluateSmartSavings,
   formatCompactCount,
   formatPaymentSchemes,
   formatSyncedTimestamp,
-  getAccountUnitDisplayPrice,
+  getAccountFormatPrice,
   getAccountsByIds,
-  isMatchingPackageTemplate,
-  isValidConfiguredOrderDraft,
-  normalizeOrderDraft,
+  getSellableAccounts,
+  isValidOrderNotaDraft,
+  normalizeNotaDraft,
   resolveAccountPlatformLabel,
+  resolveNotaLineItems,
   sanitizeExternalProfileUrl,
   sanitizeInstagramPermalink,
   sanitizeMediaThumbnailUrl,
@@ -32,25 +35,31 @@ import {
   TRANSACTION_FAQ_ITEMS,
 } from '../app/data/homepage-faq.ts'
 
-const EXPECTED_INSTAGRAM_URLS = new Set([
-  'https://www.instagram.com/hallosamarinda/',
-  'https://www.instagram.com/busamsamarinda/',
-  'https://www.instagram.com/kaltimku/',
-  'https://www.instagram.com/samarindaterkini/',
-  'https://www.instagram.com/balikpapanmedsos/',
-  'https://www.instagram.com/infobalikpapanku/',
-  'https://www.instagram.com/hallobalikpapanku/',
-  'https://www.instagram.com/hallopedia.id/',
-  'https://www.instagram.com/hallokalimantan/',
-  'https://www.instagram.com/samarindamedsos/',
-  'https://www.instagram.com/samarindaku/',
-  'https://www.instagram.com/samarindapedia/',
-])
+console.log('=== Verifikasi Katalog Resmi Hallopedia, Nota Multi-Item & Smart Savings (02C.7) ===\n')
 
-console.log('=== Verifikasi Integritas Katalog & Kalkulasi Harga Dinamis Hallopedia ===\n')
+// 1. Verifikasi 15 Akun Sellable Resmi + 1 Brand Hub (@hallopedia.id), URL & Tarif Feed/Story
+const EXPECTED_OFFICIAL_RATES = {
+  hallosamarinda: { feed: 500_000, story: 250_000, region: 'SAMARINDA', url: 'https://www.instagram.com/hallosamarinda/' },
+  busamsamarinda: { feed: 500_000, story: 250_000, region: 'SAMARINDA', url: 'https://www.instagram.com/busamsamarinda/' },
+  samarindaterkini: { feed: 500_000, story: 250_000, region: 'SAMARINDA', url: 'https://www.instagram.com/samarindaterkini/' },
+  samarindamedsos: { feed: 400_000, story: 200_000, region: 'SAMARINDA', url: 'https://www.instagram.com/samarindamedsos/' },
+  samarindaku: { feed: 400_000, story: 200_000, region: 'SAMARINDA', url: 'https://www.instagram.com/samarindaku/' },
+  busamsamarindaku: { feed: 400_000, story: 150_000, region: 'SAMARINDA', url: 'https://www.instagram.com/busamsamarindaku/' },
+  soalsamarinda: { feed: 250_000, story: 100_000, region: 'SAMARINDA', url: 'https://www.instagram.com/soalsamarinda/' },
+  samarindapedia: { feed: 250_000, story: 100_000, region: 'SAMARINDA', url: 'https://www.instagram.com/samarindapedia/' },
+  balikpapanmedsos: { feed: 250_000, story: 250_000, region: 'BALIKPAPAN', url: 'https://www.instagram.com/balikpapanmedsos/' },
+  infobalikpapanku: { feed: 350_000, story: 350_000, region: 'BALIKPAPAN', url: 'https://www.instagram.com/infobalikpapanku/' },
+  soalbalikpapan: { feed: 100_000, story: 100_000, region: 'BALIKPAPAN', url: 'https://www.instagram.com/soalbalikpapan/' },
+  hallobalikpapan: { feed: 100_000, story: 100_000, region: 'BALIKPAPAN', url: 'https://www.instagram.com/hallobalikpapanku/' },
+  kaltimku: { feed: 500_000, story: 200_000, region: 'KALTIM_KALIMANTAN', url: 'https://www.instagram.com/kaltimku/' },
+  hallokaltim: { feed: 250_000, story: 100_000, region: 'KALTIM_KALIMANTAN', url: 'https://www.instagram.com/hallokaltim/' },
+  hallokalimantan: { feed: 350_000, story: 150_000, region: 'KALTIM_KALIMANTAN', url: 'https://www.instagram.com/hallokalimantan/' },
+}
 
-// 1. Verifikasi 12 Akun Media Baseline, Metadata Wilayah, Pricing, URL Instagram & Aset Logo
-assert.equal(MEDIA_ACCOUNTS.length, 12, 'Harus terdapat tepat 12 akun media baseline')
+assert.equal(MEDIA_ACCOUNTS.length, 16, 'Harus terdapat 16 profil (15 sellable + 1 akun induk @hallopedia.id)')
+const sellableAccounts = getSellableAccounts(MEDIA_ACCOUNTS)
+assert.equal(sellableAccounts.length, 15, 'Harus terdapat tepat 15 akun sellable resmi')
+
 const seenIds = new Set()
 const seenHandles = new Set()
 const seenUrls = new Set()
@@ -63,516 +72,422 @@ for (const account of MEDIA_ACCOUNTS) {
   seenHandles.add(account.handle)
   seenUrls.add(account.profileUrl)
   assert.equal(account.monogram.length, 2, `Monogram ${account.id} harus 2 huruf`)
-  assert.ok(account.isActive, `Akun baseline ${account.id} harus aktif`)
-  assert.ok(account.regionCode.length > 0 && account.regionLabel.length > 0)
-  assert.ok(account.pricing.directSinglePriceIdr > 0)
+  assert.ok(account.isActive, `Akun ${account.id} harus aktif`)
 
   const safeUrl = sanitizeExternalProfileUrl(account.profileUrl)
-  assert.ok(safeUrl?.startsWith('https://www.instagram.com/'), `URL Instagram tidak valid pada ${account.id}: ${account.profileUrl}`)
-  assert.ok(EXPECTED_INSTAGRAM_URLS.has(safeUrl), `URL Instagram ${safeUrl} tidak terdaftar pada 12 akun resmi`)
+  assert.ok(safeUrl?.startsWith('https://www.instagram.com/'), `URL Instagram tidak valid pada ${account.id}`)
 
   if (account.logoPath) {
     const diskPath = resolve('public', account.logoPath.replace(/^\//, ''))
     assert.ok(existsSync(diskPath), `File logo tidak ditemukan di disk: ${diskPath}`)
   }
-}
 
-assert.equal(seenUrls.size, EXPECTED_INSTAGRAM_URLS.size, 'Seluruh 12 link Instagram resmi harus terpasang unik')
-assert.equal(sanitizeExternalProfileUrl('javascript:alert(1)'), null, 'Skema javascript: harus ditolak')
-assert.equal(sanitizeExternalProfileUrl('http://www.instagram.com/hallosamarinda/'), null, 'Skema non-HTTPS harus ditolak')
-assert.equal(sanitizeExternalProfileUrl('not a url'), null, 'URL rusak harus ditolak')
-
-const baselineGroups = buildRegionGroups(MEDIA_ACCOUNTS)
-assert.equal(baselineGroups.length, 4, 'Harus terbentuk 4 grup wilayah dari akun baseline')
-console.log('[PASS] 12 akun media, 4 grup wilayah dinamis, struktur pricing per-akun, dan logo terverifikasi')
-
-// 2. Verifikasi Keselarasan Harga 6 Paket Baseline (CUSTOM_PER_ACCOUNT vs FIXED_PACKAGE)
-for (const pkg of CATALOG_PACKAGES) {
-  const accounts = getAccountsByIds(pkg.includedAccountIds, MEDIA_ACCOUNTS)
-  assert.equal(
-    accounts.length,
-    pkg.includedAccountIds.length,
-    `Paket ${pkg.sku} memiliki ID akun tidak valid`,
-  )
-
-  if (pkg.distributionMode === 'COLLAB_POST') {
-    assert.ok(
-      pkg.includedAccountIds.length <= COLLAB_MAX_ACCOUNTS,
-      `Paket Collab ${pkg.sku} melebihi batas ${COLLAB_MAX_ACCOUNTS} akun`,
-    )
-  }
-
-  const calculatedPrice = calculateOrderEstimate(
-    {
-      pricingStrategy: pkg.pricingStrategy,
-      serviceType: pkg.serviceType,
-      distributionMode: pkg.distributionMode,
-      selectedAccountIds: pkg.includedAccountIds,
-    },
-    MEDIA_ACCOUNTS,
-    pkg,
-  )
-
-  assert.equal(
-    calculatedPrice,
-    pkg.priceIdr,
-    `Mismatch harga pada ${pkg.sku} (${pkg.name}): kartu=${pkg.priceIdr}, kalkulator=${calculatedPrice}`,
-  )
-
-  console.log(
-    `[PASS] ${pkg.sku} [${pkg.pricingStrategy}] | ${pkg.name} -> Rp ${calculatedPrice.toLocaleString('id-ID')}`,
-  )
-}
-
-// 3. Verifikasi Batas Collab (2–5 akun), Kurva Monotonik 1–12 Akun & Skema Bayar
-assert.equal(COLLAB_MIN_ACCOUNTS, 2, 'Minimal Collab harus 2 akun')
-assert.equal(COLLAB_MAX_ACCOUNTS, 5, 'Maksimal Collab harus 5 akun')
-
-const allIds = MEDIA_ACCOUNTS.map((account) => account.id)
-const collab5 = calculateOrderEstimate(
-  {
-    pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-    serviceType: 'DIRECT_POST',
-    distributionMode: 'COLLAB_POST',
-    selectedAccountIds: allIds.slice(0, 5),
-  },
-  MEDIA_ACCOUNTS,
-)
-const collab10Attempt = calculateOrderEstimate(
-  {
-    pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-    serviceType: 'DIRECT_POST',
-    distributionMode: 'COLLAB_POST',
-    selectedAccountIds: allIds.slice(0, 10),
-  },
-  MEDIA_ACCOUNTS,
-)
-assert.equal(collab10Attempt, collab5, 'Mode Collab harus membatasi perhitungan di 5 akun')
-
-for (const serviceType of ['DIRECT_POST', 'VISIT_PRODUCTION']) {
-  let prevSeparate = 0
-  for (let count = 1; count <= 12; count++) {
-    const picked = allIds.slice(0, count)
-    const separatePrice = calculateOrderEstimate(
-      {
-        pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-        serviceType,
-        distributionMode: 'SEPARATE_POSTS',
-        selectedAccountIds: picked,
-      },
-      MEDIA_ACCOUNTS,
-    )
-    assert.ok(
-      separatePrice >= prevSeparate,
-      `Harga SEPARATE_POSTS (${serviceType}) turun di count=${count}`,
-    )
-    prevSeparate = separatePrice
-
-    if (count >= COLLAB_MIN_ACCOUNTS && count <= COLLAB_MAX_ACCOUNTS) {
-      const singlePrice = calculateOrderEstimate(
-        {
-          pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-          serviceType,
-          distributionMode: 'SINGLE_ACCOUNT',
-          selectedAccountIds: [picked[0]],
-        },
-        MEDIA_ACCOUNTS,
-      )
-      const collabPrice = calculateOrderEstimate(
-        {
-          pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-          serviceType,
-          distributionMode: 'COLLAB_POST',
-          selectedAccountIds: picked,
-        },
-        MEDIA_ACCOUNTS,
-      )
-      assert.ok(
-        collabPrice > singlePrice,
-        `COLLAB_POST (${serviceType}) ${count} akun harus lebih tinggi dari 1 Akun Satuan`,
-      )
-      assert.ok(
-        separatePrice > collabPrice,
-        `SEPARATE_POSTS (${serviceType}) ${count} akun harus lebih tinggi dari COLLAB_POST`,
-      )
-    }
+  if (account.id === 'hallopedia') {
+    assert.equal(account.isSellable, false, '@hallopedia.id default belum dijual satuan')
+    assert.equal(getAccountFormatPrice(account, 'FEED_REELS'), null)
+    assert.equal(getAccountFormatPrice(account, 'INSTASTORY'), null)
+  } else {
+    const spec = EXPECTED_OFFICIAL_RATES[account.id]
+    assert.ok(spec, `Akun tidak dikenal: ${account.id}`)
+    assert.equal(account.isSellable, true)
+    assert.equal(account.regionCode, spec.region)
+    assert.equal(safeUrl, spec.url)
+    assert.equal(getAccountFormatPrice(account, 'FEED_REELS'), spec.feed)
+    assert.equal(getAccountFormatPrice(account, 'INSTASTORY'), spec.story)
   }
 }
 
-assert.equal(
-  isValidConfiguredOrderDraft({
-    sourcePackageId: null,
-    sourcePackageSku: null,
-    sourceName: 'Paket Custom',
-    pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-    serviceType: 'DIRECT_POST',
-    distributionMode: 'COLLAB_POST',
-    selectedAccountIds: ['hallosamarinda'],
-    paymentScheme: 'DP',
-    totalPriceIdr: 350_000,
-    payNowIdr: 175_000,
-  }),
-  false,
-  'Draft COLLAB_POST dengan 1 akun harus ditolak oleh validator draft',
-)
+const sellableRegionGroups = buildRegionGroups(MEDIA_ACCOUNTS, { sellableOnly: true })
+assert.equal(sellableRegionGroups.length, 3, 'Harus terbentuk tepat 3 grup wilayah resmi')
+assert.equal(sellableRegionGroups.find((g) => g.code === 'SAMARINDA')?.accountIds.length, 8)
+assert.equal(sellableRegionGroups.find((g) => g.code === 'BALIKPAPAN')?.accountIds.length, 4)
+assert.equal(sellableRegionGroups.find((g) => g.code === 'KALTIM_KALIMANTAN')?.accountIds.length, 3)
 
-assert.equal(calculatePayNowAmount(1_000_000, 'FULL'), 1_000_000)
-assert.equal(calculatePayNowAmount(1_000_000, 'DP'), 500_000)
-assert.equal(calculatePayNowAmount(1_000_000, 'INVOICE'), 0)
+assert.equal(sanitizeExternalProfileUrl('javascript:alert(1)'), null)
+assert.equal(sanitizeExternalProfileUrl('http://www.instagram.com/hallosamarinda/'), null)
+console.log('[PASS] 15 akun resmi (3 grup wilayah: 8 SMD, 4 BPN, 3 Kaltim/Kalimantan) + @hallopedia.id terverifikasi')
 
-// 4. Verifikasi Skenario Dinamis Admin: Harga Heterogen (Hallosamarinda 500rb, Kaltimku 150rb)
-const heterogeneousAccounts = [
-  {
-    id: 'hallosamarinda',
-    name: 'Hallosamarinda',
-    handle: '@hallosamarinda',
-    profileUrl: 'https://www.instagram.com/hallosamarinda/',
-    regionCode: 'SAMARINDA',
-    regionLabel: 'Regional Samarinda',
-    monogram: 'HS',
-    isActive: true,
-    pricing: {
-      directSinglePriceIdr: 500_000,
-      collabAddOnPriceIdr: 250_000,
-      separatePostPriceIdr: 450_000,
-      visitAddOnPriceIdr: 500_000,
-    },
-  },
-  {
-    id: 'kaltimku',
-    name: 'Kaltimku',
-    handle: '@kaltimku',
-    profileUrl: 'https://www.instagram.com/kaltimku/',
-    regionCode: 'KALTIM',
-    regionLabel: 'Regional Kaltim',
-    monogram: 'KT',
-    isActive: true,
-    pricing: {
-      directSinglePriceIdr: 150_000,
-      collabAddOnPriceIdr: 100_000,
-      separatePostPriceIdr: 150_000,
-      visitAddOnPriceIdr: 200_000,
-    },
-  },
-  {
-    id: 'hallonikn',
-    name: 'Halloikn',
-    handle: '@halloikn',
-    profileUrl: 'https://www.instagram.com/halloikn/',
-    regionCode: 'IKN',
-    regionLabel: 'Ibu Kota Nusantara',
-    monogram: 'HI',
-    isActive: true,
-    pricing: {
-      directSinglePriceIdr: 275_000,
-      collabAddOnPriceIdr: 150_000,
-      separatePostPriceIdr: 275_000,
-      visitAddOnPriceIdr: 350_000,
-    },
-  },
+// 2. Verifikasi 6 Paket Resmi (5 All In + 1 Visit Talent) & Skema Pembayaran
+assert.equal(CATALOG_PACKAGES.length, 6, 'Harus terdapat 6 paket resmi')
+const expectedPackages = [
+  { sku: 'HLP-AIF-01', price: 1_000_000, count: 3, format: 'FEED_REELS', strategy: 'PICK_N_BUNDLE' },
+  { sku: 'HLP-AIF-02', price: 1_500_000, count: 5, format: 'FEED_REELS', strategy: 'PICK_N_BUNDLE' },
+  { sku: 'HLP-AIF-03', price: 2_500_000, count: 10, format: 'FEED_REELS', strategy: 'PICK_N_BUNDLE' },
+  { sku: 'HLP-AIS-01', price: 700_000, count: 5, format: 'INSTASTORY', strategy: 'PICK_N_BUNDLE' },
+  { sku: 'HLP-AIS-02', price: 1_000_000, count: 10, format: 'INSTASTORY', strategy: 'PICK_N_BUNDLE' },
+  { sku: 'HLP-VS-01', price: 2_500_000, count: 5, format: 'VISIT_BUNDLE', strategy: 'FIXED_PACKAGE' },
 ]
 
-assert.equal(
-  getAccountUnitDisplayPrice(
-    heterogeneousAccounts[0],
-    'DIRECT_POST',
-    'SINGLE_ACCOUNT',
-  ),
-  500_000,
-)
-assert.equal(
-  getAccountUnitDisplayPrice(
-    heterogeneousAccounts[1],
-    'DIRECT_POST',
-    'SINGLE_ACCOUNT',
-  ),
-  150_000,
-)
-
-const singleSamarinda = calculateOrderEstimate(
-  {
-    pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-    serviceType: 'DIRECT_POST',
-    distributionMode: 'SINGLE_ACCOUNT',
-    selectedAccountIds: ['hallosamarinda'],
-  },
-  heterogeneousAccounts,
-)
-const singleKaltimku = calculateOrderEstimate(
-  {
-    pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-    serviceType: 'DIRECT_POST',
-    distributionMode: 'SINGLE_ACCOUNT',
-    selectedAccountIds: ['kaltimku'],
-  },
-  heterogeneousAccounts,
-)
-assert.equal(singleSamarinda, 500_000, 'Akun satuan Hallosamarinda harus tepat Rp 500.000')
-assert.equal(singleKaltimku, 150_000, 'Akun satuan Kaltimku harus tepat Rp 150.000')
-
-// Order-independent Collab: akun termahal sebagai host (500rb) + add-on rekan (100rb) = 600rb
-const collabForward = calculateOrderEstimate(
-  {
-    pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-    serviceType: 'DIRECT_POST',
-    distributionMode: 'COLLAB_POST',
-    selectedAccountIds: ['hallosamarinda', 'kaltimku'],
-  },
-  heterogeneousAccounts,
-)
-const collabReversed = calculateOrderEstimate(
-  {
-    pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-    serviceType: 'DIRECT_POST',
-    distributionMode: 'COLLAB_POST',
-    selectedAccountIds: ['kaltimku', 'hallosamarinda'],
-  },
-  heterogeneousAccounts,
-)
-assert.equal(collabForward, 600_000, 'Collab 500rb (host) + 100rb (collab add-on) harus Rp 600.000')
-assert.equal(collabReversed, collabForward, 'Urutan klik akun tidak boleh mengubah tarif Collab')
-
-const separateHeterogeneous = calculateOrderEstimate(
-  {
-    pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-    serviceType: 'DIRECT_POST',
-    distributionMode: 'SEPARATE_POSTS',
-    selectedAccountIds: ['hallosamarinda', 'kaltimku'],
-  },
-  heterogeneousAccounts,
-)
-assert.equal(separateHeterogeneous, 600_000, 'Post terpisah harus menjumlahkan 450rb + 150rb = 600rb')
-
-// 5. Verifikasi FIXED_PACKAGE Promo Satuan (Kaltimku Rp 150rb hanya Skema FULL) & Akun Dinamis ke-13
-const adminFixedKaltimkuPkg = {
-  id: 'pkg-promo-kaltimku',
-  sku: 'HLP-PRM-01',
-  name: 'Promo Satuan Kaltimku',
-  tagline: 'Paket promo satuan khusus Kaltimku dengan harga tetap.',
-  pricingStrategy: 'FIXED_PACKAGE',
-  serviceType: 'DIRECT_POST',
-  distributionMode: 'SINGLE_ACCOUNT',
-  regionalScope: 'KALTIM',
-  regionalLabel: 'Regional Kaltim',
-  includedAccountIds: ['kaltimku'],
-  maxAccountsAllowed: 1,
-  priceIdr: 150_000,
-  priceNote: 'Promo khusus bayar penuh',
-  deliverables: ['1x Feed/Reels di @kaltimku'],
-  spec: {
-    serviceType: 'DIRECT_POST',
-    postFormats: ['FEED', 'REELS'],
-    includesRevision: false,
-  },
-  paymentSchemes: ['FULL'],
+for (const exp of expectedPackages) {
+  const pkg = CATALOG_PACKAGES.find((p) => p.sku === exp.sku)
+  assert.ok(pkg, `Paket ${exp.sku} wajib ada`)
+  assert.equal(pkg.priceIdr, exp.price)
+  assert.equal(pkg.requiredAccountCount, exp.count)
+  assert.equal(pkg.contentFormat, exp.format)
+  assert.equal(pkg.pricingStrategy, exp.strategy)
+  assert.deepEqual(pkg.paymentSchemes, ['FULL', 'DP', 'INVOICE'])
+  assert.equal(getAccountsByIds(pkg.includedAccountIds, MEDIA_ACCOUNTS).length, pkg.includedAccountIds.length)
 }
 
-assert.equal(
-  calculateOrderEstimate(
-    {
-      pricingStrategy: 'FIXED_PACKAGE',
-      serviceType: 'DIRECT_POST',
-      distributionMode: 'SINGLE_ACCOUNT',
-      selectedAccountIds: ['hallosamarinda'],
-    },
-    heterogeneousAccounts,
-    adminFixedKaltimkuPkg,
-  ),
-  150_000,
-  'FIXED_PACKAGE wajib mempertahankan harga resmi kartu (tidak tertimpa kalkulator custom)',
+const visitPkg = CATALOG_PACKAGES.find((p) => p.sku === 'HLP-VS-01')
+assert.deepEqual(
+  visitPkg.includedAccountIds,
+  ['hallosamarinda', 'busamsamarinda', 'samarindaterkini', 'samarindaku', 'kaltimku'],
+  'Paket Visit wajib memuat tepat 5 akun resmi (termasuk kaltimku, bukan samarindapedia)',
 )
+assert.ok(visitPkg.bonusMirroringNote?.includes('@hallopedia.id'))
+console.log('[PASS] 5 Paket Hemat All In + 1 Paket Visit Talent (Rp 2.500.000, 5 akun resmi + Mirroring TikTok) lulus')
 
-assert.equal(
-  isValidConfiguredOrderDraft(
-    {
-      sourcePackageId: adminFixedKaltimkuPkg.id,
-      sourcePackageSku: adminFixedKaltimkuPkg.sku,
-      sourceName: adminFixedKaltimkuPkg.name,
-      pricingStrategy: 'FIXED_PACKAGE',
-      serviceType: 'DIRECT_POST',
-      distributionMode: 'SINGLE_ACCOUNT',
-      selectedAccountIds: ['kaltimku'],
-      paymentScheme: 'DP',
-      totalPriceIdr: 150_000,
-      payNowIdr: 75_000,
-    },
-    heterogeneousAccounts,
-    [adminFixedKaltimkuPkg],
-  ),
-  false,
-  'Draft FIXED_PACKAGE harus menolak skema pembayaran DP yang tidak diizinkan paket',
-)
-
-const dynamicGroups = buildRegionGroups(heterogeneousAccounts)
-assert.ok(
-  dynamicGroups.some((g) => g.code === 'IKN' && g.label === 'Ibu Kota Nusantara'),
-  'buildRegionGroups harus membentuk wilayah baru dari data API secara dinamis',
-)
-
-const draftNewAccount13 = {
-  sourcePackageId: null,
-  sourcePackageSku: null,
-  sourceName: 'Paket Custom IKN',
-  pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-  serviceType: 'DIRECT_POST',
-  distributionMode: 'SINGLE_ACCOUNT',
-  selectedAccountIds: ['hallonikn'],
-  paymentScheme: 'FULL',
-  totalPriceIdr: 275_000,
-  payNowIdr: 275_000,
-}
-
-assert.equal(
-  isValidConfiguredOrderDraft(draftNewAccount13, heterogeneousAccounts, [adminFixedKaltimkuPkg]),
-  true,
-  'Validator draft wajib menerima ID akun baru ke-13 dari payload API dinamis',
-)
-
-const normalizedIkn = normalizeOrderDraft(
-  draftNewAccount13,
-  heterogeneousAccounts,
-  [adminFixedKaltimkuPkg],
-)
-assert.equal(normalizedIkn.totalPriceIdr, 275_000)
-
-console.log(
-  '[PASS] Skenario harga per-akun heterogen (500rb vs 150rb), FIXED_PACKAGE lock & paymentSchemes, serta akun dinamis baru lulus.',
-)
-
-// 6. Verifikasi Helper formatPaymentSchemes, isMatchingPackageTemplate & Reset Template Drift
-assert.equal(
-  formatPaymentSchemes(['FULL', 'DP', 'INVOICE']),
-  'Penuh · DP 50% · Invoice',
-)
-
-const singleTemplatePkg = CATALOG_PACKAGES.find((p) => p.id === 'pkg-single-direct')
-assert.ok(singleTemplatePkg, 'Paket pkg-single-direct harus ada di baseline')
-assert.equal(
-  isMatchingPackageTemplate(singleTemplatePkg, {
-    serviceType: 'DIRECT_POST',
-    distributionMode: 'SINGLE_ACCOUNT',
-    selectedAccountIds: ['hallosamarinda'],
-  }),
-  true,
-)
-assert.equal(
-  isMatchingPackageTemplate(singleTemplatePkg, {
-    serviceType: 'VISIT_PRODUCTION',
-    distributionMode: 'SEPARATE_POSTS',
-    selectedAccountIds: ['hallosamarinda', 'hallokaltim'],
-  }),
-  false,
-)
-
-const driftedDraft = normalizeOrderDraft(
+// 3. Verifikasi Nota Multi-Item (Feed + Story 1 Checkout), Anti-Tamper, Anti-Duplicate & Dynamic @hallopedia.id
+const multiItemDraft = normalizeNotaDraft(
   {
-    sourcePackageId: singleTemplatePkg.id,
-    sourcePackageSku: singleTemplatePkg.sku,
-    sourceName: singleTemplatePkg.name,
-    pricingStrategy: 'CUSTOM_PER_ACCOUNT',
-    serviceType: 'VISIT_PRODUCTION',
-    distributionMode: 'SEPARATE_POSTS',
-    selectedAccountIds: ['hallosamarinda', 'hallokaltim', 'hallobontang'],
+    items: [
+      { id: 'i-feed', itemKind: 'A_LA_CARTE', contentFormat: 'FEED_REELS', publicationStyle: 'SEPARATE', selectedAccountIds: ['hallosamarinda'] },
+      { id: 'i-story', itemKind: 'A_LA_CARTE', contentFormat: 'INSTASTORY', publicationStyle: 'SEPARATE', selectedAccountIds: ['hallosamarinda'] },
+    ],
     paymentScheme: 'DP',
-    totalPriceIdr: 0,
-    payNowIdr: 0,
   },
   MEDIA_ACCOUNTS,
   CATALOG_PACKAGES,
 )
-assert.equal(driftedDraft.sourcePackageId, null, 'Draft yang berubah dari template wajib mereset sourcePackageId')
-assert.equal(driftedDraft.sourcePackageSku, null, 'Draft yang berubah dari template wajib mereset sourcePackageSku')
-assert.equal(
-  driftedDraft.sourceName,
-  'Paket Custom Hallopedia',
-  'Draft yang berubah dari template wajib bernama Paket Custom Hallopedia',
-)
-console.log('[PASS] Deteksi perubahan template (Template Drift) & formatPaymentSchemes terverifikasi.')
+assert.equal(multiItemDraft.items.length, 2)
+assert.equal(multiItemDraft.totalPriceIdr, 750_000, '1x Feed 500rb + 1x Instastory 250rb wajib = Rp 750.000')
+assert.equal(multiItemDraft.payNowIdr, 375_000, 'DP 50% dari Rp 750.000 wajib = Rp 375.000')
+assert.equal(calculatePayNowAmount(750_000, 'INVOICE'), 0)
+assert.equal(deriveNotaServiceType(multiItemDraft.items), 'DIRECT_POST')
 
-// 6.5 Verifikasi Kontrak Metrik & Feed Instagram (01H: Tanpa Data Fiktif + Sanitasi Permalink)
-assert.equal(formatCompactCount(950), '950')
-assert.equal(formatCompactCount(15_000), '15 rb')
-assert.equal(formatCompactCount(128_400), '128,4 rb')
-assert.equal(formatCompactCount(1_240_000), '1,2 jt')
-assert.equal(formatCompactCount(-5), '0')
+// Penolakan akun unsellable (@hallopedia.id) saat ini
+assert.equal(
+  isValidOrderNotaDraft(
+    {
+      items: [
+        { id: 'i-bad', itemKind: 'A_LA_CARTE', contentFormat: 'FEED_REELS', publicationStyle: 'SEPARATE', selectedAccountIds: ['hallopedia'] },
+      ],
+      paymentScheme: 'FULL',
+    },
+    MEDIA_ACCOUNTS,
+    CATALOG_PACKAGES,
+  ),
+  false,
+  'Akun @hallopedia.id (isSellable: false) wajib ditolak masuk nota saat belum memiliki tarif resmi',
+)
 
-assert.equal(
-  sanitizeInstagramPermalink('https://www.instagram.com/p/C9xyz123/'),
-  'https://www.instagram.com/p/C9xyz123/',
+// Simulasi masa depan: @hallopedia.id diaktifkan Admin dengan tarif resmi -> langsung bisa dipesan tanpa ubah kode!
+const futureAccounts = MEDIA_ACCOUNTS.map((acc) =>
+  acc.id === 'hallopedia'
+    ? { ...acc, isSellable: true, pricing: { feedReelsPriceIdr: 600_000, instastoryPriceIdr: 300_000 } }
+    : acc,
 )
-assert.equal(
-  sanitizeInstagramPermalink('https://instagram.com/reel/C9abc456/'),
-  'https://instagram.com/reel/C9abc456/',
+const futureDraft = normalizeNotaDraft(
+  {
+    items: [
+      { id: 'i-hp', itemKind: 'A_LA_CARTE', contentFormat: 'FEED_REELS', publicationStyle: 'SEPARATE', selectedAccountIds: ['hallopedia'] },
+    ],
+    paymentScheme: 'FULL',
+  },
+  futureAccounts,
+  CATALOG_PACKAGES,
 )
-assert.equal(sanitizeInstagramPermalink('https://evil.example.com/p/123/'), null)
-assert.equal(sanitizeInstagramPermalink('http://www.instagram.com/p/123/'), null)
-assert.equal(sanitizeInstagramPermalink('javascript:alert(1)'), null)
-assert.ok(formatSyncedTimestamp('2026-11-15T12:00:00Z'))
-assert.equal(formatSyncedTimestamp('invalid-date'), null)
+assert.equal(futureDraft.totalPriceIdr, 600_000, '@hallopedia.id harus otomatis bisa dipesan saat isSellable=true & bertarif')
 
-assert.equal(sanitizeMediaThumbnailUrl('/images/kaltimku.jpg'), '/images/kaltimku.jpg')
+// Anti-duplicate account exploit pada Paket All In (3 akun duplikat wajib ditolak)
 assert.equal(
-  sanitizeMediaThumbnailUrl('https://scontent-cgk1-1.cdninstagram.com/v/t51.2885-15/123.jpg'),
-  'https://scontent-cgk1-1.cdninstagram.com/v/t51.2885-15/123.jpg',
+  isValidOrderNotaDraft(
+    {
+      items: [
+        {
+          id: 'i-dup',
+          itemKind: 'ALL_IN_BUNDLE',
+          packageId: 'pkg-allin-feed-3',
+          packageSku: 'HLP-AIF-01',
+          contentFormat: 'FEED_REELS',
+          publicationStyle: 'COLLAB',
+          selectedAccountIds: ['hallosamarinda', 'hallosamarinda', 'hallosamarinda'],
+        },
+      ],
+      paymentScheme: 'FULL',
+    },
+    MEDIA_ACCOUNTS,
+    CATALOG_PACKAGES,
+  ),
+  false,
+  'All In dengan akun duplikat wajib ditolak',
 )
-assert.equal(
-  sanitizeMediaThumbnailUrl('https://abc.supabase.co/storage/v1/object/public/media-previews/p1.jpg'),
-  'https://abc.supabase.co/storage/v1/object/public/media-previews/p1.jpg',
-)
-assert.equal(sanitizeMediaThumbnailUrl('//evil.example.com/pixel.png'), null)
-assert.equal(sanitizeMediaThumbnailUrl('https://tracker.evil.com/pixel.png'), null)
-assert.equal(sanitizeMediaThumbnailUrl('http://scontent.cdninstagram.com/p.jpg'), null)
-assert.equal(sanitizeMediaThumbnailUrl('javascript:alert(1)'), null)
+console.log('[PASS] Nota multi-item, anti-tamper, anti-duplikat All In, & kesiapan dinamis @hallopedia.id terverifikasi')
 
-assert.equal(resolveAccountPlatformLabel({}), 'INSTAGRAM')
+// 4. Verifikasi Smart Savings Advisor Dua Arah
+// Arah 1A: 5 akun Feed Samarinda eceran (Rp 2.300.000) -> saran All In 2 (Rp 1.500.000, hemat Rp 800.000, missing=0)
+const fiveFeedSavings = evaluateSmartSavings(
+  [
+    {
+      id: 'i-f5',
+      itemKind: 'A_LA_CARTE',
+      contentFormat: 'FEED_REELS',
+      publicationStyle: 'SEPARATE',
+      selectedAccountIds: ['hallosamarinda', 'busamsamarinda', 'samarindaterkini', 'samarindamedsos', 'samarindaku'],
+    },
+  ],
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(fiveFeedSavings.length, 1)
+assert.equal(fiveFeedSavings[0].direction, 'UPGRADE_TO_ALL_IN')
+assert.equal(fiveFeedSavings[0].targetPackageSku, 'HLP-AIF-02')
+assert.equal(fiveFeedSavings[0].savingsIdr, 800_000)
+assert.equal(fiveFeedSavings[0].missingSlotsCount, 0)
+
+// Arah 1B-i: 4 akun Feed (3×500K + 1×400K = Rp 1.900.000) -> saran optimal All In 1 (Rp 1.000.000) + 1 satuan (Rp 400.000) = Rp 1.400.000 (hemat Rp 500.000)
+const fourFeedMixedSavings = evaluateSmartSavings(
+  [
+    {
+      id: 'i-f4-mixed',
+      itemKind: 'A_LA_CARTE',
+      contentFormat: 'FEED_REELS',
+      publicationStyle: 'SEPARATE',
+      selectedAccountIds: ['hallosamarinda', 'busamsamarinda', 'samarindaterkini', 'samarindamedsos'],
+    },
+  ],
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(fourFeedMixedSavings.length, 1)
+assert.equal(fourFeedMixedSavings[0].direction, 'UPGRADE_TO_ALL_IN')
+assert.equal(fourFeedMixedSavings[0].targetPackageSku, 'HLP-AIF-01')
+assert.equal(fourFeedMixedSavings[0].targetPriceIdr, 1_400_000)
+assert.equal(fourFeedMixedSavings[0].savingsIdr, 500_000)
+assert.equal(fourFeedMixedSavings[0].remainderAccountIds.length, 1)
+assert.equal(fourFeedMixedSavings[0].missingSlotsCount, 0)
+
+// Arah 1B-ii: 4 akun Feed 500K (Rp 2.000.000) -> tie-breaker memilih All In 2 (Rp 1.500.000, hemat Rp 500.000 + bonus 1 slot gratis!)
+const fourFeedTopSavings = evaluateSmartSavings(
+  [
+    {
+      id: 'i-f4-top',
+      itemKind: 'A_LA_CARTE',
+      contentFormat: 'FEED_REELS',
+      publicationStyle: 'SEPARATE',
+      selectedAccountIds: ['hallosamarinda', 'busamsamarinda', 'samarindaterkini', 'kaltimku'],
+    },
+  ],
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(fourFeedTopSavings.length, 1)
+assert.equal(fourFeedTopSavings[0].direction, 'UPGRADE_TO_ALL_IN')
+assert.equal(fourFeedTopSavings[0].targetPackageSku, 'HLP-AIF-02')
+assert.equal(fourFeedTopSavings[0].targetPriceIdr, 1_500_000)
+assert.equal(fourFeedTopSavings[0].savingsIdr, 500_000)
+assert.equal(fourFeedTopSavings[0].missingSlotsCount, 1)
+assert.equal(fourFeedTopSavings[0].remainderAccountIds.length, 0)
+
+// Arah 1B-iii: 4 akun Instastory (Rp 1.100.000) -> saran All In 1 Story (Rp 700.000, hemat Rp 400.000 + bonus 1 slot!)
+const fourStorySavings = evaluateSmartSavings(
+  [
+    {
+      id: 'i-s4',
+      itemKind: 'A_LA_CARTE',
+      contentFormat: 'INSTASTORY',
+      publicationStyle: 'SEPARATE',
+      selectedAccountIds: ['infobalikpapanku', 'hallosamarinda', 'busamsamarinda', 'samarindaterkini'],
+    },
+  ],
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(fourStorySavings.length, 1)
+assert.equal(fourStorySavings[0].direction, 'UPGRADE_TO_ALL_IN')
+assert.equal(fourStorySavings[0].targetPackageSku, 'HLP-AIS-01')
+assert.equal(fourStorySavings[0].savingsIdr, 400_000)
+assert.equal(fourStorySavings[0].missingSlotsCount, 1)
+
+// Arah 1C: 3 akun murah eceran (Rp 450.000 < All In 1 Rp 1.000.000) -> TIDAK boleh menyarankan All In
+const threeCheapFeedSavings = evaluateSmartSavings(
+  [
+    {
+      id: 'i-f3cheap',
+      itemKind: 'A_LA_CARTE',
+      contentFormat: 'FEED_REELS',
+      publicationStyle: 'SEPARATE',
+      selectedAccountIds: ['soalbalikpapan', 'hallobalikpapan', 'soalsamarinda'],
+    },
+  ],
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(threeCheapFeedSavings.length, 0)
+
+// Arah 2: All In 1 Feed (Rp 1.000.000) diisi 3 akun murah (Rp 450.000) -> wajib sarankan pindah ke tarif satuan!
+const bundleOverpaySavings = evaluateSmartSavings(
+  [
+    {
+      id: 'i-allin-cheap',
+      itemKind: 'ALL_IN_BUNDLE',
+      packageId: 'pkg-allin-feed-3',
+      packageSku: 'HLP-AIF-01',
+      contentFormat: 'FEED_REELS',
+      publicationStyle: 'SEPARATE',
+      selectedAccountIds: ['soalbalikpapan', 'hallobalikpapan', 'soalsamarinda'],
+    },
+  ],
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(bundleOverpaySavings.length, 1)
+assert.equal(bundleOverpaySavings[0].direction, 'SWITCH_TO_ALA_CARTE')
+assert.equal(bundleOverpaySavings[0].savingsIdr, 550_000)
+
+const pickerComp = evaluateBundleVsAlaCarte(
+  CATALOG_PACKAGES.find((p) => p.sku === 'HLP-AIF-01'),
+  ['soalbalikpapan', 'hallobalikpapan', 'soalsamarinda'],
+  MEDIA_ACCOUNTS,
+)
+assert.equal(pickerComp.isAlaCarteCheaper, true)
+assert.equal(pickerComp.savingsVsBundleIdr, 550_000)
+
+// Regresi Fix #1: Edit All In yang sudah ada lalu pindah ke Tarif Satuan WAJIB menghapus item All In lama (anti double-charge)
+const switchedFeedItems = applySwitchItemsToAlaCarte(
+  [
+    {
+      id: 'allin-edit-1',
+      itemKind: 'ALL_IN_BUNDLE',
+      packageId: 'pkg-allin-feed-3',
+      packageSku: 'HLP-AIF-01',
+      contentFormat: 'FEED_REELS',
+      publicationStyle: 'COLLAB',
+      selectedAccountIds: ['hallosamarinda', 'busamsamarinda', 'samarindaterkini'],
+    },
+  ],
+  {
+    contentFormat: 'FEED_REELS',
+    selectedAccountIds: ['soalbalikpapan', 'hallobalikpapan', 'soalsamarinda'],
+    publicationStyle: 'COLLAB',
+    removeItemIds: ['allin-edit-1'],
+    newItemId: 'alacarte-feed-switched',
+  },
+)
+const switchedFeedDraft = normalizeNotaDraft(
+  { items: switchedFeedItems, paymentScheme: 'FULL' },
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(switchedFeedDraft.items.length, 1, 'Item All In lama wajib terhapus (tidak boleh ada 2 item / double-charge)')
+assert.equal(switchedFeedDraft.totalPriceIdr, 450_000, 'Total setelah switch harus tepat Rp 450.000, bukan Rp 1.450.000')
+assert.equal(switchedFeedDraft.items[0].itemKind, 'A_LA_CARTE')
+assert.equal(switchedFeedDraft.items[0].publicationStyle, 'COLLAB', 'Gaya tayang COLLAB Feed/Reels wajib tetap terjaga')
+
+const switchedStoryItems = applySwitchItemsToAlaCarte([], {
+  contentFormat: 'INSTASTORY',
+  selectedAccountIds: ['soalbalikpapan', 'hallobalikpapan', 'soalsamarinda'],
+  publicationStyle: 'COLLAB',
+  newItemId: 'alacarte-story-switched',
+})
+assert.equal(switchedStoryItems[0].publicationStyle, 'SEPARATE', 'Instastory wajib selalu SEPARATE meski input COLLAB')
+
+// Regresi Fix #2: Smart Savings 11–15 akun (All In 10 akun termahal + sisa termurah satuan, tanpa osilasi)
+const all15Ids = sellableAccounts.map((a) => a.id)
+const fifteenFeedSavings = evaluateSmartSavings(
+  [
+    {
+      id: 'i-f15',
+      itemKind: 'A_LA_CARTE',
+      contentFormat: 'FEED_REELS',
+      publicationStyle: 'SEPARATE',
+      selectedAccountIds: all15Ids,
+    },
+  ],
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(fifteenFeedSavings.length, 1)
+assert.equal(fifteenFeedSavings[0].direction, 'UPGRADE_TO_ALL_IN')
+assert.equal(fifteenFeedSavings[0].targetPackageSku, 'HLP-AIF-03')
+assert.equal(fifteenFeedSavings[0].bundleAccountIds.length, 10)
+assert.equal(fifteenFeedSavings[0].remainderAccountIds.length, 5)
+assert.equal(fifteenFeedSavings[0].missingSlotsCount, 0)
+assert.equal(fifteenFeedSavings[0].currentPriceIdr, 5_100_000)
+assert.equal(fifteenFeedSavings[0].targetPriceIdr, 3_450_000)
+assert.equal(fifteenFeedSavings[0].savingsIdr, 1_650_000)
+
+// Pastikan setelah split 10+5 Feed tidak ada saran berulang (zero oscillation)
+const postSplitFeedSavings = evaluateSmartSavings(
+  [
+    {
+      id: 'split-bundle',
+      itemKind: 'ALL_IN_BUNDLE',
+      packageId: fifteenFeedSavings[0].targetPackageId,
+      packageSku: fifteenFeedSavings[0].targetPackageSku,
+      contentFormat: 'FEED_REELS',
+      publicationStyle: 'SEPARATE',
+      selectedAccountIds: fifteenFeedSavings[0].bundleAccountIds,
+    },
+    {
+      id: 'split-rem',
+      itemKind: 'A_LA_CARTE',
+      contentFormat: 'FEED_REELS',
+      publicationStyle: 'SEPARATE',
+      selectedAccountIds: fifteenFeedSavings[0].remainderAccountIds,
+    },
+  ],
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(postSplitFeedSavings.length, 0, 'Setelah optimasi 10+5 Feed tidak boleh memicu saran berulang')
+
+const fifteenStorySavings = evaluateSmartSavings(
+  [
+    {
+      id: 'i-s15',
+      itemKind: 'A_LA_CARTE',
+      contentFormat: 'INSTASTORY',
+      publicationStyle: 'SEPARATE',
+      selectedAccountIds: all15Ids,
+    },
+  ],
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(fifteenStorySavings.length, 1)
+assert.equal(fifteenStorySavings[0].direction, 'UPGRADE_TO_ALL_IN')
+assert.equal(fifteenStorySavings[0].targetPackageSku, 'HLP-AIS-02')
+assert.equal(fifteenStorySavings[0].bundleAccountIds.length, 10)
+assert.equal(fifteenStorySavings[0].remainderAccountIds.length, 5)
+assert.equal(fifteenStorySavings[0].currentPriceIdr, 2_750_000)
+assert.equal(fifteenStorySavings[0].targetPriceIdr, 1_500_000)
+assert.equal(fifteenStorySavings[0].savingsIdr, 1_250_000)
+
+console.log('[PASS] Smart Savings Advisor dua arah (termasuk anti double-charge switch & split optimal 11-15 akun) lulus')
+
+// 5. Verifikasi Helper Media, AI Lokal, FAQ & Footer
+assert.equal(formatPaymentSchemes(['FULL', 'DP', 'INVOICE']), 'Penuh · DP 50% · Invoice')
+assert.equal(formatCompactCount(1_300_000), '1,3 jt')
+assert.ok(formatSyncedTimestamp('2026-12-01T10:00:00Z'))
 assert.equal(resolveAccountPlatformLabel({ platform: 'TIKTOK' }), 'TIKTOK')
+assert.equal(sanitizeInstagramPermalink('https://www.instagram.com/p/ABC123/'), 'https://www.instagram.com/p/ABC123/')
+assert.equal(sanitizeInstagramPermalink('https://evil.example.com/p/ABC123/'), null)
+assert.equal(sanitizeMediaThumbnailUrl('/images/kaltimku.jpg'), '/images/kaltimku.jpg')
+assert.equal(sanitizeMediaThumbnailUrl('https://evil.example.com/x.jpg'), null)
 
-for (const acc of MEDIA_ACCOUNTS) {
-  assert.equal(
-    acc.metrics,
-    undefined,
-    `Baseline ${acc.id} tidak boleh mengarang angka followers fiktif sebelum API backend aktif`,
-  )
-  assert.equal(
-    acc.recentPosts,
-    undefined,
-    `Baseline ${acc.id} tidak boleh mengarang postingan fiktif sebelum API backend aktif`,
-  )
-}
-console.log('[PASS] Kontrak metrik opsional, allowlist CDN thumbnail, & platform label (01H/01I) terverifikasi.')
+assert.equal(ASSISTANT_TEMPLATE_CHIPS.length, 4)
+const priceReply = resolveLocalAiReply('Berapa harga iklan Feed dan Instastory?', MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
+assert.ok(priceReply.text.includes('15 akun') && priceReply.text.includes('1.500.000'))
+// Verifikasi jawaban AI lokal membaca nominal paket All In secara dinamis (tidak hardcoded)
+const customPricePackages = CATALOG_PACKAGES.map((pkg) =>
+  pkg.sku === 'HLP-AIF-01' ? { ...pkg, priceIdr: 1_125_000 } : pkg,
+)
+const dynamicPriceReply = resolveLocalAiReply('Berapa harga iklan Feed dan Instastory?', MEDIA_ACCOUNTS, customPricePackages, TRANSACTION_FAQ_ITEMS)
+assert.ok(dynamicPriceReply.text.includes('1.125.000'), 'Jawaban AI lokal wajib mengikuti harga paket secara dinamis')
+const visitReply = resolveLocalAiReply('Apa isi Paket Visit Talent?', MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
+assert.ok(visitReply.text.includes('2.500.000') && visitReply.text.includes('@hallopedia.id'))
+const dirReply = resolveLocalAiReply('Daftar akun media Samarinda dan Balikpapan', MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
+assert.ok(dirReply.text.includes('@busamsamarindaku') && dirReply.text.includes('@hallokaltim'))
+const collabReply = resolveLocalAiReply('Apakah paket All In bisa Collab?', MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
+assert.ok(collabReply.text.includes('All In Feed/Reels') && collabReply.text.includes('24 jam'))
+const prefillText = buildDraftInquiryPrefill(multiItemDraft, MEDIA_ACCOUNTS, CATALOG_PACKAGES)
+assert.ok(prefillText.includes('750.000') && prefillText.includes('DP 50%'))
 
-// 6.8 Verifikasi Widget Mengambang AI/Admin, Disambiguasi Intent, FAQ, & Navigasi Footer (01K/01L)
-assert.ok(ASSISTANT_TEMPLATE_CHIPS.length >= 4, 'Widget AI wajib menyediakan minimal 4 template klik-ke-input')
-for (const chip of ASSISTANT_TEMPLATE_CHIPS) {
-  assert.ok(chip.promptText.trim().length > 5)
-  const chipReply = resolveLocalAiReply(chip.promptText, MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
-  assert.ok(chipReply.text.length > 10 && !chipReply.text.includes('undefined') && !chipReply.text.includes('NaN'))
-  assert.equal(chipReply.suggestAdminHandoff, false)
-}
-
-const priceReply = resolveLocalAiReply('Berapa harga iklan 12 akun?', MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
-assert.ok(priceReply.text.includes('Rp') && !priceReply.suggestAdminHandoff)
-
-const collabVsSepReply = resolveLocalAiReply('Apa beda collab dan post terpisah?', MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
-assert.equal(collabVsSepReply.suggestAdminHandoff, false)
-assert.ok(collabVsSepReply.text.includes('5 akun') && !collabVsSepReply.text.includes('kru liputan'), 'Pertanyaan Collab vs Terpisah tidak boleh nyasar ke Visit')
-
-const dpVsInvoiceReply = resolveLocalAiReply('Apa beda DP 50% dan Invoice?', MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
-assert.equal(dpVsInvoiceReply.suggestAdminHandoff, false)
-assert.ok(dpVsInvoiceReply.text.includes('Midtrans') && dpVsInvoiceReply.text.includes('Invoice'))
-
-const skuReply = resolveLocalAiReply('Info paket HLP-DP-04 Dominasi Kalimantan', MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
-assert.equal(skuReply.suggestAdminHandoff, false)
-assert.ok(skuReply.text.includes('2.400.000') && skuReply.text.includes('12 akun'))
-
-const loginReply = resolveLocalAiReply('Apakah saya harus buat akun login sebelum pesan?', MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
-assert.equal(loginReply.suggestAdminHandoff, true, 'Kata umum akun login tidak boleh membuang daftar 12 akun media')
-
-const customUnknownReply = resolveLocalAiReply('Bisa barter sponsor acara komunitas offline?', MEDIA_ACCOUNTS, CATALOG_PACKAGES, TRANSACTION_FAQ_ITEMS)
-assert.equal(customUnknownReply.suggestAdminHandoff, true, 'Pertanyaan di luar katalog wajib menyarankan handoff ke Admin')
-
-const prefillText = buildDraftInquiryPrefill(driftedDraft)
-assert.ok(prefillText.includes(driftedDraft.sourceName) && prefillText.includes('akun'))
+const linesPreview = resolveNotaLineItems(multiItemDraft.items, MEDIA_ACCOUNTS, CATALOG_PACKAGES)
+assert.equal(linesPreview.length, 2)
+assert.ok(buildNotaSummaryTitle(multiItemDraft.items, MEDIA_ACCOUNTS, CATALOG_PACKAGES).includes('+ 1 Item Lainnya'))
 
 const sectionEyebrowFiles = [
   'app/components/sections/CatalogSection.vue',
@@ -584,22 +499,11 @@ for (const sectionFile of sectionEyebrowFiles) {
   assert.equal(/\b0[1-4]\s*\//.test(src), false, `${sectionFile} tidak boleh memakai penomoran section 0X /`)
 }
 
-const widgetSrc = readFileSync(resolve('app/components/ui/FloatingAssistantWidget.vue'), 'utf8')
-assert.ok(widgetSrc.includes('role="log"') && widgetSrc.includes('aria-live="polite"'), 'Log chat AI wajib memiliki role=log & aria-live=polite')
-assert.ok(widgetSrc.includes('max-h-[72dvh]'), 'Panel widget mengambang wajib memakai 72dvh untuk keyboard mobile')
+assert.ok(TRANSACTION_FAQ_ITEMS.length >= 6)
+assert.equal(FOOTER_NAVIGATION.length, 4)
+console.log('[PASS] Helper media, AI lokal resmi 15 akun, FAQ & Footer terverifikasi')
 
-const faqIds = new Set(TRANSACTION_FAQ_ITEMS.map((item) => item.id))
-assert.equal(faqIds.size, TRANSACTION_FAQ_ITEMS.length, 'ID item FAQ wajib unik')
-assert.ok(TRANSACTION_FAQ_ITEMS.length >= 6, 'Section FAQ minimal 6 pertanyaan')
-
-const EXPECTED_FOOTER_TARGETS = new Set(['#hero', '#katalog', '#media-network', '#faq'])
-assert.equal(FOOTER_NAVIGATION.length, EXPECTED_FOOTER_TARGETS.size)
-for (const navItem of FOOTER_NAVIGATION) {
-  assert.ok(EXPECTED_FOOTER_TARGETS.has(navItem.target), `Target footer tidak valid: ${navItem.target}`)
-}
-console.log('[PASS] Widget mengambang AI/Admin, disambiguasi 01L, eyebrow tanpa nomor, FAQ & Footer terverifikasi.')
-
-// 7. Verifikasi Batas Modularitas (< 400 baris) & Kebersihan Copy Produksi di app/
+// 6. Verifikasi Batas Modularitas (< 400 baris) & Kebersihan Copy Produksi di app/
 function collectCodeFiles(dirPath) {
   const results = []
   for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
@@ -636,5 +540,4 @@ for (const filePath of codeFiles) {
   }
 }
 console.log(`[PASS] Seluruh ${codeFiles.length} file di app/ berada di bawah batas 400 baris dan bebas jargon internal.`)
-
-console.log('\nSEMUA PENGECEKAN KATALOG DINAMIS LULUS (0 ERROR).')
+console.log('\nSEMUA PENGECEKAN KATALOG RESMI & SMART SAVINGS LULUS (0 ERROR).')

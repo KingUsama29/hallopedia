@@ -152,7 +152,7 @@ onMounted(async () => {
         </p>
         <NuxtLink
           to="/#katalog"
-          class="inline-flex min-h-[44px] items-center gap-2 bg-[#ed3541] px-5 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline transition-colors hover:bg-[#ff4754]"
+          class="inline-flex min-h-[44px] items-center gap-2 bg-[#c81e2b] px-5 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline transition-colors hover:bg-[#ed3541]"
         >
           <span>LIHAT PAKET KATALOG</span>
           <span aria-hidden="true">→</span>
@@ -187,7 +187,7 @@ onMounted(async () => {
               <span>{{ tab.label }}</span>
               <span
                 class="px-1.5 py-0.5 text-[9px] tabular-nums"
-                :class="filters.tab === tab.value ? 'bg-[#ed3541] text-white' : 'bg-white text-[#525252]'"
+                :class="filters.tab === tab.value ? 'bg-[#c81e2b] text-white' : 'bg-white text-[#525252]'"
               >
                 {{ countOrdersInTab(tab.value) }}
               </span>
@@ -239,7 +239,7 @@ onMounted(async () => {
             <button
               v-if="hasActiveFilters"
               type="button"
-              class="min-h-[44px] cursor-pointer border border-black/20 bg-white px-4 py-2 text-[10px] font-bold tracking-[1.2px] text-[#ed3541] uppercase transition-colors hover:border-[#ed3541] hover:bg-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] sm:col-span-2 lg:col-span-1"
+              class="min-h-[44px] cursor-pointer border border-black/20 bg-white px-4 py-2 text-[10px] font-bold tracking-[1.2px] text-[#b81d28] uppercase transition-colors hover:border-[#c81e2b] hover:bg-[#c81e2b] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] sm:col-span-2 lg:col-span-1"
               @click="resetFilters"
             >
               RESET FILTER
@@ -277,7 +277,7 @@ onMounted(async () => {
                   class="border px-2.5 py-1"
                   :class="
                     order.status === 'PENDING_PAYMENT' || order.status === 'WAITING_INVOICE_APPROVAL'
-                      ? 'border-[#ed3541] text-[#ed3541]'
+                      ? 'border-[#c81e2b] text-[#c81e2b]'
                       : order.status === 'CANCELLED'
                         ? 'border-black/20 bg-black/5 text-[#525252]'
                         : 'border-black/20 bg-[#f6f5f2] text-[#0b0b0b]'
@@ -293,7 +293,7 @@ onMounted(async () => {
                 </span>
                 <span
                   v-if="countOrderUnreadAdmin(order) > 0"
-                  class="bg-[#ed3541] px-2.5 py-1 text-white tabular-nums"
+                  class="bg-[#c81e2b] px-2.5 py-1 text-white tabular-nums"
                 >
                   {{ countOrderUnreadAdmin(order) }} PESAN BARU
                 </span>
@@ -304,7 +304,13 @@ onMounted(async () => {
                 {{ order.sourceName }}
               </h2>
               <p class="m-0 text-[12px] text-[#525252]">
-                {{ order.brandName }} · {{ SERVICE_TYPE_LABELS[order.serviceType] }} · {{ DISTRIBUTION_MODE_LABELS[order.distributionMode] }} · {{ order.accountsSnapshot.length }} Akun Media
+                {{ order.brandName }} · {{ SERVICE_TYPE_LABELS[order.serviceType] }} ·
+                <template v-if="order.itemsSnapshot && order.itemsSnapshot.length > 0">
+                  {{ order.itemsSnapshot.length }} Item Nota · {{ order.accountsSnapshot.length }} Slot Tayang
+                </template>
+                <template v-else>
+                  {{ DISTRIBUTION_MODE_LABELS[order.distributionMode] }} · {{ order.accountsSnapshot.length }} Akun Media
+                </template>
               </p>
               <p
                 v-if="formatIndonesianFullDateTime(order.schedulePreference?.preferredDate ?? order.targetPublishDate, order.schedulePreference?.preferredTimeWita)"
@@ -325,7 +331,7 @@ onMounted(async () => {
                 </div>
                 <div
                   v-if="order.status !== 'CANCELLED' && order.paymentSummary.remainingIdr > 0"
-                  class="text-[11px] font-semibold text-[#ed3541] tabular-nums"
+                  class="text-[11px] font-semibold text-[#c81e2b] tabular-nums"
                 >
                   <template v-if="order.paymentSummary.scheme === 'DP' && order.paymentSummary.paidIdr > 0">
                     DP Terbayar {{ formatIdr(order.paymentSummary.paidIdr) }} · Sisa {{ formatIdr(order.paymentSummary.remainingIdr) }}
@@ -346,7 +352,7 @@ onMounted(async () => {
                 <button
                   v-if="resolveOrderCardAction(order).canQuickPay"
                   type="button"
-                  class="inline-flex min-h-[44px] cursor-pointer items-center justify-between gap-2 bg-[#ed3541] px-4 py-2.5 text-[11px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b] sm:justify-center"
+                  class="inline-flex min-h-[44px] cursor-pointer items-center justify-between gap-2 bg-[#c81e2b] px-4 py-2.5 text-[11px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b] sm:justify-center"
                   @click="quickPayOrderId = order.id"
                 >
                   <span>{{ resolveOrderCardAction(order).quickPayLabel }}</span>

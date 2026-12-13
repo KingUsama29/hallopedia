@@ -172,7 +172,7 @@ function triggerOutcome(outcome: 'SUCCESS' | 'PENDING') {
           <div class="mt-5 flex flex-col gap-2.5">
             <button
               type="button"
-              class="flex min-h-[46px] w-full cursor-pointer items-center justify-between bg-[#ed3541] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              class="flex min-h-[46px] w-full cursor-pointer items-center justify-between bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
               @click="triggerOutcome('SUCCESS')"
             >
               <span>KONFIRMASI PEMBAYARAN BERHASIL</span>

@@ -180,25 +180,36 @@ export function buildPlannedSchedules(
   meetingLocation: string | null,
   preserveConfirmed: boolean = false,
 ): PublicationScheduleItem[] {
-  const existingMap = new Map(order.schedules.map((s) => [s.accountId, s]))
+  const existingByKey = new Map<string, PublicationScheduleItem[]>()
+  for (const sch of order.schedules) {
+    const k = `${sch.contentFormat ?? 'LEGACY'}:${sch.accountId}`
+    const list = existingByKey.get(k) ?? []
+    list.push(sch)
+    existingByKey.set(k, list)
+  }
   const fallbackLabel =
     order.serviceType === 'VISIT_PRODUCTION'
       ? 'Jadwal pertemuan Visit terpasang; tayang setelah produksi video'
       : 'Menunggu konfirmasi slot tayang WITA dari Admin'
   const label = formatIndonesianFullDateTime(date, timeWita) ?? fallbackLabel
 
-  return order.accountsSnapshot.map((acc) => {
-    const prev = existingMap.get(acc.id)
-    const status =
-      prev?.status === 'PUBLISHED'
-        ? 'PUBLISHED'
-        : preserveConfirmed && prev?.status === 'CONFIRMED'
-          ? 'CONFIRMED'
-          : 'PLANNED'
+  const slotEntries = order.itemsSnapshot?.length
+    ? order.itemsSnapshot.flatMap((item) =>
+        item.accounts.map((acc) => ({ key: `${item.contentFormat}:${acc.id}`, accountId: acc.id, accountHandle: acc.handle, contentFormat: item.contentFormat })),
+      )
+    : order.accountsSnapshot.map((acc) => ({ key: `${acc.contentFormat ?? 'LEGACY'}:${acc.id}`, accountId: acc.id, accountHandle: acc.handle, contentFormat: acc.contentFormat }))
+
+  const seenCount = new Map<string, number>()
+  return slotEntries.map((slot, index) => {
+    const occ = seenCount.get(slot.key) ?? 0
+    seenCount.set(slot.key, occ + 1)
+    const prev = existingByKey.get(slot.key)?.[occ] ?? (occ === 0 ? order.schedules.find((s) => s.accountId === slot.accountId && !s.contentFormat) : undefined)
+    const status = prev?.status === 'PUBLISHED' ? 'PUBLISHED' : preserveConfirmed && prev?.status === 'CONFIRMED' ? 'CONFIRMED' : 'PLANNED'
     return {
-      id: prev?.id ?? `sch-${acc.id}-${Date.now()}`,
-      accountId: acc.id,
-      accountHandle: acc.handle,
+      id: prev?.id ?? `sch-${slot.accountId}-${index}-${occ}-${Date.now()}`,
+      accountId: slot.accountId,
+      accountHandle: slot.accountHandle,
+      contentFormat: slot.contentFormat,
       scheduledAtLabel: label,
       scheduledDate: date,
       scheduledTimeWita: timeWita,

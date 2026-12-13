@@ -1,6 +1,8 @@
 import type {
+  ContentFormat,
   DistributionMode,
   PackagePricingStrategy,
+  PublicationStyle,
   ServiceType,
 } from './catalog.ts'
 
@@ -96,6 +98,7 @@ export interface PublicationScheduleItem {
   id: string
   accountId: string
   accountHandle: string
+  contentFormat?: ContentFormat
   scheduledAtLabel: string
   scheduledDate?: string | null
   scheduledTimeWita?: string | null
@@ -128,7 +131,22 @@ export interface OrderAccountSnapshot {
   regionLabel: string
   monogram: string
   logoPath?: string
+  contentFormat?: ContentFormat
   appliedUnitPriceIdr: number | null
+}
+
+export interface OrderLineItemSnapshot {
+  id: string
+  itemKind: 'A_LA_CARTE' | 'ALL_IN_BUNDLE' | 'VISIT_PACKAGE'
+  contentFormat: ContentFormat
+  publicationStyle: PublicationStyle | null
+  packageId: string | null
+  packageSku: string | null
+  label: string
+  sublabel: string
+  bonusMirroringNote: string | null
+  subtotalIdr: number
+  accounts: OrderAccountSnapshot[]
 }
 
 export const QUICK_WITA_TIME_SLOTS = ['09:00', '13:00', '16:00', '19:00'] as const
@@ -161,6 +179,7 @@ export interface OrderRecord {
   pricingStrategy: PackagePricingStrategy
   serviceType: ServiceType
   distributionMode: DistributionMode
+  itemsSnapshot?: OrderLineItemSnapshot[]
   accountsSnapshot: OrderAccountSnapshot[]
   visitBaseFeeIdr: number
   accountsSubtotalIdr: number

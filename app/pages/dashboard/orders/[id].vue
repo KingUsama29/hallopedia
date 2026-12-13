@@ -8,7 +8,13 @@ import OrderScheduleTimelineCard from '~/components/portal/OrderScheduleTimeline
 import PortalTopBar from '~/components/portal/PortalTopBar.vue'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderPortal } from '~/composables/useOrderPortal'
-import { DISTRIBUTION_MODE_LABELS, PAYMENT_SCHEME_LABELS, SERVICE_TYPE_LABELS, formatIdr } from '~/data/catalog'
+import {
+  CONTENT_FORMAT_LABELS,
+  DISTRIBUTION_MODE_LABELS,
+  PAYMENT_SCHEME_LABELS,
+  SERVICE_TYPE_LABELS,
+  formatIdr,
+} from '~/data/catalog'
 import { ORDER_STATUS_LABELS, formatShortDateTime, type PaymentChannel } from '~/data/orders'
 
 definePageMeta({
@@ -118,7 +124,7 @@ async function openUnreadAdminChat() {
               <div class="flex flex-wrap items-center gap-2.5 text-[10px] font-bold tracking-[1.6px] uppercase">
                 <span
                   class="px-2.5 py-1 print:border print:border-[#0b0b0b] print:bg-white print:text-[#0b0b0b]"
-                  :class="order.status === 'CANCELLED' ? 'bg-[#292929] text-[#ccc]' : 'bg-[#ed3541] text-white'"
+                  :class="order.status === 'CANCELLED' ? 'bg-[#292929] text-[#ccc]' : 'bg-[#c81e2b] text-white'"
                 >
                   {{ ORDER_STATUS_LABELS[order.status] }}
                 </span>
@@ -142,7 +148,7 @@ async function openUnreadAdminChat() {
               <button
                 v-if="canTriggerPaymentModal"
                 type="button"
-                class="no-print mt-1 inline-flex min-h-[44px] cursor-pointer items-center gap-2 bg-[#ed3541] px-5 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                class="no-print mt-1 inline-flex min-h-[44px] cursor-pointer items-center gap-2 bg-[#c81e2b] px-5 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 @click="isPaymentModalOpen = true"
               >
                 <span>{{ order.paymentSummary.paidIdr === 0 ? 'BAYAR SEKARANG' : 'LUNASI SISA TAGIHAN' }}</span>
@@ -176,7 +182,7 @@ async function openUnreadAdminChat() {
           class="no-print mt-6 flex flex-wrap items-center justify-between gap-3 border-l-4 border-[#ed3541] bg-[#0b0b0b] px-5 py-3.5 text-white"
         >
           <div class="text-[12px] leading-[1.5]">
-            <span class="mr-2 inline-block bg-[#ed3541] px-2 py-0.5 text-[9px] font-black tracking-[1.2px] uppercase tabular-nums">
+            <span class="mr-2 inline-block bg-[#c81e2b] px-2 py-0.5 text-[9px] font-black tracking-[1.2px] uppercase tabular-nums">
               {{ unreadAdminCount }} PESAN BARU
             </span>
             <span>Admin Operasional mengirim balasan atau pembaruan untuk pesanan ini.</span>
@@ -193,53 +199,111 @@ async function openUnreadAdminChat() {
         <!-- Grid Rincian Akun, Brief/Jadwal + Live Chat Admin & Riwayat -->
         <div class="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-[1.15fr_0.85fr] lg:items-start">
           <div class="space-y-6">
-            <!-- Snapshot Akun Media -->
+            <!-- Rincian Nota Multi-Item / Snapshot Akun Media -->
             <div class="border border-black/15 bg-white p-6">
-              <div class="mb-4 flex items-center justify-between border-b border-black/10 pb-3">
-                <h2 class="m-0 text-[12px] font-bold tracking-[1.5px] uppercase">
-                  AKUN MEDIA TERKUNCI ({{ order.accountsSnapshot.length }})
-                </h2>
-                <span class="text-[11px] text-[#525252]">{{ DISTRIBUTION_MODE_LABELS[order.distributionMode] }}</span>
-              </div>
-              <div class="divide-y divide-black/10">
+              <template v-if="order.itemsSnapshot && order.itemsSnapshot.length > 0">
+                <div class="mb-4 flex items-center justify-between border-b border-black/10 pb-3">
+                  <h2 class="m-0 text-[12px] font-bold tracking-[1.5px] uppercase">
+                    RINCIAN NOTA PESANAN ({{ order.itemsSnapshot.length }} ITEM)
+                  </h2>
+                  <span class="text-[11px] font-semibold text-[#525252]">TARIF TERKUNCI</span>
+                </div>
+                <div class="divide-y divide-black/10">
+                  <div
+                    v-for="item in order.itemsSnapshot"
+                    :key="item.id"
+                    class="py-3.5 text-[12px]"
+                  >
+                    <div class="flex items-baseline justify-between gap-3">
+                      <div>
+                        <span class="inline-block border border-[#ed3541]/40 bg-[#ed3541]/10 px-2 py-0.5 text-[9px] font-bold tracking-[1.1px] text-[#b81d28] uppercase print:border-[#0b0b0b] print:bg-white print:text-[#0b0b0b]">
+                          {{ CONTENT_FORMAT_LABELS[item.contentFormat] }}
+                        </span>
+                        <div class="mt-1.5 font-extrabold text-[#0b0b0b]">{{ item.label }}</div>
+                        <div class="text-[11px] text-[#525252]">{{ item.sublabel }}</div>
+                      </div>
+                      <div class="shrink-0 text-[14px] font-black text-[#0b0b0b] tabular-nums">
+                        {{ formatIdr(item.subtotalIdr) }}
+                      </div>
+                    </div>
+
+                    <div v-if="item.itemKind === 'A_LA_CARTE'" class="mt-2 space-y-1 border-l-2 border-black/15 pl-3 text-[11px]">
+                      <div
+                        v-for="acc in item.accounts"
+                        :key="`${item.id}-${acc.id}`"
+                        class="flex items-baseline justify-between gap-2 text-[#333]"
+                      >
+                        <span>1x {{ CONTENT_FORMAT_LABELS[item.contentFormat] }} — <strong>{{ acc.handle }}</strong></span>
+                        <span class="font-semibold tabular-nums">{{ acc.appliedUnitPriceIdr !== null ? formatIdr(acc.appliedUnitPriceIdr) : 'PAKET' }}</span>
+                      </div>
+                    </div>
+                    <div v-else class="mt-2 flex flex-wrap gap-1.5">
+                      <span
+                        v-for="acc in item.accounts"
+                        :key="`${item.id}-${acc.id}`"
+                        class="border border-black/15 bg-[#f6f5f2] px-2 py-0.5 text-[10px] font-medium text-[#222]"
+                      >
+                        {{ acc.handle }}
+                      </span>
+                    </div>
+                    <div v-if="item.bonusMirroringNote" class="mt-2 text-[11px] font-bold text-[#b81d28] print:text-[#0b0b0b]">
+                      + {{ item.bonusMirroringNote }}
+                    </div>
+                  </div>
+                </div>
+                <div class="mt-3 flex items-baseline justify-between gap-2 border-t border-black/15 pt-3 text-[13px] font-extrabold text-[#0b0b0b]">
+                  <span>Total Nota</span>
+                  <span class="text-[#b81d28] tabular-nums print:text-[#0b0b0b]">{{ formatIdr(order.paymentSummary.totalIdr) }}</span>
+                </div>
+              </template>
+
+              <template v-else>
+                <div class="mb-4 flex items-center justify-between border-b border-black/10 pb-3">
+                  <h2 class="m-0 text-[12px] font-bold tracking-[1.5px] uppercase">
+                    AKUN MEDIA TERKUNCI ({{ order.accountsSnapshot.length }})
+                  </h2>
+                  <span class="text-[11px] text-[#525252]">{{ DISTRIBUTION_MODE_LABELS[order.distributionMode] }}</span>
+                </div>
+                <div class="divide-y divide-black/10">
+                  <div
+                    v-for="acc in order.accountsSnapshot"
+                    :key="acc.id"
+                    class="flex items-center justify-between gap-3 py-2.5 text-[12px]"
+                  >
+                    <div>
+                      <div class="font-bold text-[#0b0b0b]">{{ acc.name }}</div>
+                      <div class="text-[11px] text-[#525252]">{{ acc.handle }} · {{ acc.regionLabel }}</div>
+                    </div>
+                    <div class="font-bold text-[#0b0b0b] tabular-nums">
+                      {{ acc.appliedUnitPriceIdr !== null ? formatIdr(acc.appliedUnitPriceIdr) : 'PAKET TETAP' }}
+                    </div>
+                  </div>
+                </div>
                 <div
-                  v-for="acc in order.accountsSnapshot"
-                  :key="acc.id"
-                  class="flex items-center justify-between gap-3 py-2.5 text-[12px]"
+                  v-if="visitBaseFeeIdr > 0"
+                  class="mt-4 space-y-2 border-t border-black/15 pt-3.5 text-[12px]"
                 >
-                  <div>
-                    <div class="font-bold text-[#0b0b0b]">{{ acc.name }}</div>
-                    <div class="text-[11px] text-[#525252]">{{ acc.handle }} · {{ acc.regionLabel }}</div>
+                  <div class="flex items-baseline justify-between gap-2 text-[#525252]">
+                    <span>Subtotal {{ order.accountsSnapshot.length }} Akun Media</span>
+                    <span class="font-semibold text-[#0b0b0b] tabular-nums">{{ formatIdr(accountsSubtotalIdr) }}</span>
                   </div>
-                  <div class="font-bold text-[#0b0b0b] tabular-nums">
-                    {{ acc.appliedUnitPriceIdr !== null ? formatIdr(acc.appliedUnitPriceIdr) : 'PAKET TETAP' }}
+                  <div class="flex items-baseline justify-between gap-2 text-[#525252]">
+                    <span>Biaya Kru Liputan &amp; Editing Visit</span>
+                    <span class="font-semibold text-[#0b0b0b] tabular-nums">{{ formatIdr(visitBaseFeeIdr) }}</span>
+                  </div>
+                  <div class="flex items-baseline justify-between gap-2 border-t border-black/10 pt-2 font-extrabold text-[#0b0b0b]">
+                    <span>Total Pesanan</span>
+                    <span class="text-[#b81d28] tabular-nums">{{ formatIdr(order.paymentSummary.totalIdr) }}</span>
                   </div>
                 </div>
-              </div>
-              <div
-                v-if="visitBaseFeeIdr > 0"
-                class="mt-4 space-y-2 border-t border-black/15 pt-3.5 text-[12px]"
-              >
-                <div class="flex items-baseline justify-between gap-2 text-[#525252]">
-                  <span>Subtotal {{ order.accountsSnapshot.length }} Akun Media</span>
-                  <span class="font-semibold text-[#0b0b0b] tabular-nums">{{ formatIdr(accountsSubtotalIdr) }}</span>
+                <div
+                  v-else-if="order.pricingStrategy === 'FIXED_PACKAGE'"
+                  class="mt-4 flex items-baseline justify-between gap-2 border-t border-black/15 pt-3 text-[12px]"
+                >
+                  <span class="text-[#525252]">Harga Bundel Tetap ({{ order.accountsSnapshot.length }} Akun)</span>
+                  <span class="font-extrabold text-[#0b0b0b] tabular-nums">{{ formatIdr(order.paymentSummary.totalIdr) }}</span>
                 </div>
-                <div class="flex items-baseline justify-between gap-2 text-[#525252]">
-                  <span>Biaya Kru Liputan &amp; Editing Visit</span>
-                  <span class="font-semibold text-[#0b0b0b] tabular-nums">{{ formatIdr(visitBaseFeeIdr) }}</span>
-                </div>
-                <div class="flex items-baseline justify-between gap-2 border-t border-black/10 pt-2 font-extrabold text-[#0b0b0b]">
-                  <span>Total Pesanan</span>
-                  <span class="text-[#ed3541] tabular-nums">{{ formatIdr(order.paymentSummary.totalIdr) }}</span>
-                </div>
-              </div>
-              <div
-                v-else-if="order.pricingStrategy === 'FIXED_PACKAGE'"
-                class="mt-4 flex items-baseline justify-between gap-2 border-t border-black/15 pt-3 text-[12px]"
-              >
-                <span class="text-[#525252]">Harga Bundel Tetap ({{ order.accountsSnapshot.length }} Akun)</span>
-                <span class="font-extrabold text-[#0b0b0b] tabular-nums">{{ formatIdr(order.paymentSummary.totalIdr) }}</span>
-              </div>
+              </template>
             </div>
 
             <!-- Rincian Pembayaran, Pelunasan DP & Bukti Tagihan -->
