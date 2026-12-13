@@ -107,7 +107,7 @@ async function navigateToPortal(path: string) {
       JARINGAN MEDIA DIGITAL
     </p>
 
-    <div class="flex items-center gap-3 sm:gap-4">
+    <div data-pwa-spotlight="nav-actions" class="flex items-center gap-3 sm:gap-4">
       <NotificationBell v-if="isAuthHydrated && currentCustomer" />
       <button
         type="button"

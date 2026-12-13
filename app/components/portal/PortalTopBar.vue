@@ -19,7 +19,7 @@ async function handleLogout() {
 </script>
 
 <template>
-  <header class="w-full border-b border-[#292929] bg-[#0b0b0b] text-white">
+  <header class="no-print w-full border-b border-[#292929] bg-[#0b0b0b] text-white">
     <div class="mx-auto flex min-h-[72px] max-w-[1600px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-[6%] py-3 max-[700px]:px-[5%]">
       <div class="flex items-center gap-6">
         <NuxtLink
@@ -35,7 +35,7 @@ async function handleLogout() {
         </span>
       </div>
 
-      <nav class="flex items-center gap-2 sm:gap-5" aria-label="Navigasi portal pelanggan">
+      <nav data-pwa-spotlight="nav-actions" class="flex items-center gap-2 sm:gap-5" aria-label="Navigasi portal pelanggan">
         <NuxtLink
           to="/#katalog"
           class="hidden min-h-[44px] items-center text-[11px] font-semibold tracking-[1.1px] text-[#ccc] uppercase no-underline transition-colors hover:text-[#ed3541] sm:inline-flex focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541]"
