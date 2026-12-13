@@ -37,7 +37,11 @@ import {
 import {
   appendCustomerChatMessage,
   applyPreviewAdminAction,
+  buildSampleAdminDriveReply,
+  extractDrivePreviewUrl,
+  extractGoogleDriveLinks,
   markAdminMessagesRead,
+  parseChatMessageSegments,
 } from '../app/data/order-chat-preview.ts'
 
 console.log('=== Verifikasi Kontrak Checkout, Pembayaran & Portal Pelanggan (2A) ===\n')
@@ -50,6 +54,15 @@ const mockCustomer = {
   brandName: 'Kopi Mahakam',
   createdAt: '2026-11-17T00:00:00Z',
 }
+
+function futureIsoDate(daysAhead) {
+  return getLocalTodayIsoDate(new Date(Date.now() + daysAhead * 86_400_000))
+}
+
+const FUTURE_DATE_A = futureIsoDate(5)
+const FUTURE_DATE_B = futureIsoDate(10)
+const FUTURE_DATE_C = futureIsoDate(12)
+const FUTURE_DATE_D = futureIsoDate(18)
 
 // 1. Validasi Input Kontak & URL Materi
 assert.equal(isValidEmail('aulia@kopimahakam.id'), true)
@@ -114,7 +127,7 @@ const dpOrderRes = createOrderRecordFromCheckout(
     paymentScheme: 'DP',
     invoiceCompanyName: '',
     invoicePoNumber: '',
-    targetPublishDate: '2026-12-01',
+    targetPublishDate: FUTURE_DATE_A,
     initialNotes: 'Promo opening cabang',
   },
   MEDIA_ACCOUNTS,
@@ -341,7 +354,7 @@ const timeWithoutDateAttempt = createOrderRecordFromCheckout(
 assert.equal(timeWithoutDateAttempt.ok, false, 'Jam target tanpa tanggal wajib ditolak')
 
 const badMapsUrlAttempt = resolveCheckoutSchedulePreference('VISIT_PRODUCTION', {
-  targetPublishDate: '2026-12-20',
+  targetPublishDate: FUTURE_DATE_B,
   targetPublishTimeWita: '10:00',
   visitMeetingLocation: 'Outlet Borneo Rasa',
   visitMeetingMapsUrl: 'http://maps.google.com/?q=Samarinda',
@@ -372,7 +385,7 @@ const visitWithLocation = createOrderRecordFromCheckout(
     paymentScheme: 'FULL',
     invoiceCompanyName: '',
     invoicePoNumber: '',
-    targetPublishDate: '2026-12-20',
+    targetPublishDate: FUTURE_DATE_B,
     targetPublishTimeWita: '10:00',
     visitMeetingLocation: 'Outlet Borneo Rasa, Jl. Antasari No. 12, Samarinda',
     visitMeetingMapsUrl: 'https://maps.google.com/?q=Samarinda',
@@ -385,7 +398,7 @@ assert.equal(visitWithLocation.ok, true)
 if (visitWithLocation.ok) {
   assert.equal(visitWithLocation.order.schedulePreference.serviceType, 'VISIT_PRODUCTION')
   if (visitWithLocation.order.schedulePreference.serviceType === 'VISIT_PRODUCTION') {
-    assert.equal(visitWithLocation.order.schedulePreference.preferredDate, '2026-12-20')
+    assert.equal(visitWithLocation.order.schedulePreference.preferredDate, FUTURE_DATE_B)
     assert.equal(visitWithLocation.order.schedulePreference.preferredTimeWita, '10:00')
     assert.equal(
       visitWithLocation.order.schedulePreference.meetingLocation,
@@ -416,7 +429,7 @@ assert.equal(prefilledVisitBrief.serviceType, 'VISIT_PRODUCTION')
 if (prefilledVisitBrief.serviceType === 'VISIT_PRODUCTION') {
   assert.equal(prefilledVisitBrief.locationAddress, 'Outlet Borneo Rasa, Jl. Antasari No. 12, Samarinda')
   assert.equal(prefilledVisitBrief.meetingMapsUrl, 'https://maps.google.com/?q=Samarinda')
-  assert.equal(prefilledVisitBrief.preferredVisitDate, '2026-12-20')
+  assert.equal(prefilledVisitBrief.preferredVisitDate, FUTURE_DATE_B)
   assert.equal(prefilledVisitBrief.preferredVisitTimeWita, '10:00')
 }
 
@@ -474,7 +487,7 @@ if (submittedVisit.ok) {
 
       const scheduledOrder = applyPreviewAdminAction(afterRead, {
         type: 'CONFIRM_SCHEDULE',
-        date: '2026-12-20',
+        date: FUTURE_DATE_B,
         timeWita: '10:00',
       })
       assert.equal(scheduledOrder.ok, true)
@@ -550,7 +563,7 @@ if (directDraft.serviceType === 'DIRECT_POST') {
       caption: 'Promo Grand Opening Diskon 30% di Samarinda mulai hari ini!',
       mentionHandles: '@hallopedia.id',
       ctaLink: 'https://wa.me/6281234567890',
-      preferredPublishDate: '2026-12-22',
+      preferredPublishDate: FUTURE_DATE_C,
       preferredPublishTimeWita: '16:00',
     },
     materials: [...(goodDriveMat.ok ? [goodDriveMat.item] : [])],
@@ -700,7 +713,7 @@ if (vs1Order.ok) {
             locationAddress: 'Jl. P. Antasari No. 99, Samarinda',
             picName: 'Budi',
             picPhone: '081234567890',
-            preferredVisitDate: '2026-12-28',
+            preferredVisitDate: FUTURE_DATE_D,
             preferredVisitTimeWita: '13:00',
           },
           materials: [],
@@ -850,5 +863,114 @@ assert.ok(swSource.includes('showNotification') && swSource.includes('/dashboard
 const nuxtCfgSource = readFileSync(nuxtCfgPath, 'utf8')
 assert.ok(nuxtCfgSource.includes('/manifest.webmanifest') && nuxtCfgSource.includes('theme-color'))
 
-console.log('[PASS] Tahap 2C (Dashboard Metrik/Filter, Pelunasan DP, Siklus Invoice, Batal Aman & PWA Shell) terverifikasi.')
-console.log('\nSEMUA PENGECEKAN PORTAL PELANGGAN (2A + 2B + 2B.1 + 2C) LULUS (0 ERROR).')
+// Verifikasi 02C.3: Onboarding PWA 1-Kali, Slot Gambar Pratinjau, Tombol Install Selalu Tersedia & Bebas Jargon
+const pwaStatusPath = resolve('app/composables/usePwaStatus.ts')
+const pwaGuideModalPath = resolve('app/components/portal/PwaInstallGuideModal.vue')
+const pwaBannerPath = resolve('app/components/portal/PwaPortalBanner.vue')
+assert.equal(existsSync(pwaGuideModalPath), true, 'PwaInstallGuideModal.vue wajib tersedia')
+
+const pwaStatusSource = readFileSync(pwaStatusPath, 'utf8')
+assert.ok(
+  pwaStatusSource.includes('hallopedia:pwa:onboarding-seen:v1') &&
+    pwaStatusSource.includes('PWA_INSTALL_PREVIEW_IMAGE_URL') &&
+    pwaStatusSource.includes('maybeShowFirstVisitOnboarding') &&
+    pwaStatusSource.includes('triggerSmartInstall'),
+  'usePwaStatus.ts wajib memiliki flag onboarding 1-kali, slot gambar pratinjau, dan triggerSmartInstall',
+)
+
+const pwaGuideSource = readFileSync(pwaGuideModalPath, 'utf8')
+assert.ok(
+  pwaStatusSource.includes('01 / IPHONE & IPAD') &&
+    pwaStatusSource.includes('02 / ANDROID') &&
+    pwaStatusSource.includes('03 / LAPTOP & DESKTOP') &&
+    pwaGuideSource.includes('useModalAccessibility') &&
+    pwaGuideSource.includes('backdrop-blur-md') &&
+    pwaGuideSource.includes('bg-white text-[#0b0b0b]') &&
+    pwaGuideSource.includes('data-pwa-spotlight') &&
+    pwaGuideSource.includes('100% AMAN &amp; RINGAN') &&
+    pwaGuideSource.includes('PASANG SEKARANG'),
+  'PwaInstallGuideModal.vue wajib berpola Spotlight Coachmark (useModalAccessibility, backdrop-blur-md, kartu terang bg-white, spotlight panah SVG, & 2 langkah ringkas)',
+)
+assert.equal(
+  pwaGuideSource.includes('overflow-y-auto'),
+  false,
+  'PwaInstallGuideModal.vue tidak boleh memiliki overflow-y-auto yang memicu scrollbar vertikal',
+)
+
+const pwaBannerSource = readFileSync(pwaBannerPath, 'utf8')
+assert.equal(
+  pwaBannerSource.includes('SERVICE WORKER SIAP'),
+  false,
+  'PwaPortalBanner.vue tidak boleh menampilkan jargon developer SERVICE WORKER SIAP',
+)
+assert.ok(
+  pwaBannerSource.includes('v-if="!isStandalone"') && pwaBannerSource.includes('PASANG APLIKASI'),
+  'Tombol PASANG APLIKASI di PwaPortalBanner.vue wajib selalu tampil saat !isStandalone',
+)
+
+console.log('[PASS] Tahap 2C & 2C.3 (Dashboard Metrik/Filter, Pelunasan DP, Siklus Invoice, Batal Aman, PWA Shell & Onboarding 1-Kali) terverifikasi.')
+
+// 8. Tahap 2C.5: Tautan Google Drive Hasil Produksi di Live Chat (Auto-Linkify Anti-XSS, Preview Drive & Quick-Reply Revisi)
+const driveMsgSample =
+  'Silakan tinjau video hasil editing (https://drive.google.com/file/d/1AbCDefGhIJkLmNoPQrStUvWxYz12345/view?usp=sharing). Bila OK, balas ACC.'
+const driveSegments = parseChatMessageSegments(driveMsgSample)
+const driveLinkSegs = driveSegments.filter((s) => s.kind === 'link')
+assert.equal(driveLinkSegs.length, 1, 'Tautan Google Drive dalam kurung/titik wajib terdeteksi tepat 1 segmen link')
+if (driveLinkSegs[0]?.kind === 'link') {
+  assert.equal(driveLinkSegs[0].url, 'https://drive.google.com/file/d/1AbCDefGhIJkLmNoPQrStUvWxYz12345/view?usp=sharing')
+  assert.equal(driveLinkSegs[0].isGoogleDrive, true)
+}
+assert.equal(
+  extractDrivePreviewUrl('https://drive.google.com/file/d/1AbCDefGhIJkLmNoPQrStUvWxYz12345/view?usp=sharing'),
+  'https://drive.google.com/file/d/1AbCDefGhIJkLmNoPQrStUvWxYz12345/preview',
+)
+assert.equal(
+  extractDrivePreviewUrl('https://drive.google.com/open?id=1AbCDefGhIJkLmNoPQrStUvWxYz12345'),
+  'https://drive.google.com/file/d/1AbCDefGhIJkLmNoPQrStUvWxYz12345/preview',
+)
+
+const folderAttachments = extractGoogleDriveLinks(
+  'Folder materi: https://drive.google.com/drive/folders/1AbCDefGhIJkLmNoPQrSt dan bukti https://www.instagram.com/p/HallopediaPromo/',
+)
+assert.equal(folderAttachments.length, 1, 'Link non-Drive (Instagram) tidak boleh masuk daftar kartu Google Drive')
+assert.equal(folderAttachments[0]?.kind, 'FOLDER')
+assert.equal(folderAttachments[0]?.previewUrl, null)
+
+const unsafeSegments = parseChatMessageSegments(
+  'Uji keamanan: javascript:alert(1) dan http://drive.google.com/file/d/1AbCDefGhIJkLmNoPQrStUvWxYz12345/view',
+)
+assert.equal(
+  unsafeSegments.filter((s) => s.kind === 'link').length,
+  0,
+  'Skema javascript: dan http: non-HTTPS tidak boleh pernah dijadikan link aktif',
+)
+
+const sampleAdminDriveText = buildSampleAdminDriveReply('HLP-2026-001', 'VISIT_PRODUCTION')
+const sampleDriveAttachments = extractGoogleDriveLinks(sampleAdminDriveText)
+assert.equal(sampleDriveAttachments.length, 1)
+assert.equal(sampleDriveAttachments[0]?.kind, 'FILE')
+assert.ok(sampleDriveAttachments[0]?.previewUrl?.endsWith('/preview'))
+
+const chatCardPath = resolve('app/components/portal/OrderAdminChatCard.vue')
+const drivePreviewModalPath = resolve('app/components/portal/OrderChatDrivePreviewModal.vue')
+assert.equal(existsSync(drivePreviewModalPath), true, 'OrderChatDrivePreviewModal.vue wajib tersedia')
+const chatCardSource = readFileSync(chatCardPath, 'utf8')
+const driveModalSource = readFileSync(drivePreviewModalPath, 'utf8')
+assert.equal(chatCardSource.includes('v-html'), false, 'OrderAdminChatCard.vue dilarang memakai v-html')
+assert.ok(
+  chatCardSource.includes('parseChatMessageSegments') &&
+    chatCardSource.includes('extractGoogleDriveLinks') &&
+    chatCardSource.includes('rel="noopener noreferrer"') &&
+    chatCardSource.includes('ACC siap tayang') &&
+    chatCardSource.includes('mohon revisi'),
+  'OrderAdminChatCard.vue wajib mendukung link aman, kartu Drive, serta quick-reply ACC & revisi',
+)
+assert.ok(
+  driveModalSource.includes('useModalAccessibility') &&
+    driveModalSource.includes('BUKA DI GOOGLE DRIVE') &&
+    driveModalSource.includes('rel="noopener noreferrer"'),
+  'OrderChatDrivePreviewModal.vue wajib mengunci aksesibilitas modal dan fallback Google Drive',
+)
+
+console.log('[PASS] Tahap 2C.5 (Link Google Drive Live Chat Anti-XSS, Modal Pratinjau Drive & Quick-Reply ACC/Revisi) terverifikasi.')
+console.log('\nSEMUA PENGECEKAN PORTAL PELANGGAN (2A + 2B + 2B.1 + 2C + 2C.3 + 2C.5) LULUS (0 ERROR).')
