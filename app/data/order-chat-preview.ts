@@ -2,11 +2,146 @@ import { sanitizeInstagramPermalink } from './catalog.ts'
 import {
   formatIndonesianFullDateTime,
   getLocalTodayIsoDate,
+  sanitizeGoogleDriveOrHttpsUrl,
   type OrderRecord,
   type OrderSchedulePreference,
   type PublicationScheduleItem,
 } from './order-types.ts'
 import { buildPlannedSchedules } from './order-workspace.ts'
+
+export type ChatMessageSegment =
+  | { kind: 'text'; value: string }
+  | { kind: 'link'; url: string; displayText: string; isGoogleDrive: boolean }
+
+export interface GoogleDriveLinkAttachment {
+  url: string
+  previewUrl: string | null
+  kind: 'FILE' | 'FOLDER' | 'DOCS'
+  actionLabel: string
+}
+
+const CHAT_URL_PATTERN = /https?:\/\/[^\s<>"']+/gi
+const TRAILING_URL_PUNCTUATION = /[.,;:!?)\]\}'"]+$/
+const DRIVE_FILE_ID_PATTERN = /^[a-zA-Z0-9_-]{10,120}$/
+
+export function isGoogleDriveHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase()
+  return lower === 'drive.google.com' || lower === 'docs.google.com'
+}
+
+export function extractDrivePreviewUrl(rawUrl: string): string | null {
+  const safeUrl = sanitizeGoogleDriveOrHttpsUrl(rawUrl)
+  if (!safeUrl) return null
+  const parsed = new URL(safeUrl)
+  if (parsed.hostname.toLowerCase() !== 'drive.google.com') return null
+
+  const fileMatch = parsed.pathname.match(/^\/file\/d\/([a-zA-Z0-9_-]{10,120})(?:\/|$)/)
+  if (fileMatch?.[1]) {
+    return `https://drive.google.com/file/d/${fileMatch[1]}/preview`
+  }
+
+  if (parsed.pathname === '/open' || parsed.pathname === '/uc') {
+    const queryId = parsed.searchParams.get('id')?.trim() ?? ''
+    if (DRIVE_FILE_ID_PATTERN.test(queryId)) {
+      return `https://drive.google.com/file/d/${queryId}/preview`
+    }
+  }
+  return null
+}
+
+function pushTextSegment(segments: ChatMessageSegment[], value: string) {
+  if (!value) return
+  const prev = segments[segments.length - 1]
+  if (prev && prev.kind === 'text') {
+    prev.value += value
+    return
+  }
+  segments.push({ kind: 'text', value })
+}
+
+export function parseChatMessageSegments(rawText: string): ChatMessageSegment[] {
+  if (!rawText) return []
+  const segments: ChatMessageSegment[] = []
+  let lastIndex = 0
+  CHAT_URL_PATTERN.lastIndex = 0
+
+  let match: RegExpExecArray | null
+  while ((match = CHAT_URL_PATTERN.exec(rawText)) !== null) {
+    const start = match.index
+    const matchedToken = match[0]
+    if (start > lastIndex) {
+      pushTextSegment(segments, rawText.slice(lastIndex, start))
+    }
+
+    const strippedTrailing = matchedToken.match(TRAILING_URL_PUNCTUATION)?.[0] ?? ''
+    const cleanToken = strippedTrailing
+      ? matchedToken.slice(0, matchedToken.length - strippedTrailing.length)
+      : matchedToken
+    const safeUrl = sanitizeGoogleDriveOrHttpsUrl(cleanToken)
+
+    if (safeUrl) {
+      const parsed = new URL(safeUrl)
+      segments.push({
+        kind: 'link',
+        url: safeUrl,
+        displayText: cleanToken,
+        isGoogleDrive: isGoogleDriveHostname(parsed.hostname),
+      })
+      pushTextSegment(segments, strippedTrailing)
+    } else {
+      pushTextSegment(segments, matchedToken)
+    }
+    lastIndex = start + matchedToken.length
+  }
+
+  if (lastIndex < rawText.length) {
+    pushTextSegment(segments, rawText.slice(lastIndex))
+  }
+  return segments
+}
+
+export function extractGoogleDriveLinks(rawText: string): GoogleDriveLinkAttachment[] {
+  const attachments: GoogleDriveLinkAttachment[] = []
+  const seenUrls = new Set<string>()
+
+  for (const seg of parseChatMessageSegments(rawText)) {
+    if (seg.kind !== 'link' || !seg.isGoogleDrive || seenUrls.has(seg.url)) continue
+    seenUrls.add(seg.url)
+    const previewUrl = extractDrivePreviewUrl(seg.url)
+    const parsed = new URL(seg.url)
+    if (previewUrl) {
+      attachments.push({
+        url: seg.url,
+        previewUrl,
+        kind: 'FILE',
+        actionLabel: 'TINJAU DI GOOGLE DRIVE ↗',
+      })
+    } else if (parsed.pathname.includes('/folders/')) {
+      attachments.push({
+        url: seg.url,
+        previewUrl: null,
+        kind: 'FOLDER',
+        actionLabel: 'BUKA FOLDER DRIVE ↗',
+      })
+    } else {
+      attachments.push({
+        url: seg.url,
+        previewUrl: null,
+        kind: 'DOCS',
+        actionLabel: 'BUKA TAUTAN GOOGLE DRIVE ↗',
+      })
+    }
+  }
+  return attachments
+}
+
+export function buildSampleAdminDriveReply(
+  orderCode: string,
+  serviceType: OrderRecord['serviceType'],
+): string {
+  const workLabel = serviceType === 'VISIT_PRODUCTION' ? 'video hasil liputan & editing' : 'draf materi tayang'
+  return `Halo Kak, berikut ${workLabel} untuk pesanan ${orderCode}: https://drive.google.com/file/d/1HallopediaHasilProduksi2026/view?usp=sharing — silakan ditinjau dan kabari kami bila sudah sesuai (ACC) atau ada bagian yang ingin direvisi.`
+}
 
 function addOneDayIso(baseIso: string): string {
   const [y, m, d] = baseIso.split('-').map(Number)

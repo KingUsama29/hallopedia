@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, h, nextTick, ref, watch } from 'vue'
+import OrderChatDrivePreviewModal from '~/components/portal/OrderChatDrivePreviewModal.vue'
 import { useOrderPortal } from '~/composables/useOrderPortal'
-import type { AdminPreviewAction } from '~/data/order-chat-preview'
+import {
+  buildSampleAdminDriveReply,
+  extractGoogleDriveLinks,
+  parseChatMessageSegments,
+  type AdminPreviewAction,
+  type GoogleDriveLinkAttachment,
+} from '~/data/order-chat-preview'
 import { formatShortDateTime, type OrderRecord } from '~/data/orders'
 
 const props = defineProps<{
@@ -16,13 +23,15 @@ const chatError = ref('')
 const previewError = ref('')
 const previewAdminText = ref('')
 const previewPublishedUrl = ref('https://www.instagram.com/p/HallopediaPromo/')
+const activeDrivePreview = ref<GoogleDriveLinkAttachment | null>(null)
 const chatInputRef = ref<HTMLTextAreaElement | null>(null)
 const messageLogRef = ref<HTMLElement | null>(null)
 
 const QUICK_ORDER_PROMPTS = [
+  'Hasil video sudah saya tinjau dan sesuai (ACC siap tayang).',
+  'Sudah saya tinjau, mohon revisi pada bagian: ',
   'Brief & tautan materi Google Drive sudah saya lengkapi.',
   'Mohon konfirmasi slot jadwal tayang / pertemuan WITA.',
-  'Ada penyesuaian kecil pada caption, mohon dicek Admin.',
 ] as const
 
 const DOUBLE_CHECK_PATHS = [
@@ -70,6 +79,7 @@ watch(
   () => props.order.id,
   () => {
     isChatOpen.value = false
+    activeDrivePreview.value = null
     chatError.value = ''
     previewError.value = ''
   },
@@ -224,7 +234,33 @@ function runPreviewAction(action: AdminPreviewAction, resetInput?: boolean) {
                 : 'border-black/15 bg-white text-[#0b0b0b]'
           "
         >
-          {{ msg.text }}
+          <template v-for="(seg, sIdx) in parseChatMessageSegments(msg.text)" :key="sIdx">
+            <template v-if="seg.kind === 'text'">{{ seg.value }}</template>
+            <a v-else :href="seg.url" target="_blank" rel="noopener noreferrer" class="underline decoration-current/70 underline-offset-2 break-all transition-opacity hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]">{{ seg.displayText }}</a>
+          </template>
+        </div>
+        <div
+          v-if="msg.senderRole === 'ADMIN' && extractGoogleDriveLinks(msg.text).length > 0"
+          class="mt-1.5 w-full max-w-[90%] space-y-1.5"
+        >
+          <div
+            v-for="drive in extractGoogleDriveLinks(msg.text)"
+            :key="drive.url"
+            class="border border-black/15 bg-white p-3 text-[#0b0b0b]"
+          >
+            <div class="flex items-center gap-1.5 text-[9px] font-bold tracking-[1.4px] text-[#525252] uppercase">
+              <span class="h-[6px] w-[6px] rounded-full bg-[#ed3541]" aria-hidden="true"></span>
+              <span>HASIL PRODUKSI · GOOGLE DRIVE</span>
+            </div>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <a :href="drive.url" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center bg-[#0b0b0b] px-3 py-1.5 text-[10px] font-bold tracking-[1.1px] text-white uppercase no-underline transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]">
+                {{ drive.actionLabel }}
+              </a>
+              <button v-if="drive.previewUrl" type="button" class="min-h-[36px] cursor-pointer border border-black/25 bg-[#f6f5f2] px-3 py-1.5 text-[10px] font-bold tracking-[1.1px] text-[#0b0b0b] uppercase transition-colors hover:border-[#ed3541] hover:text-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]" @click="activeDrivePreview = drive">
+                PUTAR PRATINJAU
+              </button>
+            </div>
+          </div>
         </div>
         <div class="mt-1 flex items-center gap-1.5 text-[10px] text-[#525252]">
           <span class="font-semibold">{{ msg.senderName }}</span>
@@ -326,44 +362,27 @@ function runPreviewAction(action: AdminPreviewAction, resetInput?: boolean) {
         </div>
 
         <div class="flex flex-wrap gap-2">
-          <button
-            type="button"
-            :disabled="unreadByAdminCount === 0"
-            class="min-h-[38px] cursor-pointer border border-black/25 bg-white px-3 py-1.5 text-[10px] font-bold tracking-[1px] text-[#0b0b0b] uppercase hover:border-[#ed3541] hover:text-[#ed3541] disabled:cursor-not-allowed disabled:opacity-40 max-lg:min-h-[44px]"
-            @click="runPreviewAction({ type: 'MARK_CUSTOMER_MESSAGES_READ' })"
-          >
+          <button type="button" :disabled="unreadByAdminCount === 0" class="min-h-[38px] cursor-pointer border border-black/25 bg-white px-3 py-1.5 text-[10px] font-bold tracking-[1px] text-[#0b0b0b] uppercase hover:border-[#ed3541] hover:text-[#ed3541] disabled:cursor-not-allowed disabled:opacity-40 max-lg:min-h-[44px]" @click="runPreviewAction({ type: 'MARK_CUSTOMER_MESSAGES_READ' })">
             TANDAI DIBACA ADMIN ({{ unreadByAdminCount }})
           </button>
-          <button
-            type="button"
-            class="min-h-[38px] cursor-pointer border border-black/25 bg-white px-3 py-1.5 text-[10px] font-bold tracking-[1px] text-[#0b0b0b] uppercase hover:border-[#ed3541] hover:text-[#ed3541] max-lg:min-h-[44px]"
-            @click="runPreviewAction({ type: 'CONFIRM_SCHEDULE' })"
-          >
+          <button type="button" class="min-h-[38px] cursor-pointer border border-black/25 bg-white px-3 py-1.5 text-[10px] font-bold tracking-[1px] text-[#0b0b0b] uppercase hover:border-[#ed3541] hover:text-[#ed3541] max-lg:min-h-[44px]" @click="runPreviewAction({ type: 'CONFIRM_SCHEDULE' })">
             KONFIRMASI JADWAL (TERJADWAL)
+          </button>
+          <button type="button" class="min-h-[38px] cursor-pointer border border-[#0b0b0b] bg-[#0b0b0b] px-3 py-1.5 text-[10px] font-bold tracking-[1px] text-white uppercase hover:border-[#ed3541] hover:bg-[#ed3541] max-lg:min-h-[44px]" @click="runPreviewAction({ type: 'REPLY_CHAT', text: buildSampleAdminDriveReply(order.orderCode, order.serviceType) })">
+            KIRIM CONTOH LINK DRIVE HASIL
           </button>
         </div>
 
         <div class="flex gap-2">
-          <input
-            :id="`preview-admin-url-${order.id}`"
-            v-model="previewPublishedUrl"
-            name="previewPublishedUrl"
-            type="url"
-            aria-label="URL bukti tayang Instagram"
-            placeholder="https://www.instagram.com/p/..."
-            class="min-h-[40px] min-w-0 flex-1 border border-black/20 bg-white px-2.5 text-[12px] text-[#0b0b0b] max-[700px]:text-[16px]"
-          />
-          <button
-            type="button"
-            class="min-h-[40px] shrink-0 cursor-pointer border border-[#ed3541] bg-[#ed3541] px-3 text-[10px] font-bold tracking-[1px] text-white uppercase hover:bg-[#ff4754] max-lg:min-h-[44px]"
-            @click="runPreviewAction({ type: 'MARK_PUBLISHED', instagramUrl: previewPublishedUrl })"
-          >
+          <input :id="`preview-admin-url-${order.id}`" v-model="previewPublishedUrl" name="previewPublishedUrl" type="url" aria-label="URL bukti tayang Instagram" placeholder="https://www.instagram.com/p/..." class="min-h-[40px] min-w-0 flex-1 border border-black/20 bg-white px-2.5 text-[12px] text-[#0b0b0b] max-[700px]:text-[16px]" />
+          <button type="button" class="min-h-[40px] shrink-0 cursor-pointer border border-[#ed3541] bg-[#ed3541] px-3 text-[10px] font-bold tracking-[1px] text-white uppercase hover:bg-[#ff4754] max-lg:min-h-[44px]" @click="runPreviewAction({ type: 'MARK_PUBLISHED', instagramUrl: previewPublishedUrl })">
             TANDAI TAYANG
           </button>
         </div>
       </div>
     </details>
     </div>
+    <OrderChatDrivePreviewModal :attachment="activeDrivePreview" @close="activeDrivePreview = null" />
   </div>
 </template>
 
