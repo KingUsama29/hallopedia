@@ -5,12 +5,13 @@ import { syncAppBadgeCount, usePwaStatus } from '~/composables/usePwaStatus'
 
 export default defineNuxtPlugin((nuxtApp) => {
   let isBadgeWatcherBound = false
+  let onboardingTimer: number | null = null
 
   nuxtApp.hooks.hookOnce('page:finish', () => {
     void nextTick(() => {
       const { hydrateAuth } = useCustomerAuth()
       const { hydrateOrders, totalUnreadMessages } = useOrderPortal()
-      const { initPwaClient } = usePwaStatus()
+      const { initPwaClient, maybeShowFirstVisitOnboarding } = usePwaStatus()
 
       hydrateAuth()
       hydrateOrders()
@@ -25,6 +26,12 @@ export default defineNuxtPlugin((nuxtApp) => {
           },
           { immediate: true },
         )
+      }
+
+      if (import.meta.client && onboardingTimer === null) {
+        onboardingTimer = window.setTimeout(() => {
+          maybeShowFirstVisitOnboarding()
+        }, 850)
       }
     })
   })

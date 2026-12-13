@@ -5,13 +5,12 @@ import { usePwaStatus } from '~/composables/usePwaStatus'
 
 const { totalUnreadMessages } = useOrderPortal()
 const {
-  swReady,
   isStandalone,
-  canInstallPrompt,
-  supportsBadgeApi,
+  detectedPlatform,
   notificationPermission,
   refreshNotificationPermission,
-  promptInstall,
+  openInstallGuide,
+  triggerSmartInstall,
   requestNotificationPermission,
   sendPreviewBrowserNotification,
 } = usePwaStatus()
@@ -55,7 +54,7 @@ async function handleSendPreviewNotification() {
 async function handleInstallApp() {
   isWorking.value = true
   feedbackText.value = ''
-  const outcome = await promptInstall()
+  const outcome = await triggerSmartInstall()
   isWorking.value = false
   if (outcome === 'accepted') {
     feedbackText.value = 'Aplikasi Hallopedia sedang dipasang di perangkat Anda.'
@@ -73,14 +72,20 @@ async function handleInstallApp() {
         <div class="flex flex-wrap items-center gap-2 text-[9px] font-bold tracking-[1.6px] text-[#a3a3a3] uppercase">
           <span class="h-[6px] w-[6px] rounded-full bg-[#ed3541]" aria-hidden="true"></span>
           <span>APLIKASI WEB (PWA) &amp; NOTIFIKASI</span>
-          <span v-if="swReady" class="border border-[#292929] bg-[#141414] px-2 py-0.5 text-white">
-            SERVICE WORKER SIAP
-          </span>
           <span v-if="isStandalone" class="bg-[#ed3541] px-2 py-0.5 text-white">
-            MODE APLIKASI AKTIF
+            TERPASANG DI PERANGKAT
           </span>
-          <span v-else-if="supportsBadgeApi" class="border border-[#292929] bg-[#141414] px-2 py-0.5 text-[#ccc]">
-            LENCANA IKON DIDUKUNG
+          <span v-else class="border border-[#292929] bg-[#141414] px-2 py-0.5 text-white">
+            BISA DIPASANG DI HP &amp; LAPTOP
+          </span>
+          <span
+            v-if="notificationPermission === 'granted'"
+            class="border border-[#292929] bg-[#141414] px-2 py-0.5 text-[#ccc]"
+          >
+            NOTIFIKASI AKTIF
+          </span>
+          <span v-else class="border border-[#292929] bg-[#141414] px-2 py-0.5 text-[#ccc]">
+            NOTIFIKASI BALASAN ADMIN
           </span>
         </div>
 
@@ -88,14 +93,14 @@ async function handleInstallApp() {
           <template v-if="notificationPermission === 'granted'">
             Notifikasi browser aktif. Balasan Admin dan konfirmasi jadwal dapat muncul langsung di perangkat Anda.
           </template>
+          <template v-else-if="detectedPlatform === 'IOS' && !isStandalone">
+            Menggunakan iPhone atau iPad? Pasang Hallopedia ke Layar Utama Safari terlebih dahulu agar notifikasi balasan Admin &amp; jadwal tayang dapat aktif.
+          </template>
           <template v-else-if="notificationPermission === 'denied'">
             Izin notifikasi saat ini diblokir di pengaturan browser. Anda tetap dapat memantau pesan Admin melalui ikon lonceng di atas.
           </template>
-          <template v-else-if="notificationPermission === 'unsupported'">
-            Browser ini tidak mendukung Web Notification. Gunakan ikon lonceng notifikasi di bagian atas halaman untuk memantau balasan Admin.
-          </template>
           <template v-else>
-            Aktifkan notifikasi browser secara sukarela agar balasan Admin dan status pelunasan DP segera terlihat di perangkat Anda.
+            Pasang Hallopedia ke Layar Utama HP atau laptop dan aktifkan notifikasi agar balasan Admin serta status pelunasan DP segera terlihat.
           </template>
         </p>
 
@@ -105,6 +110,17 @@ async function handleInstallApp() {
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5">
+        <button
+          v-if="!isStandalone"
+          data-pwa-spotlight="install-cta"
+          type="button"
+          :disabled="isWorking"
+          class="min-h-[44px] cursor-pointer border border-white/30 bg-white px-4 py-2 text-[10px] font-extrabold tracking-[1.3px] text-[#0b0b0b] uppercase transition-colors hover:bg-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60"
+          @click="handleInstallApp"
+        >
+          PASANG APLIKASI →
+        </button>
+
         <button
           v-if="notificationPermission === 'default'"
           type="button"
@@ -126,16 +142,13 @@ async function handleInstallApp() {
         </button>
 
         <button
-          v-if="canInstallPrompt"
           type="button"
-          :disabled="isWorking"
-          class="min-h-[44px] cursor-pointer border border-white/30 bg-white px-4 py-2 text-[10px] font-extrabold tracking-[1.3px] text-[#0b0b0b] uppercase transition-colors hover:bg-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60"
-          @click="handleInstallApp"
+          class="min-h-[44px] cursor-pointer border border-[#292929] bg-[#141414] px-3.5 py-2 text-[10px] font-bold tracking-[1.2px] text-[#ccc] uppercase transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+          @click="openInstallGuide('SUMMARY')"
         >
-          PASANG APLIKASI →
+          INFO &amp; CARA PASANG ?
         </button>
       </div>
     </div>
   </section>
 </template>
-

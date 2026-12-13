@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import PwaInstallGuideModal from '~/components/portal/PwaInstallGuideModal.vue'
 import EditorialScrollRail from '~/components/ui/EditorialScrollRail.vue'
 import FloatingAssistantWidget from '~/components/ui/FloatingAssistantWidget.vue'
 
@@ -20,5 +21,6 @@ const showFloatingAssistant = computed(
     </main>
     <EditorialScrollRail />
     <FloatingAssistantWidget v-if="showFloatingAssistant" />
+    <PwaInstallGuideModal />
   </div>
 </template>

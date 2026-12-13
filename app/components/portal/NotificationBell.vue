@@ -19,8 +19,12 @@ const route = useRoute()
 const panelId = `notif-popover-${useId()}`
 const { hydrateAuth } = useCustomerAuth()
 const { customerOrders, totalUnreadMessages, hydrateOrders } = useOrderPortal()
-const { notificationPermission, refreshNotificationPermission, requestNotificationPermission } =
-  usePwaStatus()
+const {
+  notificationPermission,
+  refreshNotificationPermission,
+  requestNotificationPermission,
+  openInstallGuide,
+} = usePwaStatus()
 
 const isOpen = ref(false)
 const triggerRef = ref<HTMLButtonElement | null>(null)
@@ -93,6 +97,11 @@ async function openAllOrders() {
   await navigateTo('/dashboard/orders')
 }
 
+function handleOpenPwaGuide() {
+  closePopover(false)
+  openInstallGuide('SUMMARY')
+}
+
 function handleWindowKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && isOpen.value) {
     event.preventDefault()
@@ -124,7 +133,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="inline-flex shrink-0 items-center">
+  <div data-pwa-spotlight="notif-bell" class="inline-flex shrink-0 items-center">
     <button
       ref="triggerRef"
       type="button"
@@ -238,6 +247,14 @@ onBeforeUnmount(() => {
               >
                 <span>AKTIFKAN NOTIFIKASI BROWSER</span>
                 <span aria-hidden="true">+</span>
+              </button>
+              <button
+                type="button"
+                class="flex min-h-[40px] w-full cursor-pointer items-center justify-between border-0 bg-transparent px-4 py-2 text-[10px] font-bold tracking-[1.2px] text-[#ccc] uppercase transition-colors hover:bg-[#171717] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
+                @click="handleOpenPwaGuide"
+              >
+                <span>PASANG APLIKASI &amp; INFO NOTIFIKASI</span>
+                <span aria-hidden="true">?</span>
               </button>
               <button
                 type="button"

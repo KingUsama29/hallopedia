@@ -35,7 +35,7 @@ async function handleLogout() {
         </span>
       </div>
 
-      <nav class="flex items-center gap-2 sm:gap-5" aria-label="Navigasi portal pelanggan">
+      <nav data-pwa-spotlight="nav-actions" class="flex items-center gap-2 sm:gap-5" aria-label="Navigasi portal pelanggan">
         <NuxtLink
           to="/#katalog"
           class="hidden min-h-[44px] items-center text-[11px] font-semibold tracking-[1.1px] text-[#ccc] uppercase no-underline transition-colors hover:text-[#ed3541] sm:inline-flex focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541]"
