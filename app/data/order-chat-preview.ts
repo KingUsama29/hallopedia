@@ -206,10 +206,10 @@ export function applyPreviewAdminAction(
   order: OrderRecord,
   action: AdminPreviewAction,
 ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
-  if (order.status === 'CANCELLED') {
+  if (order.status === 'CANCELLED' || order.status === 'EXPIRED') {
     return {
       ok: false,
-      error: 'Pesanan yang sudah dibatalkan tidak dapat diperbarui atau dijadwalkan ulang.',
+      error: 'Pesanan yang sudah dibatalkan atau kedaluwarsa tidak dapat diperbarui atau dijadwalkan ulang.',
     }
   }
   const nowIso = new Date().toISOString()

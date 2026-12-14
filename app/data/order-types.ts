@@ -24,6 +24,7 @@ export type OrderStatus =
   | 'BRIEF_SUBMITTED'
   | 'SCHEDULED'
   | 'PUBLISHED'
+  | 'EXPIRED'
   | 'CANCELLED'
 
 export type PaymentChannel =
@@ -187,6 +188,7 @@ export interface OrderRecord {
   targetPublishDate: string | null
   initialNotes: string
   status: OrderStatus
+  paymentExpiresAt?: string | null
   paymentSummary: OrderPaymentSummary
   brief: OrderBriefSpec | null
   materials: OrderMaterialItem[]
@@ -218,6 +220,7 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   BRIEF_SUBMITTED: 'BRIEF & MATERI DIKIRIM',
   SCHEDULED: 'TERJADWAL',
   PUBLISHED: 'SUDAH TAYANG',
+  EXPIRED: 'KEDALUWARSA',
   CANCELLED: 'DIBATALKAN',
 }
 

@@ -9,27 +9,15 @@ import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { handleRadioGroupKeydown } from '~/composables/useRadioGroupNavigation'
-import { PAYMENT_SCHEME_LABELS, type PaymentScheme } from '~/data/catalog'
-import {
-  getLocalTodayIsoDate,
-  resolveCheckoutPricing,
-  type OrderRecord,
-  type PaymentChannel,
-} from '~/data/orders'
+import { PAYMENT_SCHEME_LABELS, formatIdr, type PaymentScheme } from '~/data/catalog'
+import { getLocalTodayIsoDate, resolveCheckoutPricing, type OrderRecord, type PaymentChannel } from '~/data/orders'
 
-definePageMeta({
-  middleware: 'auth',
-})
+definePageMeta({ middleware: 'auth' })
 
 const { accounts, packages } = useCatalogData()
-const { orderDraft, hydrateOrderDraft } = useOrderDraft()
+const { orderDraft, recreateNotice, clearRecreateNotice, hydrateOrderDraft } = useOrderDraft()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
-const {
-  hydrateOrders,
-  previewDraftCheckoutOrder,
-  commitPendingOrderWithPayment,
-  submitCheckoutOrder,
-} = useOrderPortal()
+const { hydrateOrders, previewDraftCheckoutOrder, commitPendingOrderWithPayment, submitCheckoutOrder } = useOrderPortal()
 
 const brandName = ref('')
 const contactWhatsapp = ref('')
@@ -216,7 +204,32 @@ async function handlePaymentComplete(payload: {
       </div>
 
       <!-- Checkout Grid -->
-      <div v-else class="grid grid-cols-1 gap-8 lg:grid-cols-[1.25fr_0.75fr] lg:items-start">
+      <div v-else class="space-y-6">
+        <div
+          v-if="recreateNotice"
+          role="status"
+          aria-live="polite"
+          class="flex flex-wrap items-center justify-between gap-3 border-l-4 border-[#0b0b0b] bg-white px-5 py-3.5 text-[12px] text-[#0b0b0b] shadow-none"
+        >
+          <p class="m-0 leading-[1.55]">
+            <strong class="font-bold">Nota dimuat ulang dari {{ recreateNotice.sourceOrderCode }}:</strong>
+            <template v-if="recreateNotice.priceChanged">
+              Tarif telah disesuaikan ke harga katalog terbaru ({{ formatIdr(recreateNotice.previousTotalIdr) }} → <strong class="text-[#b81d28]">{{ formatIdr(recreateNotice.nextTotalIdr) }}</strong>).
+            </template>
+            <template v-else>
+              Komposisi layanan siap dilanjutkan dengan tarif katalog terbaru ({{ formatIdr(recreateNotice.nextTotalIdr) }}).
+            </template>
+            <span v-if="recreateNotice.droppedItemsCount > 0"> {{ recreateNotice.droppedItemsCount }} item lama tidak lagi tersedia dan telah disesuaikan.</span>
+          </p>
+          <button
+            type="button"
+            class="min-h-[36px] shrink-0 cursor-pointer border border-black/20 px-3 py-1 text-[10px] font-bold tracking-[1.2px] text-[#0b0b0b] uppercase hover:border-[#0b0b0b] max-lg:min-h-[44px]"
+            @click="clearRecreateNotice"
+          >
+            TUTUP
+          </button>
+        </div>
+        <div class="grid grid-cols-1 gap-8 lg:grid-cols-[1.25fr_0.75fr] lg:items-start">
         <form class="space-y-6 border border-black/15 bg-white p-6 sm:p-8" @submit.prevent="handleCheckoutSubmit">
           <p
             v-if="formError"
@@ -365,6 +378,7 @@ async function handlePaymentComplete(payload: {
           :remaining-idr="pricingSummary.remainingIdr"
           :selected-scheme="selectedScheme"
         />
+        </div>
       </div>
     </section>
 

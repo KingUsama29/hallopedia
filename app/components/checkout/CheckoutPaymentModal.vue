@@ -4,7 +4,10 @@ import { useModalAccessibility } from '~/composables/useModalAccessibility'
 import { handleRadioGroupKeydown } from '~/composables/useRadioGroupNavigation'
 import { formatIdr } from '~/data/catalog'
 import {
+  ORDER_PAYMENT_EXPIRY_HOURS,
   PAYMENT_CHANNEL_OPTIONS,
+  formatWitaExpiryTimestamp,
+  resolveEffectivePaymentExpiryIso,
   type OrderRecord,
   type PaymentChannel,
 } from '~/data/orders'
@@ -62,6 +65,12 @@ const paymentStageLabel = computed(() => {
     return pay.paidIdr === 0 ? 'Pembayaran Awal Uang Muka (DP 50%)' : 'Pelunasan Sisa Tagihan DP'
   }
   return 'Tagihan Invoice'
+})
+
+const paymentExpiryLabel = computed(() => {
+  if (!props.order) return null
+  const iso = resolveEffectivePaymentExpiryIso(props.order)
+  return iso ? formatWitaExpiryTimestamp(iso) : null
 })
 
 function triggerOutcome(outcome: 'SUCCESS' | 'PENDING') {
@@ -127,6 +136,13 @@ function triggerOutcome(outcome: 'SUCCESS' | 'PENDING') {
             <div class="mt-1 text-[11px] text-[#ccc]">
               {{ order.sourceName }} · {{ order.brandName }}
             </div>
+            <div
+              v-if="paymentExpiryLabel"
+              class="mt-3 border-t border-[#292929] pt-2.5 text-[11px] leading-[1.5] text-[#e5e5e5]"
+            >
+              <span class="font-bold text-[#ed3541]">BATAS BAYAR {{ ORDER_PAYMENT_EXPIRY_HOURS }} JAM:</span>
+              {{ paymentExpiryLabel }}
+            </div>
           </div>
 
           <div class="mt-5">
@@ -166,7 +182,13 @@ function triggerOutcome(outcome: 'SUCCESS' | 'PENDING') {
           </div>
 
           <p class="mt-4 mb-0 border-l-2 border-[#ed3541] bg-[#141414] px-3 py-2 text-[11px] leading-[1.55] text-[#ccc]">
-            Panel ini mempratinjau alur pembayaran Midtrans sebelum integrasi pembayaran langsung aktif. Pilih konfirmasi pembayaran berhasil atau simpan status menunggu pembayaran.
+            Panel ini mempratinjau alur pembayaran Midtrans.
+            <template v-if="paymentExpiryLabel">
+              Slot jadwal tayang &amp; tim Visit baru terkunci setelah pembayaran terkonfirmasi; pesanan otomatis kedaluwarsa jika melewati batas {{ ORDER_PAYMENT_EXPIRY_HOURS }} jam.
+            </template>
+            <template v-else>
+              Pilih konfirmasi pembayaran berhasil atau simpan status menunggu pembayaran.
+            </template>
           </p>
 
           <div class="mt-5 flex flex-col gap-2.5">
@@ -183,7 +205,7 @@ function triggerOutcome(outcome: 'SUCCESS' | 'PENDING') {
               class="min-h-[44px] w-full cursor-pointer border border-[#292929] bg-transparent px-4 py-2.5 text-[10px] font-bold tracking-[1.4px] text-[#ccc] uppercase transition-colors hover:border-white hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
               @click="triggerOutcome('PENDING')"
             >
-              SIMPAN &amp; BAYAR NANTI (STATUS MENUNGGU)
+              {{ paymentExpiryLabel ? `SIMPAN & BAYAR NANTI (BATAS ${ORDER_PAYMENT_EXPIRY_HOURS} JAM)` : 'SIMPAN & BAYAR NANTI (STATUS MENUNGGU)' }}
             </button>
           </div>
         </div>

@@ -1,16 +1,5 @@
-import {
-  formatIndonesianFullDateTime,
-  isScheduleDateTimeInFuture,
-  isValidIndonesianWhatsapp,
-  isValidTimeInput,
-  sanitizeGoogleDriveOrHttpsUrl,
-  type OrderBriefSpec,
-  type OrderMaterialItem,
-  type OrderRecord,
-  type OrderSchedulePreference,
-  type OrderStatus,
-  type PublicationScheduleItem,
-} from './order-types.ts'
+import { formatIndonesianFullDateTime, isScheduleDateTimeInFuture, isValidIndonesianWhatsapp, isValidTimeInput, sanitizeGoogleDriveOrHttpsUrl, type OrderBriefSpec, type OrderMaterialItem, type OrderRecord, type OrderSchedulePreference, type OrderStatus, type PublicationScheduleItem } from './order-types.ts'
+import { applyPaymentExpiryIfDue } from './order-expiry.ts'
 
 const BRIEF_ELIGIBLE_STATUSES: ReadonlySet<OrderStatus> = new Set([
   'DP_PAID',
@@ -152,7 +141,7 @@ export function normalizeStoredOrderRecord(order: OrderRecord): OrderRecord {
       ? order.accountsSubtotalIdr
       : Math.max(0, totalIdr - visitBaseFeeIdr)
 
-  return {
+  return applyPaymentExpiryIfDue({
     ...order,
     accountsSnapshot: Array.isArray(order.accountsSnapshot) ? order.accountsSnapshot : [],
     visitBaseFeeIdr,
@@ -170,7 +159,7 @@ export function normalizeStoredOrderRecord(order: OrderRecord): OrderRecord {
         }))
       : [],
     statusLogs: Array.isArray(order.statusLogs) ? order.statusLogs : [],
-  }
+  })
 }
 
 export function buildPlannedSchedules(

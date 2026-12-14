@@ -1,35 +1,35 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import CheckoutPaymentModal from '~/components/checkout/CheckoutPaymentModal.vue'
 import OrderAdminChatCard from '~/components/portal/OrderAdminChatCard.vue'
 import OrderPaymentBillingCard from '~/components/portal/OrderPaymentBillingCard.vue'
 import OrderScheduleBriefCard from '~/components/portal/OrderScheduleBriefCard.vue'
 import OrderScheduleTimelineCard from '~/components/portal/OrderScheduleTimelineCard.vue'
 import PortalTopBar from '~/components/portal/PortalTopBar.vue'
+import { useCatalogData } from '~/composables/useCatalogData'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderPortal } from '~/composables/useOrderPortal'
-import {
-  CONTENT_FORMAT_LABELS,
-  DISTRIBUTION_MODE_LABELS,
-  PAYMENT_SCHEME_LABELS,
-  SERVICE_TYPE_LABELS,
-  formatIdr,
-} from '~/data/catalog'
-import { ORDER_STATUS_LABELS, formatShortDateTime, type PaymentChannel } from '~/data/orders'
+import { CONTENT_FORMAT_LABELS, DISTRIBUTION_MODE_LABELS, PAYMENT_SCHEME_LABELS, SERVICE_TYPE_LABELS, formatIdr } from '~/data/catalog'
+import { ORDER_PAYMENT_EXPIRY_HOURS, ORDER_STATUS_LABELS, formatRemainingPaymentWindow, formatShortDateTime, formatWitaExpiryTimestamp, resolveEffectivePaymentExpiryIso, type PaymentChannel } from '~/data/orders'
 
-definePageMeta({
-  middleware: 'auth',
-})
+definePageMeta({ middleware: 'auth' })
 
 const route = useRoute()
+const { accounts, packages } = useCatalogData()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
-const { isOrdersHydrated, hydrateOrders, getCustomerOrderById, finalizePaymentPreview } = useOrderPortal()
+const { isOrdersHydrated, hydrateOrders, syncExpiredOrders, getCustomerOrderById, finalizePaymentPreview, recreateDraftFromOrder } = useOrderPortal()
 
 const isPaymentModalOpen = ref(false)
+const recreateError = ref('')
+const nowMs = ref(Date.now())
+let expirySyncTimer: ReturnType<typeof setInterval> | null = null
 const chatContainerRef = ref<HTMLElement | null>(null)
 const adminChatCardRef = ref<InstanceType<typeof OrderAdminChatCard> | null>(null)
 const orderId = computed(() => String(route.params.id ?? ''))
 const order = computed(() => (orderId.value ? getCustomerOrderById(orderId.value) : null))
+const orderExpiryIso = computed(() => (order.value ? resolveEffectivePaymentExpiryIso(order.value) : null))
+const orderExpiryLabel = computed(() => formatWitaExpiryTimestamp(orderExpiryIso.value))
+const orderRemainingWindow = computed(() => formatRemainingPaymentWindow(orderExpiryIso.value, nowMs.value))
 
 const unreadAdminCount = computed(() =>
   order.value
@@ -39,8 +39,9 @@ const unreadAdminCount = computed(() =>
 
 const canTriggerPaymentModal = computed(() => {
   if (!order.value) return false
-  if (order.value.status === 'CANCELLED') return false
+  if (order.value.status === 'CANCELLED' || order.value.status === 'EXPIRED') return false
   if (order.value.paymentSummary.scheme === 'INVOICE') return false
+  if (orderRemainingWindow.value?.isExpired) return false
   return order.value.paymentSummary.remainingIdr > 0
 })
 
@@ -61,10 +62,30 @@ const accountsSubtotalIdr = computed(() => {
 onMounted(async () => {
   hydrateAuth()
   hydrateOrders()
+  syncExpiredOrders()
+  expirySyncTimer = setInterval(() => {
+    nowMs.value = Date.now()
+    syncExpiredOrders()
+  }, 60_000)
   if (!currentCustomer.value) {
     await navigateTo({ path: '/login', query: { redirect: route.fullPath } })
   }
 })
+
+onBeforeUnmount(() => {
+  if (expirySyncTimer) clearInterval(expirySyncTimer)
+})
+
+async function handleRecreateExpiredOrder() {
+  if (!order.value) return
+  recreateError.value = ''
+  const res = recreateDraftFromOrder(order.value.id, accounts.value, packages.value)
+  if (!res.ok) {
+    recreateError.value = res.error
+    return
+  }
+  await navigateTo('/checkout')
+}
 
 function handlePaymentComplete(payload: {
   orderId: string
@@ -124,7 +145,7 @@ async function openUnreadAdminChat() {
               <div class="flex flex-wrap items-center gap-2.5 text-[10px] font-bold tracking-[1.6px] uppercase">
                 <span
                   class="px-2.5 py-1 print:border print:border-[#0b0b0b] print:bg-white print:text-[#0b0b0b]"
-                  :class="order.status === 'CANCELLED' ? 'bg-[#292929] text-[#ccc]' : 'bg-[#c81e2b] text-white'"
+                  :class="order.status === 'CANCELLED' || order.status === 'EXPIRED' ? 'bg-[#292929] text-[#ccc]' : 'bg-[#c81e2b] text-white'"
                 >
                   {{ ORDER_STATUS_LABELS[order.status] }}
                 </span>
@@ -154,6 +175,15 @@ async function openUnreadAdminChat() {
                 <span>{{ order.paymentSummary.paidIdr === 0 ? 'BAYAR SEKARANG' : 'LUNASI SISA TAGIHAN' }}</span>
                 <span aria-hidden="true">→</span>
               </button>
+              <button
+                v-else-if="order.status === 'EXPIRED'"
+                type="button"
+                class="no-print mt-1 inline-flex min-h-[44px] cursor-pointer items-center gap-2 bg-[#c81e2b] px-5 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                @click="handleRecreateExpiredOrder"
+              >
+                <span>BUAT ULANG NOTA</span>
+                <span aria-hidden="true">→</span>
+              </button>
             </div>
           </div>
 
@@ -167,13 +197,25 @@ async function openUnreadAdminChat() {
             · Status: <strong class="text-white print:text-[#0b0b0b]">{{ invoiceStatusLabel }}</strong>
           </div>
           <div
-            v-else-if="order.status !== 'CANCELLED' && order.paymentSummary.remainingIdr > 0 && order.paymentSummary.paidIdr > 0"
+            v-else-if="order.status === 'PENDING_PAYMENT' && orderExpiryLabel && orderRemainingWindow && !orderRemainingWindow.isExpired"
+            class="mt-6 border-t border-[#292929] pt-4 text-[12px] text-[#ccc] print:border-black/20 print:text-[#0b0b0b]"
+          >
+            <strong class="text-[#ed3541] uppercase print:text-[#0b0b0b]">BATAS BAYAR {{ ORDER_PAYMENT_EXPIRY_HOURS }} JAM:</strong>
+            <strong class="text-white print:text-[#0b0b0b]">{{ orderExpiryLabel }}</strong> ({{ orderRemainingWindow.label }}) · Slot jadwal terkunci setelah pembayaran masuk.
+          </div>
+          <div
+            v-else-if="order.status !== 'CANCELLED' && order.status !== 'EXPIRED' && order.paymentSummary.remainingIdr > 0 && order.paymentSummary.paidIdr > 0"
             class="mt-6 border-t border-[#292929] pt-4 text-[12px] text-[#ccc] print:border-black/20 print:text-[#0b0b0b]"
           >
             Terbayar awal: <strong class="text-white tabular-nums print:text-[#0b0b0b]">{{ formatIdr(order.paymentSummary.paidIdr) }}</strong> ·
             Sisa pelunasan sebelum tayang: <strong class="text-[#ed3541] tabular-nums print:text-[#0b0b0b]">{{ formatIdr(order.paymentSummary.remainingIdr) }}</strong>
           </div>
         </div>
+
+        <!-- Peringatan Gagal Muat Ulang Nota -->
+        <p v-if="recreateError" role="alert" class="no-print mt-4 mb-0 border-l-2 border-[#ed3541] bg-[#0b0b0b] px-4 py-3 text-[12px] text-white">
+          {{ recreateError }}
+        </p>
 
         <!-- Pita Lompat Cepat Saat Ada Pesan Admin Belum Dibaca -->
         <div

@@ -1,71 +1,35 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import CheckoutPaymentModal from '~/components/checkout/CheckoutPaymentModal.vue'
 import OrderDashboardSummaryStrip from '~/components/portal/OrderDashboardSummaryStrip.vue'
 import PortalTopBar from '~/components/portal/PortalTopBar.vue'
 import PwaPortalBanner from '~/components/portal/PwaPortalBanner.vue'
+import { useCatalogData } from '~/composables/useCatalogData'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderPortal } from '~/composables/useOrderPortal'
-import {
-  DISTRIBUTION_MODE_LABELS,
-  PAYMENT_SCHEME_LABELS,
-  SERVICE_TYPE_LABELS,
-  formatIdr,
-  type PaymentScheme,
-} from '~/data/catalog'
-import {
-  ORDER_DASHBOARD_TABS,
-  computeDashboardMetrics,
-  countOrderUnreadAdmin,
-  filterAndSearchOrders,
-  matchesOrderTab,
-  resolveOrderCardAction,
-  type OrderDashboardFilter,
-  type OrderDashboardSort,
-  type OrderDashboardTab,
-} from '~/data/order-dashboard'
-import {
-  ORDER_STATUS_LABELS,
-  formatIndonesianFullDateTime,
-  formatShortDateTime,
-  type PaymentChannel,
-} from '~/data/orders'
+import { DISTRIBUTION_MODE_LABELS, PAYMENT_SCHEME_LABELS, SERVICE_TYPE_LABELS, formatIdr, type PaymentScheme } from '~/data/catalog'
+import { ORDER_DASHBOARD_TABS, computeDashboardMetrics, countOrderUnreadAdmin, filterAndSearchOrders, matchesOrderTab, resolveOrderCardAction, type OrderDashboardFilter, type OrderDashboardSort, type OrderDashboardTab } from '~/data/order-dashboard'
+import { ORDER_PAYMENT_EXPIRY_HOURS, ORDER_STATUS_LABELS, formatIndonesianFullDateTime, formatRemainingPaymentWindow, formatShortDateTime, formatWitaExpiryTimestamp, resolveEffectivePaymentExpiryIso, type OrderRecord, type PaymentChannel } from '~/data/orders'
 
-definePageMeta({
-  middleware: 'auth',
-})
+definePageMeta({ middleware: 'auth' })
 
+const { accounts, packages } = useCatalogData()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
-const {
-  customerOrders,
-  isOrdersHydrated,
-  hydrateOrders,
-  getCustomerOrderById,
-  finalizePaymentPreview,
-} = useOrderPortal()
+const { customerOrders, isOrdersHydrated, hydrateOrders, syncExpiredOrders, getCustomerOrderById, finalizePaymentPreview, recreateDraftFromOrder } = useOrderPortal()
 
-const filters = reactive<OrderDashboardFilter>({
-  tab: 'ALL',
-  query: '',
-  scheme: 'ALL',
-  unreadOnly: false,
-  sortBy: 'NEWEST',
-})
+const nowMs = ref(Date.now())
+let expiryTimer: ReturnType<typeof setInterval> | null = null
+const recreateError = ref('')
+
+const filters = reactive<OrderDashboardFilter>({ tab: 'ALL', query: '', scheme: 'ALL', unreadOnly: false, sortBy: 'NEWEST' })
 
 const quickPayOrderId = ref<string | null>(null)
-const quickPayOrder = computed(() =>
-  quickPayOrderId.value ? getCustomerOrderById(quickPayOrderId.value) : null,
-)
+const quickPayOrder = computed(() => (quickPayOrderId.value ? getCustomerOrderById(quickPayOrderId.value) : null))
 
 const metrics = computed(() => computeDashboardMetrics(customerOrders.value))
 const filteredOrders = computed(() => filterAndSearchOrders(customerOrders.value, filters))
 const hasActiveFilters = computed(
-  () =>
-    filters.tab !== 'ALL' ||
-    filters.query.trim().length > 0 ||
-    filters.scheme !== 'ALL' ||
-    filters.unreadOnly ||
-    filters.sortBy !== 'NEWEST',
+  () => filters.tab !== 'ALL' || filters.query.trim().length > 0 || filters.scheme !== 'ALL' || filters.unreadOnly || filters.sortBy !== 'NEWEST',
 )
 
 function countOrdersInTab(tab: OrderDashboardTab): number {
@@ -73,11 +37,7 @@ function countOrdersInTab(tab: OrderDashboardTab): number {
 }
 
 function resetFilters() {
-  filters.tab = 'ALL'
-  filters.query = ''
-  filters.scheme = 'ALL'
-  filters.unreadOnly = false
-  filters.sortBy = 'NEWEST'
+  Object.assign(filters, { tab: 'ALL', query: '', scheme: 'ALL', unreadOnly: false, sortBy: 'NEWEST' })
 }
 
 function handleSummaryTabSelect(tab: OrderDashboardTab) {
@@ -102,12 +62,39 @@ function handleQuickPaymentComplete(payload: {
   quickPayOrderId.value = null
 }
 
+function getOrderExpiryHint(order: OrderRecord): string | null {
+  const iso = resolveEffectivePaymentExpiryIso(order)
+  if (!iso) return null
+  const label = formatWitaExpiryTimestamp(iso)
+  const rem = formatRemainingPaymentWindow(iso, nowMs.value)
+  return label && rem && !rem.isExpired ? `Batas bayar: ${label} (${rem.label})` : null
+}
+
+async function handleRecreateFromCard(orderId: string) {
+  recreateError.value = ''
+  const res = recreateDraftFromOrder(orderId, accounts.value, packages.value)
+  if (!res.ok) {
+    recreateError.value = res.error
+    return
+  }
+  await navigateTo('/checkout')
+}
+
 onMounted(async () => {
   hydrateAuth()
   hydrateOrders()
+  syncExpiredOrders()
+  expiryTimer = setInterval(() => {
+    nowMs.value = Date.now()
+    syncExpiredOrders()
+  }, 60_000)
   if (!currentCustomer.value) {
     await navigateTo({ path: '/login', query: { redirect: '/dashboard/orders' } })
   }
+})
+
+onBeforeUnmount(() => {
+  if (expiryTimer) clearInterval(expiryTimer)
 })
 </script>
 
@@ -160,13 +147,7 @@ onMounted(async () => {
       </div>
 
       <template v-else>
-        <OrderDashboardSummaryStrip
-          :metrics="metrics"
-          :active-tab="filters.tab"
-          :unread-only="filters.unreadOnly"
-          @select-tab="handleSummaryTabSelect"
-          @toggle-unread="handleToggleUnread"
-        />
+        <OrderDashboardSummaryStrip :metrics="metrics" :active-tab="filters.tab" :unread-only="filters.unreadOnly" @select-tab="handleSummaryTabSelect" @toggle-unread="handleToggleUnread" />
 
         <!-- Toolbar Filter Tab, Search, Skema & Urutan -->
         <div class="mt-6 border border-black/15 bg-white p-4 sm:p-5">
@@ -247,6 +228,10 @@ onMounted(async () => {
           </div>
         </div>
 
+        <p v-if="recreateError" role="alert" class="mt-4 mb-0 border-l-2 border-[#ed3541] bg-[#0b0b0b] px-4 py-3 text-[12px] text-white">
+          {{ recreateError }}
+        </p>
+
         <div v-if="!filteredOrders.length" class="mt-6 border border-black/15 bg-white p-8 text-center">
           <h2 class="mt-0 mb-2 text-[18px] font-bold tracking-[-0.02em]">
             Tidak Ada Pesanan yang Cocok
@@ -268,7 +253,7 @@ onMounted(async () => {
             v-for="order in filteredOrders"
             :key="order.id"
             class="flex flex-col justify-between gap-5 border border-black/15 bg-white p-5 transition-colors hover:border-[#0b0b0b] sm:p-6 lg:flex-row lg:items-center"
-            :class="order.status === 'CANCELLED' ? 'opacity-80' : ''"
+            :class="order.status === 'CANCELLED' || order.status === 'EXPIRED' ? 'opacity-85' : ''"
           >
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2 text-[10px] font-bold tracking-[1.3px] uppercase">
@@ -278,7 +263,7 @@ onMounted(async () => {
                   :class="
                     order.status === 'PENDING_PAYMENT' || order.status === 'WAITING_INVOICE_APPROVAL'
                       ? 'border-[#c81e2b] text-[#c81e2b]'
-                      : order.status === 'CANCELLED'
+                      : order.status === 'CANCELLED' || order.status === 'EXPIRED'
                         ? 'border-black/20 bg-black/5 text-[#525252]'
                         : 'border-black/20 bg-[#f6f5f2] text-[#0b0b0b]'
                   "
@@ -319,6 +304,12 @@ onMounted(async () => {
                 {{ order.serviceType === 'VISIT_PRODUCTION' ? 'Jadwal Visit:' : 'Target Tayang:' }}
                 {{ formatIndonesianFullDateTime(order.schedulePreference?.preferredDate ?? order.targetPublishDate, order.schedulePreference?.preferredTimeWita) }}
               </p>
+              <p v-if="getOrderExpiryHint(order)" class="mt-1 mb-0 text-[11px] font-semibold text-[#b81d28]">
+                {{ getOrderExpiryHint(order) }}
+              </p>
+              <p v-else-if="order.status === 'EXPIRED'" class="mt-1 mb-0 text-[11px] text-[#525252]">
+                Melewati batas bayar {{ ORDER_PAYMENT_EXPIRY_HOURS }} jam — gunakan Buat Ulang Nota untuk memesan ulang dengan tarif terbaru.
+              </p>
             </div>
 
             <div class="flex flex-col items-stretch justify-between gap-3.5 border-t border-black/10 pt-4 sm:flex-row sm:items-center lg:shrink-0 lg:justify-end lg:gap-6 lg:border-t-0 lg:pt-0">
@@ -330,7 +321,7 @@ onMounted(async () => {
                   {{ formatIdr(order.paymentSummary.totalIdr) }}
                 </div>
                 <div
-                  v-if="order.status !== 'CANCELLED' && order.paymentSummary.remainingIdr > 0"
+                  v-if="order.status !== 'CANCELLED' && order.status !== 'EXPIRED' && order.paymentSummary.remainingIdr > 0"
                   class="text-[11px] font-semibold text-[#c81e2b] tabular-nums"
                 >
                   <template v-if="order.paymentSummary.scheme === 'DP' && order.paymentSummary.paidIdr > 0">
@@ -341,7 +332,7 @@ onMounted(async () => {
                   </template>
                 </div>
                 <div
-                  v-else-if="order.status !== 'CANCELLED' && order.paymentSummary.remainingIdr === 0"
+                  v-else-if="order.status !== 'CANCELLED' && order.status !== 'EXPIRED' && order.paymentSummary.remainingIdr === 0"
                   class="text-[11px] font-semibold text-[#525252]"
                 >
                   Pembayaran Lunas 100%
@@ -358,12 +349,21 @@ onMounted(async () => {
                   <span>{{ resolveOrderCardAction(order).quickPayLabel }}</span>
                   <span aria-hidden="true">→</span>
                 </button>
+                <button
+                  v-else-if="resolveOrderCardAction(order).canRecreateNota"
+                  type="button"
+                  class="inline-flex min-h-[44px] cursor-pointer items-center justify-between gap-2 bg-[#c81e2b] px-4 py-2.5 text-[11px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b] sm:justify-center"
+                  @click="handleRecreateFromCard(order.id)"
+                >
+                  <span>BUAT ULANG NOTA</span>
+                  <span aria-hidden="true">→</span>
+                </button>
 
                 <NuxtLink
                   :to="`/dashboard/orders/${order.id}`"
                   class="inline-flex min-h-[44px] items-center justify-between gap-2 px-5 py-2.5 text-[11px] font-bold tracking-[1.4px] uppercase no-underline transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] sm:justify-center"
                   :class="
-                    resolveOrderCardAction(order).canQuickPay
+                    resolveOrderCardAction(order).canQuickPay || resolveOrderCardAction(order).canRecreateNota
                       ? 'border border-[#0b0b0b] bg-white text-[#0b0b0b] hover:bg-[#0b0b0b] hover:text-white'
                       : 'bg-[#0b0b0b] text-white hover:bg-[#ed3541]'
                   "

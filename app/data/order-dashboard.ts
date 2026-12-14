@@ -1,11 +1,7 @@
 import { formatIdr, type PaymentScheme } from './catalog.ts'
 import { canSubmitOrderBrief } from './order-workspace.ts'
-import {
-  formatShortDateTime,
-  type OrderPaymentSummary,
-  type OrderRecord,
-  type OrderStatus,
-} from './order-types.ts'
+import { ORDER_PAYMENT_EXPIRY_HOURS, isOrderPaymentExpired } from './order-expiry.ts'
+import { formatShortDateTime, type OrderPaymentSummary, type OrderRecord, type OrderStatus } from './order-types.ts'
 
 export type OrderDashboardTab =
   | 'ALL'
@@ -32,6 +28,7 @@ export interface DashboardOrderMetrics {
   activeProcessCount: number
   completedCount: number
   cancelledCount: number
+  expiredCount: number
   unreadAdminMessages: number
 }
 
@@ -41,7 +38,7 @@ export interface OrderPaymentMilestone {
   title: string
   amountLabel: string
   detailLabel: string
-  state: 'DONE' | 'ACTIVE' | 'UPCOMING' | 'CANCELLED'
+  state: 'DONE' | 'ACTIVE' | 'UPCOMING' | 'CANCELLED' | 'EXPIRED'
 }
 
 export const ORDER_DASHBOARD_TABS: readonly {
@@ -52,7 +49,7 @@ export const ORDER_DASHBOARD_TABS: readonly {
   { value: 'ACTION_PAYMENT', label: 'PERLU BAYAR / DP' },
   { value: 'BRIEF_AND_SCHEDULE', label: 'BRIEF & TERJADWAL' },
   { value: 'COMPLETED', label: 'SELESAI TAYANG' },
-  { value: 'CANCELLED', label: 'DIBATALKAN' },
+  { value: 'CANCELLED', label: 'BATAL / KEDALUWARSA' },
 ]
 
 export function countOrderUnreadAdmin(order: Pick<OrderRecord, 'messages'>): number {
@@ -61,10 +58,10 @@ export function countOrderUnreadAdmin(order: Pick<OrderRecord, 'messages'>): num
 
 export function matchesOrderTab(order: OrderRecord, tab: OrderDashboardTab): boolean {
   if (tab === 'ALL') return true
-  if (tab === 'CANCELLED') return order.status === 'CANCELLED'
+  if (tab === 'CANCELLED') return order.status === 'CANCELLED' || order.status === 'EXPIRED'
   if (tab === 'COMPLETED') return order.status === 'PUBLISHED'
   if (tab === 'ACTION_PAYMENT') {
-    if (order.status === 'CANCELLED') return false
+    if (order.status === 'CANCELLED' || order.status === 'EXPIRED') return false
     return (
       order.status === 'PENDING_PAYMENT' ||
       order.status === 'WAITING_INVOICE_APPROVAL' ||
@@ -86,12 +83,17 @@ export function computeDashboardMetrics(orders: readonly OrderRecord[]): Dashboa
   let activeProcessCount = 0
   let completedCount = 0
   let cancelledCount = 0
+  let expiredCount = 0
   let unreadAdminMessages = 0
 
   for (const order of orders) {
     unreadAdminMessages += countOrderUnreadAdmin(order)
     if (order.status === 'CANCELLED') {
       cancelledCount += 1
+      continue
+    }
+    if (order.status === 'EXPIRED') {
+      expiredCount += 1
       continue
     }
     outstandingPaymentIdr += Math.max(0, order.paymentSummary.remainingIdr)
@@ -102,12 +104,13 @@ export function computeDashboardMetrics(orders: readonly OrderRecord[]): Dashboa
 
   return {
     totalOrders: orders.length,
-    activeOrders: orders.length - cancelledCount,
+    activeOrders: orders.length - cancelledCount - expiredCount,
     outstandingPaymentIdr,
     actionPaymentCount,
     activeProcessCount,
     completedCount,
     cancelledCount,
+    expiredCount,
     unreadAdminMessages,
   }
 }
@@ -149,11 +152,19 @@ export function resolveOrderCardAction(order: OrderRecord): {
   primaryLabel: string
   canQuickPay: boolean
   quickPayLabel: string | null
+  canRecreateNota: boolean
 } {
+  if (order.status === 'EXPIRED') {
+    return { primaryLabel: 'LIHAT ARSIP', canQuickPay: false, quickPayLabel: null, canRecreateNota: true }
+  }
+  if (order.status === 'CANCELLED') {
+    return { primaryLabel: 'LIHAT ARSIP', canQuickPay: false, quickPayLabel: null, canRecreateNota: false }
+  }
+
   const canQuickPay =
-    order.status !== 'CANCELLED' &&
     order.paymentSummary.scheme !== 'INVOICE' &&
-    order.paymentSummary.remainingIdr > 0
+    order.paymentSummary.remainingIdr > 0 &&
+    !isOrderPaymentExpired(order)
 
   const quickPayLabel = !canQuickPay
     ? null
@@ -161,16 +172,13 @@ export function resolveOrderCardAction(order: OrderRecord): {
       ? 'BAYAR SEKARANG'
       : 'LUNASI SISA DP'
 
-  if (order.status === 'CANCELLED') {
-    return { primaryLabel: 'LIHAT ARSIP', canQuickPay: false, quickPayLabel: null }
-  }
   if (!order.brief && canSubmitOrderBrief(order)) {
-    return { primaryLabel: 'KIRIM BRIEF & MATERI', canQuickPay, quickPayLabel }
+    return { primaryLabel: 'KIRIM BRIEF & MATERI', canQuickPay, quickPayLabel, canRecreateNota: false }
   }
   if (order.status === 'PENDING_PAYMENT') {
-    return { primaryLabel: 'DETAIL TAGIHAN', canQuickPay, quickPayLabel }
+    return { primaryLabel: 'DETAIL TAGIHAN', canQuickPay, quickPayLabel, canRecreateNota: false }
   }
-  return { primaryLabel: 'KELOLA PESANAN', canQuickPay, quickPayLabel }
+  return { primaryLabel: 'KELOLA PESANAN', canQuickPay, quickPayLabel, canRecreateNota: false }
 }
 
 function makeUniqueEventId(prefix: string): string {
@@ -206,6 +214,7 @@ export function applyOrderCancellation(
     order: {
       ...order,
       status: 'CANCELLED',
+      paymentExpiresAt: null,
       updatedAt: nowIso,
       statusLogs: [{ id: makeUniqueEventId('log-cxl'), status: 'CANCELLED', note, createdAt: nowIso }, ...order.statusLogs],
       messages: [
@@ -230,8 +239,8 @@ export function applyPreviewInvoiceAction(
   order: OrderRecord,
   action: InvoicePreviewAction,
 ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
-  if (order.status === 'CANCELLED') {
-    return { ok: false, error: 'Pesanan yang sudah dibatalkan tidak dapat diperbarui.' }
+  if (order.status === 'CANCELLED' || order.status === 'EXPIRED') {
+    return { ok: false, error: 'Pesanan yang sudah dibatalkan atau kedaluwarsa tidak dapat diperbarui.' }
   }
   if (order.paymentSummary.scheme !== 'INVOICE') {
     return { ok: false, error: 'Aksi ini hanya berlaku untuk pesanan dengan skema Invoice Resmi.' }
@@ -318,6 +327,9 @@ export function applyPreviewInvoiceAction(
 
 export function buildOrderPaymentMilestones(order: OrderRecord): OrderPaymentMilestone[] {
   const isCancelled = order.status === 'CANCELLED'
+  const isExpired = order.status === 'EXPIRED'
+  const closedState: 'CANCELLED' | 'EXPIRED' | null = isCancelled ? 'CANCELLED' : isExpired ? 'EXPIRED' : null
+  const closedDetail = isCancelled ? 'Dibatalkan' : `Kedaluwarsa (melewati batas ${ORDER_PAYMENT_EXPIRY_HOURS} jam)`
   const pay = order.paymentSummary
 
   if (pay.scheme === 'FULL') {
@@ -328,8 +340,8 @@ export function buildOrderPaymentMilestones(order: OrderRecord): OrderPaymentMil
         stepNumber: '01',
         title: 'Pembayaran Penuh (100%)',
         amountLabel: formatIdr(pay.totalIdr),
-        detailLabel: done && pay.paidAt ? `Lunas ${formatShortDateTime(pay.paidAt)}` : isCancelled ? 'Dibatalkan' : 'Menunggu penyelesaian via Midtrans',
-        state: isCancelled ? 'CANCELLED' : done ? 'DONE' : 'ACTIVE',
+        detailLabel: done && pay.paidAt ? `Lunas ${formatShortDateTime(pay.paidAt)}` : closedState ? closedDetail : 'Menunggu penyelesaian via Midtrans',
+        state: closedState ?? (done ? 'DONE' : 'ACTIVE'),
       },
     ]
   }
@@ -344,16 +356,16 @@ export function buildOrderPaymentMilestones(order: OrderRecord): OrderPaymentMil
         stepNumber: '01',
         title: 'Tahap 1 · Uang Muka (DP 50%)',
         amountLabel: formatIdr(pay.dpAmountIdr),
-        detailLabel: dpDone && pay.dpPaidAt ? `Terbayar ${formatShortDateTime(pay.dpPaidAt)}` : isCancelled ? 'Dibatalkan' : 'Menunggu pembayaran awal',
-        state: isCancelled ? 'CANCELLED' : dpDone ? 'DONE' : 'ACTIVE',
+        detailLabel: dpDone && pay.dpPaidAt ? `Terbayar ${formatShortDateTime(pay.dpPaidAt)}` : closedState ? closedDetail : 'Menunggu pembayaran awal',
+        state: closedState ?? (dpDone ? 'DONE' : 'ACTIVE'),
       },
       {
         id: 'dp-2',
         stepNumber: '02',
         title: 'Tahap 2 · Pelunasan Sisa DP',
         amountLabel: formatIdr(remainingAmount),
-        detailLabel: settledDone && pay.settledAt ? `Terlunasi 100% ${formatShortDateTime(pay.settledAt)}` : isCancelled ? 'Dibatalkan' : dpDone ? 'Siap dilunasi sebelum tayang' : 'Menunggu tahap DP awal selesai',
-        state: isCancelled ? 'CANCELLED' : settledDone ? 'DONE' : dpDone ? 'ACTIVE' : 'UPCOMING',
+        detailLabel: settledDone && pay.settledAt ? `Terlunasi 100% ${formatShortDateTime(pay.settledAt)}` : closedState ? closedDetail : dpDone ? 'Siap dilunasi sebelum tayang' : 'Menunggu tahap DP awal selesai',
+        state: closedState ?? (settledDone ? 'DONE' : dpDone ? 'ACTIVE' : 'UPCOMING'),
       },
     ]
   }
@@ -366,16 +378,16 @@ export function buildOrderPaymentMilestones(order: OrderRecord): OrderPaymentMil
       stepNumber: '01',
       title: `Pengajuan & Verifikasi (${pay.companyName})`,
       amountLabel: pay.poNumber ? `PO: ${pay.poNumber}` : 'Tanpa No. PO',
-      detailLabel: approved ? 'Disetujui Admin Keuangan' : isCancelled ? 'Dibatalkan' : 'Menunggu review Admin',
-      state: isCancelled ? 'CANCELLED' : approved ? 'DONE' : 'ACTIVE',
+      detailLabel: approved ? 'Disetujui Admin Keuangan' : closedState ? closedDetail : 'Menunggu review Admin',
+      state: closedState ?? (approved ? 'DONE' : 'ACTIVE'),
     },
     {
       id: 'inv-2',
       stepNumber: '02',
       title: 'Pelunasan Tagihan Invoice',
       amountLabel: formatIdr(pay.totalIdr),
-      detailLabel: settled && pay.paidAt ? `Lunas ${formatShortDateTime(pay.paidAt)}` : isCancelled ? 'Dibatalkan' : approved ? 'Tagihan aktif sesuai termin' : 'Menunggu persetujuan Invoice',
-      state: isCancelled ? 'CANCELLED' : settled ? 'DONE' : approved ? 'ACTIVE' : 'UPCOMING',
+      detailLabel: settled && pay.paidAt ? `Lunas ${formatShortDateTime(pay.paidAt)}` : closedState ? closedDetail : approved ? 'Tagihan aktif sesuai termin' : 'Menunggu persetujuan Invoice',
+      state: closedState ?? (settled ? 'DONE' : approved ? 'ACTIVE' : 'UPCOMING'),
     },
   ]
 }

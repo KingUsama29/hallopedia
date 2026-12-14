@@ -29,7 +29,7 @@ Dokumentasi ini memisahkan secara jujur bagian yang **sudah berjalan di reposito
 | **Tahap 2A (`02A`)** | Autentikasi Pelanggan (`/login`, `/register`, middleware `auth`), Halaman `/checkout` (`FULL · DP 50% · INVOICE`), Penjadwalan WITA & Lokasi Visit, serta Modal Pratinjau Pembayaran | **Selesai & Teruji** |
 | **Tahap 2B (`02B`–`02B.2`)** | Workspace Pascatransaksi (`/dashboard/orders/[id]`): Form Brief `DIRECT_POST` & `VISIT_PRODUCTION`, Materi Google Drive/Berkas, Timeline Jadwal Per Slot Tayang, Live Chat Admin (`readByAdmin` & `unread`), serta Ikon Lonceng `NotificationBell` | **Selesai & Teruji** |
 | **Tahap 2C (`02C`–`02C.6`)** | Dashboard Riwayat Pesanan Multi-Filter, Pelunasan Sisa DP 50%, Siklus Invoice B2B, Batal Aman 2 Langkah, Cetak Bukti (`@media print`), PWA Manifest + Push-Ready Service Worker + App Badging API, *Interactive Spotlight Coachmark* 1-Kali, serta Link Google Drive Hasil Produksi di Live Chat | **Selesai & Teruji** |
-| **Tahap 2C.7 (`02C.7`)** | Katalog Resmi PT Hallopedia (**15 akun jual** dalam 3 wilayah + `@hallopedia.id` siap aktif dinamis, **5 Paket Hemat All In**, **1 Paket Visit + Talent Rp 2,5 jt**), **Nota Multi-Item 1-Checkout** (gabung Feed/Reels + Instastory + Visit), & ***Smart Savings Advisor* Dua Arah** | **Selesai & Teruji** |
+| **Tahap 2C.7–2C.8 (`02C.7`–`02C.8`)** | Katalog Resmi PT Hallopedia (**15 akun jual** dalam 3 wilayah + `@hallopedia.id` siap aktif dinamis, **5 Paket Hemat All In**, **1 Paket Visit + Talent Rp 2,5 jt**), **Nota Multi-Item 1-Checkout**, ***Smart Savings Advisor* Dua Arah**, serta **Batas Bayar 12 Jam (`EXPIRED` + `BUAT ULANG NOTA` *Zero-Trust Re-Pricing*)** | **Selesai & Teruji** |
 | **Tahap 2D–6 (Roadmap)** | Dashboard Admin Operasional (`/admin/*`), Backend monorepo `backend/` (Express.js + TypeScript + Zod + Prisma ORM + Supabase PostgreSQL), Midtrans Snap & Webhook *idempotent*, OpenAI API untuk AI Chatbot, & VAPID Web Push dari server | **Direncanakan (Blueprint Tersedia)** |
 
 > **Catatan Persistensi Saat Ini**: Sebelum integrasi backend pada Tahap 3, autentikasi pelanggan, daftar pesanan, pesan Live Chat, dan status onboarding PWA disimpan di sisi browser (`localStorage` / `sessionStorage`) serta dilengkapi panel lipat **Pratinjau Tanggapan Admin / Verifikasi Invoice** untuk menguji seluruh siklus pesanan secara lokal.
@@ -123,7 +123,7 @@ flowchart LR
 | **Styling & Design System** | Tailwind CSS (`@nuxtjs/tailwindcss ^6.14.0`), Palet Editorial Ketat (`#0b0b0b`, `#141414`, `#ffffff`, `#f6f5f2`, `#ed3541`) |
 | **Animasi & Smooth Scroll** | GSAP `^3.15.0` (`ScrollTrigger` + `prefers-reduced-motion` guard) & Lenis `^1.3.27` |
 | **Type Safety** | TypeScript `^6.0.3` & `vue-tsc ^3.3.14` (Discriminated Unions untuk state & spesifikasi layanan/pembayaran) |
-| **Modularitas Kode** | Seluruh **67 file di `app/`** dijaga `<= 400` baris (diuji otomatis pada `npm run test:catalog`) |
+| **Modularitas Kode** | Seluruh **68 file di `app/`** dijaga `<= 400` baris (diuji otomatis pada `npm run test:catalog`) |
 | **Keamanan & Aksesibilitas** | Zero `v-html` pada input/chat, sanitasi URL `https://` & allowlist CDN Instagram/Supabase, `useModalAccessibility` (Lenis lock, focus trap `Tab`, `Escape`, focus restore), target sentuh mobile `>= 44px` |
 
 ---
@@ -159,7 +159,7 @@ hallopedia/
 │   │                                  # useOrderPortal, usePwaStatus, useModalAccessibility, useAssistantWidget, dll.
 │   └── data/                          # Kontrak tipe, kalkulasi nota/savings, parser chat/Drive, & fixtures resmi
 │       ├── catalog.ts, catalog-fixtures.ts, catalog-pricing.ts & catalog-savings.ts
-│       ├── order-types.ts & orders.ts
+│       ├── order-types.ts, order-expiry.ts & orders.ts
 │       ├── order-workspace.ts & order-dashboard.ts
 │       ├── order-chat-preview.ts
 │       └── assistant-widget.ts & homepage-faq.ts
