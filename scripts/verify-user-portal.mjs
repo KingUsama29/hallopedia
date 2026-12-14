@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { CATALOG_PACKAGES, MEDIA_ACCOUNTS, normalizeOrderDraft } from '../app/data/catalog.ts'
+import { CATALOG_PACKAGES, MEDIA_ACCOUNTS, normalizeNotaDraft } from '../app/data/catalog.ts'
 import {
   applyOrderCancellation,
   applyPreviewInvoiceAction,
@@ -97,22 +97,26 @@ assert.ok(
 )
 console.log('[PASS] Validasi email, WhatsApp Indonesia, tanggal/jam WITA, label kanal & sanitasi HTTPS terverifikasi.')
 
-// 2. Pembentukan Order DP 50% + Simulasi Pending + DP Terbayar + Pelunasan Sisa DP
-const bpnPackage = CATALOG_PACKAGES.find((p) => p.sku === 'HLP-DP-03')
-assert.ok(bpnPackage, 'Paket HLP-DP-03 harus tersedia')
-
-const bpnDraft = normalizeOrderDraft(
+// 2. Pembentukan Order Multi-Item Nota (1x Feed/Reels 500rb + 1x Instastory 250rb = Rp 750.000) + DP 50% + Pelunasan Sisa DP
+const bpnDraft = normalizeNotaDraft(
   {
-    sourcePackageId: bpnPackage.id,
-    sourcePackageSku: bpnPackage.sku,
-    sourceName: bpnPackage.name,
-    pricingStrategy: bpnPackage.pricingStrategy,
-    serviceType: bpnPackage.serviceType,
-    distributionMode: bpnPackage.distributionMode,
-    selectedAccountIds: bpnPackage.includedAccountIds,
+    items: [
+      {
+        id: 'item-feed-smd',
+        itemKind: 'A_LA_CARTE',
+        contentFormat: 'FEED_REELS',
+        publicationStyle: 'SEPARATE',
+        selectedAccountIds: ['hallosamarinda'],
+      },
+      {
+        id: 'item-story-smd',
+        itemKind: 'A_LA_CARTE',
+        contentFormat: 'INSTASTORY',
+        publicationStyle: 'SEPARATE',
+        selectedAccountIds: ['hallosamarinda'],
+      },
+    ],
     paymentScheme: 'DP',
-    totalPriceIdr: 1, // Sengaja diisi salah untuk menguji kalkulasi ulang anti-tamper
-    payNowIdr: 1,
   },
   MEDIA_ACCOUNTS,
   CATALOG_PACKAGES,
@@ -139,7 +143,8 @@ if (dpOrderRes.ok) {
   assert.equal(dpOrderRes.order.paymentSummary.scheme, 'DP')
   assert.equal(dpOrderRes.order.paymentSummary.totalIdr, 750_000)
   assert.equal(dpOrderRes.order.paymentSummary.dpAmountIdr, 375_000)
-  assert.equal(dpOrderRes.order.accountsSnapshot.length, 3)
+  assert.equal(dpOrderRes.order.itemsSnapshot?.length, 2, 'Nota Feed + Instastory wajib tersimpan sebagai 2 baris snapshot')
+  assert.equal(dpOrderRes.order.accountsSnapshot.length, 2)
 
   const pendingStep = applySimulatedMidtransPayment(dpOrderRes.order, 'VA_BCA', 'PENDING')
   assert.equal(pendingStep.status, 'PENDING_PAYMENT')
@@ -210,56 +215,44 @@ if (validInvoice.ok) {
 }
 console.log('[PASS] Validasi wajib Nama Instansi dan status WAITING_INVOICE_APPROVAL lulus.')
 
-// 4. Pembayaran Penuh (FULL) + Verifikasi Lock FIXED_PACKAGE
-const fixedPkg = CATALOG_PACKAGES.find((p) => p.sku === 'HLP-DP-04')
+// 4. Pembayaran Penuh (FULL) + Verifikasi Bundel Resmi All In 3 (10 Akun · Rp 2.500.000)
+const fixedPkg = CATALOG_PACKAGES.find((p) => p.sku === 'HLP-AIF-03')
 assert.ok(fixedPkg)
+const allIn10Draft = normalizeNotaDraft(
+  {
+    items: [
+      {
+        id: 'item-allin-10',
+        itemKind: 'ALL_IN_BUNDLE',
+        packageId: fixedPkg.id,
+        packageSku: fixedPkg.sku,
+        contentFormat: 'FEED_REELS',
+        publicationStyle: 'SEPARATE',
+        selectedAccountIds: fixedPkg.includedAccountIds,
+      },
+    ],
+    paymentScheme: 'FULL',
+  },
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
 const pricingCheck = resolveCheckoutPricing(
-  normalizeOrderDraft(
-    {
-      sourcePackageId: fixedPkg.id,
-      sourcePackageSku: fixedPkg.sku,
-      sourceName: fixedPkg.name,
-      pricingStrategy: 'FIXED_PACKAGE',
-      serviceType: fixedPkg.serviceType,
-      distributionMode: fixedPkg.distributionMode,
-      selectedAccountIds: fixedPkg.includedAccountIds,
-      paymentScheme: 'FULL',
-      totalPriceIdr: fixedPkg.priceIdr,
-      payNowIdr: fixedPkg.priceIdr,
-    },
-    MEDIA_ACCOUNTS,
-    CATALOG_PACKAGES,
-  ),
+  allIn10Draft,
   MEDIA_ACCOUNTS,
   CATALOG_PACKAGES,
   'FULL',
 )
-assert.equal(pricingCheck.totalIdr, 2_400_000)
+assert.equal(pricingCheck.totalIdr, 2_500_000)
 assert.equal(pricingCheck.visitBaseFeeIdr, 0)
-assert.equal(pricingCheck.accountsSubtotalIdr, 2_400_000)
-assert.equal(pricingCheck.payNowIdr, 2_400_000)
+assert.equal(pricingCheck.accountsSubtotalIdr, 2_500_000)
+assert.equal(pricingCheck.payNowIdr, 2_500_000)
 assert.equal(pricingCheck.remainingIdr, 0)
 assert.ok(ORDER_STATUS_LABELS.WAITING_INVOICE_APPROVAL.length > 0)
 
 const fixedOrder = createOrderRecordFromCheckout(
   {
     customer: mockCustomer,
-    draft: normalizeOrderDraft(
-      {
-        sourcePackageId: fixedPkg.id,
-        sourcePackageSku: fixedPkg.sku,
-        sourceName: fixedPkg.name,
-        pricingStrategy: 'FIXED_PACKAGE',
-        serviceType: fixedPkg.serviceType,
-        distributionMode: fixedPkg.distributionMode,
-        selectedAccountIds: fixedPkg.includedAccountIds,
-        paymentScheme: 'FULL',
-        totalPriceIdr: fixedPkg.priceIdr,
-        payNowIdr: fixedPkg.priceIdr,
-      },
-      MEDIA_ACCOUNTS,
-      CATALOG_PACKAGES,
-    ),
+    draft: allIn10Draft,
     brandName: 'Kopi Mahakam',
     contactWhatsapp: '081234567890',
     paymentScheme: 'FULL',
@@ -273,31 +266,32 @@ const fixedOrder = createOrderRecordFromCheckout(
 )
 assert.equal(fixedOrder.ok, true)
 if (fixedOrder.ok) {
-  assert.equal(fixedOrder.order.accountsSnapshot[0]?.appliedUnitPriceIdr, null, 'FIXED_PACKAGE tidak boleh membagi rata harga per akun fiktif')
+  assert.equal(fixedOrder.order.accountsSnapshot[0]?.appliedUnitPriceIdr, null, 'Paket All In tidak boleh membagi rata harga per akun fiktif')
 }
 
-// 5. Verifikasi Rincian Biaya Dasar Kru Visit Produksi (HLP-VS-01 & HLP-VS-02) + Reject Tanggal Lampau
+// 5. Verifikasi Paket Visit Resmi (HLP-VS-01 · Rp 2.500.000 · 5 Akun + Mirroring TikTok) + Reject Tanggal Lampau
 const vs1Pkg = CATALOG_PACKAGES.find((p) => p.sku === 'HLP-VS-01')
 assert.ok(vs1Pkg)
+const visitDraft = normalizeNotaDraft(
+  {
+    items: [
+      {
+        id: 'item-visit-1',
+        itemKind: 'VISIT_PACKAGE',
+        packageId: vs1Pkg.id,
+        packageSku: vs1Pkg.sku,
+        selectedAccountIds: vs1Pkg.includedAccountIds,
+      },
+    ],
+    paymentScheme: 'DP',
+  },
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
 const vs1Order = createOrderRecordFromCheckout(
   {
     customer: mockCustomer,
-    draft: normalizeOrderDraft(
-      {
-        sourcePackageId: vs1Pkg.id,
-        sourcePackageSku: vs1Pkg.sku,
-        sourceName: vs1Pkg.name,
-        pricingStrategy: vs1Pkg.pricingStrategy,
-        serviceType: vs1Pkg.serviceType,
-        distributionMode: vs1Pkg.distributionMode,
-        selectedAccountIds: vs1Pkg.includedAccountIds,
-        paymentScheme: 'DP',
-        totalPriceIdr: vs1Pkg.priceIdr,
-        payNowIdr: 0,
-      },
-      MEDIA_ACCOUNTS,
-      CATALOG_PACKAGES,
-    ),
+    draft: visitDraft,
     brandName: 'Kopi Mahakam',
     contactWhatsapp: '081234567890',
     paymentScheme: 'DP',
@@ -311,11 +305,10 @@ const vs1Order = createOrderRecordFromCheckout(
 )
 assert.equal(vs1Order.ok, true)
 if (vs1Order.ok) {
-  const sumSnapshot = vs1Order.order.accountsSnapshot.reduce((sum, a) => sum + (a.appliedUnitPriceIdr ?? 0), 0)
-  assert.equal(vs1Order.order.visitBaseFeeIdr, 1_600_000)
-  assert.equal(vs1Order.order.accountsSubtotalIdr, 1_150_000)
-  assert.equal(sumSnapshot, 1_150_000)
-  assert.equal(vs1Order.order.visitBaseFeeIdr + sumSnapshot, vs1Order.order.paymentSummary.totalIdr)
+  assert.equal(vs1Order.order.paymentSummary.totalIdr, 2_500_000)
+  assert.equal(vs1Order.order.paymentSummary.dpAmountIdr, 1_250_000)
+  assert.equal(vs1Order.order.accountsSnapshot.length, 5)
+  assert.equal(vs1Order.order.itemsSnapshot?.[0]?.bonusMirroringNote, 'Mirroring ke TikTok @hallopedia.id')
 }
 
 const pastDateAttempt = createOrderRecordFromCheckout(
@@ -364,22 +357,7 @@ assert.equal(badMapsUrlAttempt.ok, false, 'URL Maps non-HTTPS wajib ditolak')
 const visitWithLocation = createOrderRecordFromCheckout(
   {
     customer: mockCustomer,
-    draft: normalizeOrderDraft(
-      {
-        sourcePackageId: vs1Pkg.id,
-        sourcePackageSku: vs1Pkg.sku,
-        sourceName: vs1Pkg.name,
-        pricingStrategy: vs1Pkg.pricingStrategy,
-        serviceType: vs1Pkg.serviceType,
-        distributionMode: vs1Pkg.distributionMode,
-        selectedAccountIds: vs1Pkg.includedAccountIds,
-        paymentScheme: 'FULL',
-        totalPriceIdr: vs1Pkg.priceIdr,
-        payNowIdr: vs1Pkg.priceIdr,
-      },
-      MEDIA_ACCOUNTS,
-      CATALOG_PACKAGES,
-    ),
+    draft: { ...visitDraft, paymentScheme: 'FULL', payNowIdr: visitDraft.totalPriceIdr },
     brandName: 'Borneo Rasa Culinary',
     contactWhatsapp: '081234567890',
     paymentScheme: 'FULL',
@@ -571,6 +549,11 @@ if (directDraft.serviceType === 'DIRECT_POST') {
   assert.equal(validDirectRes.ok, true)
   if (validDirectRes.ok) {
     assert.equal(validDirectRes.order.status, 'BRIEF_SUBMITTED')
+    assert.equal(validDirectRes.order.schedules.length, 2, '1x Feed/Reels + 1x Instastory pada akun yang sama wajib membentuk 2 slot jadwal terpisah')
+    assert.deepEqual(
+      validDirectRes.order.schedules.map((s) => s.contentFormat),
+      ['FEED_REELS', 'INSTASTORY'],
+    )
     assert.ok(validDirectRes.order.schedules[0]?.scheduledAtLabel.includes('16.00 WITA'))
 
     const scheduledDirect = applyPreviewAdminAction(validDirectRes.order, {
@@ -629,22 +612,7 @@ if (prefilledVisitBrief.serviceType === 'VISIT_PRODUCTION') {
 const flexVisitCheckout = createOrderRecordFromCheckout(
   {
     customer: mockCustomer,
-    draft: normalizeOrderDraft(
-      {
-        sourcePackageId: vs1Pkg.id,
-        sourcePackageSku: vs1Pkg.sku,
-        sourceName: vs1Pkg.name,
-        pricingStrategy: vs1Pkg.pricingStrategy,
-        serviceType: vs1Pkg.serviceType,
-        distributionMode: vs1Pkg.distributionMode,
-        selectedAccountIds: vs1Pkg.includedAccountIds,
-        paymentScheme: 'FULL',
-        totalPriceIdr: vs1Pkg.priceIdr,
-        payNowIdr: vs1Pkg.priceIdr,
-      },
-      MEDIA_ACCOUNTS,
-      CATALOG_PACKAGES,
-    ),
+    draft: { ...visitDraft, paymentScheme: 'FULL', payNowIdr: visitDraft.totalPriceIdr },
     brandName: 'Kopi Mahakam',
     contactWhatsapp: '081234567890',
     paymentScheme: 'FULL',
@@ -971,6 +939,88 @@ assert.ok(
     driveModalSource.includes('rel="noopener noreferrer"'),
   'OrderChatDrivePreviewModal.vue wajib mengunci aksesibilitas modal dan fallback Google Drive',
 )
+
+// Regresi: Nota multi-item dengan akun overlap pada format sama wajib menghasilkan slot jadwal ber-ID unik (anti kolisi :key)
+const overlapDraft = normalizeNotaDraft(
+  {
+    items: [
+      {
+        id: 'overlap-allin-1',
+        itemKind: 'ALL_IN_BUNDLE',
+        packageId: 'pkg-allin-feed-3',
+        packageSku: 'HLP-AIF-01',
+        contentFormat: 'FEED_REELS',
+        publicationStyle: 'SEPARATE',
+        selectedAccountIds: ['hallosamarinda', 'busamsamarinda', 'samarindaterkini'],
+      },
+      {
+        id: 'overlap-alacarte-1',
+        itemKind: 'A_LA_CARTE',
+        contentFormat: 'FEED_REELS',
+        publicationStyle: 'SEPARATE',
+        selectedAccountIds: ['hallosamarinda'],
+      },
+    ],
+    paymentScheme: 'FULL',
+  },
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+const overlapOrderRes = createOrderRecordFromCheckout(
+  {
+    customer: mockCustomer,
+    draft: overlapDraft,
+    brandName: 'Overlap Brand',
+    contactWhatsapp: '081234567890',
+    paymentScheme: 'FULL',
+    invoiceCompanyName: '',
+    invoicePoNumber: '',
+    targetPublishDate: FUTURE_DATE_A,
+    targetPublishTimeWita: '14:00',
+    initialNotes: 'Uji overlap akun pada 2 item Feed',
+  },
+  MEDIA_ACCOUNTS,
+  CATALOG_PACKAGES,
+)
+assert.equal(overlapOrderRes.ok, true)
+if (overlapOrderRes.ok) {
+  const paidOverlap = applySimulatedMidtransPayment(overlapOrderRes.order, 'QRIS', 'SUCCESS')
+  const firstBrief = applyOrderBriefSubmission(paidOverlap, {
+    brief: {
+      serviceType: 'DIRECT_POST',
+      caption: 'Caption uji overlap dua item Feed di akun yang sama',
+      mentionHandles: '@hallosamarinda',
+      ctaLink: '',
+      preferredPublishDate: FUTURE_DATE_A,
+      preferredPublishTimeWita: '14:00',
+      notes: '',
+    },
+    materials: [],
+  })
+  assert.equal(firstBrief.ok, true)
+  if (firstBrief.ok) {
+    assert.equal(firstBrief.order.schedules.length, 4)
+    const uniqueIds1 = new Set(firstBrief.order.schedules.map((s) => s.id))
+    assert.equal(uniqueIds1.size, 4, 'Seluruh 4 slot jadwal wajib memiliki ID unik')
+    const secondBrief = applyOrderBriefSubmission(firstBrief.order, {
+      brief: {
+        serviceType: 'DIRECT_POST',
+        caption: 'Revisi caption uji overlap dua item Feed',
+        mentionHandles: '@hallosamarinda',
+        ctaLink: '',
+        preferredPublishDate: FUTURE_DATE_A,
+        preferredPublishTimeWita: '14:00',
+        notes: 'Update minor',
+      },
+      materials: [],
+    })
+    assert.equal(secondBrief.ok, true)
+    if (secondBrief.ok) {
+      const uniqueIds2 = new Set(secondBrief.order.schedules.map((s) => s.id))
+      assert.equal(uniqueIds2.size, 4, 'Re-submit brief tidak boleh menimbulkan kolisi ID pada slot akun overlap')
+    }
+  }
+}
 
 console.log('[PASS] Tahap 2C.5 (Link Google Drive Live Chat Anti-XSS, Modal Pratinjau Drive & Quick-Reply ACC/Revisi) terverifikasi.')
 console.log('\nSEMUA PENGECEKAN PORTAL PELANGGAN (2A + 2B + 2B.1 + 2C + 2C.3 + 2C.5) LULUS (0 ERROR).')

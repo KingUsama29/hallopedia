@@ -122,7 +122,7 @@ async function handlePreviewQuickLogin() {
 
             <button
               type="submit"
-              class="flex min-h-[48px] w-full cursor-pointer items-center justify-between bg-[#ed3541] px-5 py-3 text-[11px] font-bold tracking-[1.5px] text-white uppercase transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
+              class="flex min-h-[48px] w-full cursor-pointer items-center justify-between bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.5px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
             >
               <span>MASUK &amp; LANJUTKAN</span>
               <span aria-hidden="true">→</span>

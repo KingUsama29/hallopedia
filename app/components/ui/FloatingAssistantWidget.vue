@@ -168,7 +168,7 @@ onBeforeUnmount(() => {
               aria-controls="assistant-panel-ai"
               :aria-selected="activeTab === 'AI_CHAT'"
               class="min-h-[40px] cursor-pointer border px-3 py-1.5 text-[10px] font-bold tracking-[1.3px] uppercase transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
-              :class="activeTab === 'AI_CHAT' ? 'border-[#ed3541] bg-[#ed3541] text-white' : 'border-[#292929] bg-[#0b0b0b] text-[#ccc] hover:border-white hover:text-white'"
+              :class="activeTab === 'AI_CHAT' ? 'border-[#c81e2b] bg-[#c81e2b] text-white' : 'border-[#292929] bg-[#0b0b0b] text-[#ccc] hover:border-white hover:text-white'"
               @click="selectTab('AI_CHAT')"
             >
               AI CHATBOT
@@ -181,7 +181,7 @@ onBeforeUnmount(() => {
               aria-controls="assistant-panel-admin"
               :aria-selected="activeTab === 'ADMIN_CHAT'"
               class="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 border px-3 py-1.5 text-[10px] font-bold tracking-[1.3px] uppercase transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
-              :class="activeTab === 'ADMIN_CHAT' ? 'border-[#ed3541] bg-[#ed3541] text-white' : 'border-[#292929] bg-[#0b0b0b] text-[#ccc] hover:border-white hover:text-white'"
+              :class="activeTab === 'ADMIN_CHAT' ? 'border-[#c81e2b] bg-[#c81e2b] text-white' : 'border-[#292929] bg-[#0b0b0b] text-[#ccc] hover:border-white hover:text-white'"
               @click="selectTab('ADMIN_CHAT')"
             >
               <span>CHAT ADMIN</span>
@@ -219,7 +219,7 @@ onBeforeUnmount(() => {
             >
               <div
                 class="max-w-[88%] border px-3.5 py-2.5 text-[12px] leading-[1.55] whitespace-pre-line"
-                :class="msg.sender === 'USER' ? 'border-[#ed3541] bg-[#ed3541] text-white' : 'border-[#292929] bg-[#141414] text-[#e5e5e5]'"
+                :class="msg.sender === 'USER' ? 'border-[#c81e2b] bg-[#c81e2b] text-white' : 'border-[#292929] bg-[#141414] text-[#e5e5e5]'"
               >
                 {{ msg.text }}
               </div>
@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
             <button
               type="submit"
               :disabled="!aiInput.trim()"
-              class="min-h-[44px] shrink-0 cursor-pointer bg-[#ed3541] px-4 text-[10px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ff4754] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              class="min-h-[44px] shrink-0 cursor-pointer bg-[#c81e2b] px-4 text-[10px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
               KIRIM
             </button>
@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
         <span>{{ isOpen ? 'TUTUP BANTUAN' : 'TANYA AI / ADMIN' }}</span>
         <span
           v-if="!isOpen && unreadBadgeCount > 0"
-          class="bg-[#ed3541] px-1.5 py-0.5 text-[10px] font-black text-white tabular-nums"
+          class="bg-[#c81e2b] px-1.5 py-0.5 text-[10px] font-black text-white tabular-nums"
         >
           {{ unreadBadgeCount }}
         </span>

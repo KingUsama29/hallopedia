@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useAssistantWidget } from '~/composables/useAssistantWidget'
+import { useCatalogData } from '~/composables/useCatalogData'
 import { useOrderDraft } from '~/composables/useOrderDraft'
+import { buildNotaSummaryTitle, formatIdr } from '~/data/catalog'
 
 const {
   adminContact,
@@ -12,8 +14,15 @@ const {
   appendAdminInquiry,
 } = useAssistantWidget()
 
+const { accounts, packages } = useCatalogData()
 const { orderDraft } = useOrderDraft()
 const adminTextareaRef = ref<HTMLTextAreaElement | null>(null)
+
+const draftSummaryLabel = computed(() =>
+  orderDraft.value
+    ? `${buildNotaSummaryTitle(orderDraft.value.items, accounts.value, packages.value)} (${orderDraft.value.items.length} item · ${formatIdr(orderDraft.value.totalPriceIdr)})`
+    : null,
+)
 
 function focusAdminInputIfRequested() {
   if (focusRequestTarget.value !== 'ADMIN_TEXTAREA') return
@@ -23,7 +32,7 @@ function focusAdminInputIfRequested() {
 function submitAdminInquiry() {
   const message = adminMessageInput.value.trim()
   if (!message) return
-  appendAdminInquiry(message, orderDraft.value ? orderDraft.value.sourceName : null)
+  appendAdminInquiry(message, draftSummaryLabel.value)
   adminMessageInput.value = ''
 }
 
@@ -44,11 +53,11 @@ onMounted(focusAdminInputIfRequested)
     </p>
 
     <div
-      v-if="orderDraft"
+      v-if="draftSummaryLabel"
       class="mb-3 border border-[#292929] bg-[#141414] px-3 py-2 text-[11px] text-[#ccc]"
     >
-      <span class="font-bold text-[#ed3541]">PAKET TERKAIT:</span>
-      {{ orderDraft.sourceName }} ({{ orderDraft.selectedAccountIds.length }} akun)
+      <span class="font-bold text-[#ed3541]">NOTA TERKAIT:</span>
+      {{ draftSummaryLabel }}
     </div>
 
     <form class="space-y-2.5" @submit.prevent="submitAdminInquiry">
@@ -82,7 +91,7 @@ onMounted(focusAdminInputIfRequested)
       <button
         type="submit"
         :disabled="!adminMessageInput.trim()"
-        class="min-h-[44px] w-full cursor-pointer bg-[#ed3541] px-4 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ff4754] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        class="min-h-[44px] w-full cursor-pointer bg-[#c81e2b] px-4 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
       >
         KIRIM KE ADMIN &amp; TUNGGU BALASAN
       </button>

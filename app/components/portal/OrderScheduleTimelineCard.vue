@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { sanitizeInstagramPermalink } from '~/data/catalog'
+import { CONTENT_FORMAT_LABELS, sanitizeInstagramPermalink } from '~/data/catalog'
 import {
   formatIndonesianFullDateTime,
   sanitizeGoogleDriveOrHttpsUrl,
@@ -47,10 +47,25 @@ const scheduleRows = computed<PublicationScheduleItem[]>(() => {
       props.order.schedulePreference?.preferredTimeWita ?? null,
     ) ?? 'Menunggu pengiriman brief & penjadwalan Admin'
 
-  return props.order.accountsSnapshot.map((acc) => ({
-    id: `fallback-${acc.id}`,
+  if (props.order.itemsSnapshot?.length) {
+    return props.order.itemsSnapshot.flatMap((item, itemIdx) =>
+      item.accounts.map((acc) => ({
+        id: `fallback-${itemIdx}-${acc.id}`,
+        accountId: acc.id,
+        accountHandle: acc.handle,
+        contentFormat: item.contentFormat,
+        scheduledAtLabel: fallbackLabel,
+        status: 'PLANNED' as const,
+        publishedPermalink: null,
+      })),
+    )
+  }
+
+  return props.order.accountsSnapshot.map((acc, idx) => ({
+    id: `fallback-${idx}-${acc.id}`,
     accountId: acc.id,
     accountHandle: acc.handle,
+    contentFormat: acc.contentFormat,
     scheduledAtLabel: fallbackLabel,
     status: 'PLANNED',
     publishedPermalink: null,
@@ -72,7 +87,7 @@ function safePermalink(url: string | null): string | null {
   <div class="border border-black/15 bg-white p-6">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-black/10 pb-3">
       <h2 class="m-0 text-[12px] font-bold tracking-[1.5px] uppercase">
-        JADWAL EKSEKUSI &amp; PUBLIKASI ({{ scheduleRows.length }} AKUN)
+        JADWAL EKSEKUSI &amp; PUBLIKASI ({{ scheduleRows.length }} SLOT TAYANG)
       </h2>
       <span class="text-[10px] font-bold tracking-[1.2px] text-[#525252] uppercase">
         {{
@@ -135,7 +150,15 @@ function safePermalink(url: string | null): string | null {
         class="flex flex-wrap items-center justify-between gap-3 py-3 text-[12px]"
       >
         <div class="min-w-0">
-          <div class="font-bold text-[#0b0b0b]">{{ item.accountHandle }}</div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-bold text-[#0b0b0b]">{{ item.accountHandle }}</span>
+            <span
+              v-if="item.contentFormat"
+              class="border border-black/15 bg-[#f6f5f2] px-1.5 py-0.5 text-[9px] font-bold tracking-[1px] text-[#525252] uppercase"
+            >
+              {{ CONTENT_FORMAT_LABELS[item.contentFormat] }}
+            </span>
+          </div>
           <div class="mt-0.5 text-[11px] text-[#525252]">{{ order.status === 'CANCELLED' ? 'Slot dibatalkan' : item.scheduledAtLabel }}</div>
         </div>
 
@@ -146,7 +169,7 @@ function safePermalink(url: string | null): string | null {
               order.status === 'CANCELLED'
                 ? 'border-black/20 bg-black/5 text-[#525252]'
                 : item.status === 'PUBLISHED'
-                  ? 'border-[#ed3541] bg-[#ed3541] text-white'
+                  ? 'border-[#c81e2b] bg-[#c81e2b] text-white'
                   : item.status === 'CONFIRMED'
                     ? 'border-[#0b0b0b] bg-[#0b0b0b] text-white'
                     : 'border-black/20 bg-[#f6f5f2] text-[#525252]'
@@ -159,7 +182,7 @@ function safePermalink(url: string | null): string | null {
             :href="safePermalink(item.publishedPermalink)!"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex min-h-[32px] items-center text-[10px] font-bold tracking-[1px] text-[#ed3541] uppercase no-underline hover:underline"
+            class="inline-flex min-h-[32px] items-center text-[10px] font-bold tracking-[1px] text-[#b81d28] uppercase no-underline hover:underline"
           >
             LIHAT TAYANGAN ↗
           </a>

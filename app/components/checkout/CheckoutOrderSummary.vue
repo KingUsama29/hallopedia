@@ -1,20 +1,19 @@
 <script setup lang="ts">
 import {
-  DISTRIBUTION_MODE_LABELS,
+  CONTENT_FORMAT_LABELS,
   PAYMENT_SCHEME_LABELS,
   SERVICE_TYPE_LABELS,
   formatIdr,
-  type ConfiguredOrderDraft,
-  type MediaAccount,
   type PaymentScheme,
+  type ResolvedNotaLineItem,
+  type ServiceType,
 } from '~/data/catalog'
 
 defineProps<{
-  draft: ConfiguredOrderDraft
-  resolvedAccounts: readonly MediaAccount[]
+  sourceName: string
+  serviceType: ServiceType
+  resolvedLines: readonly ResolvedNotaLineItem[]
   totalIdr: number
-  visitBaseFeeIdr: number
-  accountsSubtotalIdr: number
   payNowIdr: number
   remainingIdr: number
   selectedScheme: PaymentScheme
@@ -24,74 +23,84 @@ defineProps<{
 <template>
   <aside
     class="border border-[#292929] bg-[#0b0b0b] p-6 text-white lg:sticky lg:top-8"
-    aria-label="Ringkasan pesanan dan rincian tagihan"
+    aria-label="Ringkasan nota dan rincian tagihan"
   >
     <div class="flex items-center justify-between gap-2 border-b border-[#292929] pb-4 text-[10px] tracking-[1.8px] text-[#a3a3a3] uppercase">
       <span class="flex items-center gap-2 font-bold text-[#ed3541]">
         <span class="h-[6px] w-[6px] rounded-full bg-[#ed3541]" aria-hidden="true"></span>
-        RINGKASAN PESANAN
+        RINCIAN NOTA ({{ resolvedLines.length }} ITEM)
       </span>
-      <span v-if="draft.sourcePackageSku">{{ draft.sourcePackageSku }}</span>
+      <NuxtLink
+        to="/?editDraft=1#katalog"
+        class="text-[#ed3541] no-underline hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+      >
+        UBAH NOTA
+      </NuxtLink>
     </div>
 
-    <h2 class="mt-4 mb-1 text-[22px] font-extrabold leading-[1.15] tracking-[-0.03em] text-white">
-      {{ draft.sourceName }}
+    <h2 class="mt-4 mb-1 text-[20px] font-extrabold leading-[1.2] tracking-[-0.03em] text-white">
+      {{ sourceName }}
     </h2>
     <p class="m-0 text-[12px] text-[#ccc]">
-      {{ SERVICE_TYPE_LABELS[draft.serviceType] }} · {{ DISTRIBUTION_MODE_LABELS[draft.distributionMode] }}
+      {{ SERVICE_TYPE_LABELS[serviceType] }} · 1x Pembayaran Terpadu
     </p>
 
-    <div class="mt-5 border-t border-[#292929] pt-4">
-      <div class="flex items-center justify-between text-[10px] tracking-[1.4px] text-[#a3a3a3] uppercase">
-        <span>AKUN TERPILIH ({{ resolvedAccounts.length }})</span>
-        <NuxtLink
-          to="/?editDraft=1#katalog"
-          class="text-[#ed3541] no-underline hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-        >
-          UBAH DI KATALOG
-        </NuxtLink>
-      </div>
+    <!-- Multi-Item Nota Lines -->
+    <div class="mt-5 divide-y divide-[#292929] border-t border-[#292929]">
+      <div
+        v-for="line in resolvedLines"
+        :key="line.id"
+        class="py-3.5"
+      >
+        <div class="flex items-baseline justify-between gap-2">
+          <div class="min-w-0">
+            <span class="inline-block text-[9px] font-bold tracking-[1.2px] text-[#ed3541] uppercase">
+              {{ CONTENT_FORMAT_LABELS[line.contentFormat] }}
+              <template v-if="line.packageSku"> · {{ line.packageSku }}</template>
+            </span>
+            <div class="mt-0.5 text-[13px] font-bold text-white">{{ line.label }}</div>
+            <div class="text-[11px] text-[#a3a3a3]">{{ line.sublabel }}</div>
+          </div>
+          <div class="shrink-0 text-[13px] font-extrabold text-white tabular-nums">
+            {{ formatIdr(line.subtotalIdr) }}
+          </div>
+        </div>
 
-      <div class="mt-3 flex flex-wrap gap-1.5">
-        <div
-          v-for="account in resolvedAccounts"
-          :key="account.id"
-          class="inline-flex items-center gap-1.5 border border-[#292929] bg-[#141414] px-2 py-1"
+        <!-- Per-Account Line Breakdown for A La Carte -->
+        <ul
+          v-if="line.itemKind === 'A_LA_CARTE'"
+          class="mt-2 mb-0 list-none space-y-1 border-l border-[#292929] pl-3 text-[11px] text-[#ccc]"
         >
-          <img
-            v-if="account.logoPath"
-            :src="account.logoPath"
-            :alt="`Logo ${account.name}`"
-            class="h-4 w-4 object-cover"
-            loading="lazy"
-          />
-          <span
-            v-else
-            class="flex h-4 w-4 items-center justify-center bg-[#292929] text-[8px] font-bold text-white"
-            aria-hidden="true"
+          <li
+            v-for="entry in line.accounts"
+            :key="entry.account.id"
+            class="flex items-baseline justify-between gap-2"
           >
-            {{ account.monogram }}
+            <span>1x {{ CONTENT_FORMAT_LABELS[line.contentFormat] }} — {{ entry.account.handle }}</span>
+            <span class="tabular-nums">{{ formatIdr(entry.unitPriceIdr ?? 0) }}</span>
+          </li>
+        </ul>
+
+        <!-- Account Chips for Bundle / Visit -->
+        <div v-else class="mt-2 flex flex-wrap gap-1.5">
+          <span
+            v-for="entry in line.accounts"
+            :key="entry.account.id"
+            class="border border-[#292929] bg-[#141414] px-2 py-0.5 text-[10px] text-[#e5e5e5]"
+          >
+            {{ entry.account.handle }}
           </span>
-          <span class="text-[10px] font-medium text-[#e5e5e5]">{{ account.handle }}</span>
+        </div>
+
+        <div v-if="line.bonusMirroringNote" class="mt-2 text-[11px] font-semibold text-[#ed3541]">
+          + {{ line.bonusMirroringNote }}
         </div>
       </div>
     </div>
 
-    <dl class="mt-6 space-y-2.5 border-t border-[#292929] pt-4 text-[12px]">
-      <template v-if="visitBaseFeeIdr > 0">
-        <div class="flex items-baseline justify-between gap-2">
-          <dt class="text-[#a3a3a3]">Subtotal {{ resolvedAccounts.length }} Akun Media</dt>
-          <dd class="m-0 font-semibold text-white tabular-nums">{{ formatIdr(accountsSubtotalIdr) }}</dd>
-        </div>
-        <div class="flex items-baseline justify-between gap-2">
-          <dt class="text-[#a3a3a3]">Biaya Kru Liputan &amp; Editing Visit</dt>
-          <dd class="m-0 font-semibold text-white tabular-nums">{{ formatIdr(visitBaseFeeIdr) }}</dd>
-        </div>
-      </template>
+    <dl class="mt-4 space-y-2.5 border-t border-[#292929] pt-4 text-[12px]">
       <div class="flex items-baseline justify-between gap-2">
-        <dt class="text-[#a3a3a3]">
-          Total Harga ({{ draft.pricingStrategy === 'FIXED_PACKAGE' ? `Bundel Tetap ${resolvedAccounts.length} Akun` : visitBaseFeeIdr > 0 ? 'Akun + Visit' : 'Per-Akun' }})
-        </dt>
+        <dt class="text-[#a3a3a3]">Total Nota Resmi</dt>
         <dd class="m-0 font-bold text-white tabular-nums">{{ formatIdr(totalIdr) }}</dd>
       </div>
       <div class="flex items-baseline justify-between gap-2">
@@ -113,4 +122,3 @@ defineProps<{
     </dl>
   </aside>
 </template>
-

@@ -3,6 +3,7 @@ import {
   CATALOG_PACKAGES,
   MEDIA_ACCOUNTS,
   buildRegionGroups,
+  getSellableAccounts,
   type CatalogPackage,
   type MediaAccount,
   type RegionGroup,
@@ -16,8 +17,10 @@ export type AsyncViewState<T> =
 
 export interface CatalogPayload {
   accounts: readonly MediaAccount[]
+  sellableAccounts: readonly MediaAccount[]
   packages: readonly CatalogPackage[]
   regionGroups: readonly RegionGroup[]
+  sellableRegionGroups: readonly RegionGroup[]
 }
 
 export type CatalogFetcher = () => Promise<{
@@ -30,20 +33,20 @@ function buildPayloadFromLists(
   rawPackages: readonly CatalogPackage[],
 ): CatalogPayload {
   const activeAccounts = rawAccounts.filter((account) => account.isActive)
+  const sellableAccounts = getSellableAccounts(activeAccounts)
   const activeIds = new Set(activeAccounts.map((account) => account.id))
 
-  // Pastikan setiap paket aktif hanya memaparkan akun aktif yang valid
   const packages = rawPackages.map((pkg) => ({
     ...pkg,
-    includedAccountIds: pkg.includedAccountIds.filter((id) =>
-      activeIds.has(id),
-    ),
+    includedAccountIds: pkg.includedAccountIds.filter((id) => activeIds.has(id)),
   }))
 
   return {
     accounts: activeAccounts,
+    sellableAccounts,
     packages,
     regionGroups: buildRegionGroups(activeAccounts),
+    sellableRegionGroups: buildRegionGroups(activeAccounts, { sellableOnly: true }),
   }
 }
 
@@ -51,7 +54,6 @@ function createLocalCatalogPayload(): CatalogPayload {
   return buildPayloadFromLists(MEDIA_ACCOUNTS, CATALOG_PACKAGES)
 }
 
-// Guard in-flight client-side agar pemanggilan paralel antar-section tidak memicu double-fetch
 let clientInFlightLoad: Promise<void> | null = null
 
 export function useCatalogData() {
@@ -64,21 +66,23 @@ export function useCatalogData() {
   )
 
   const accounts = computed<readonly MediaAccount[]>(() =>
-    catalogState.value.status === 'success'
-      ? catalogState.value.data.accounts
-      : [],
+    catalogState.value.status === 'success' ? catalogState.value.data.accounts : [],
+  )
+
+  const sellableAccounts = computed<readonly MediaAccount[]>(() =>
+    catalogState.value.status === 'success' ? catalogState.value.data.sellableAccounts : [],
   )
 
   const packages = computed<readonly CatalogPackage[]>(() =>
-    catalogState.value.status === 'success'
-      ? catalogState.value.data.packages
-      : [],
+    catalogState.value.status === 'success' ? catalogState.value.data.packages : [],
   )
 
   const regionGroups = computed<readonly RegionGroup[]>(() =>
-    catalogState.value.status === 'success'
-      ? catalogState.value.data.regionGroups
-      : [],
+    catalogState.value.status === 'success' ? catalogState.value.data.regionGroups : [],
+  )
+
+  const sellableRegionGroups = computed<readonly RegionGroup[]>(() =>
+    catalogState.value.status === 'success' ? catalogState.value.data.sellableRegionGroups : [],
   )
 
   async function loadCatalog(
@@ -122,9 +126,10 @@ export function useCatalogData() {
   return {
     catalogState,
     accounts,
+    sellableAccounts,
     packages,
     regionGroups,
+    sellableRegionGroups,
     loadCatalog,
   }
 }
-

@@ -5,7 +5,12 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import MediaAccountSpotlight from '~/components/sections/media/MediaAccountSpotlight.vue'
 import { useCatalogData } from '~/composables/useCatalogData'
 import {
-  formatCompactCount, formatIdr, resolveAccountPlatformLabel, sanitizeExternalProfileUrl, type MediaAccount,
+  formatCompactCount,
+  formatCompactIdr,
+  getAccountFormatPrice,
+  resolveAccountPlatformLabel,
+  sanitizeExternalProfileUrl,
+  type MediaAccount,
 } from '~/data/catalog'
 
 const networkSection = ref<HTMLElement | null>(null)
@@ -13,7 +18,7 @@ const activeRegionCode = ref<string>('ALL')
 const spotlightAccountId = ref<string | null>(null)
 const expandedMobileAccountId = ref<string | null>(null)
 
-const { catalogState, accounts, regionGroups, loadCatalog } = useCatalogData()
+const { catalogState, accounts, sellableAccounts, regionGroups, loadCatalog } = useCatalogData()
 const nuxtApp = useNuxtApp()
 let animationContext: { revert: () => void } | undefined
 
@@ -174,7 +179,7 @@ onBeforeUnmount(() => {
           JARINGAN MEDIA SOSIAL
         </div>
         <span v-if="catalogState.status === 'success'" class="text-[10px] tracking-[2px] text-[#a3a3a3] uppercase">
-          {{ accounts.length }} AKUN MEDIA · {{ regionGroups.length }} WILAYAH
+          {{ sellableAccounts.length }} AKUN IKLAN<template v-if="accounts.length > sellableAccounts.length"> + {{ accounts.length - sellableAccounts.length }} AKUN INDUK</template> · {{ regionGroups.length }} WILAYAH
         </span>
         <span v-else-if="catalogState.status === 'loading'" class="text-[10px] tracking-[2px] text-[#a3a3a3] uppercase">
           MEMUAT JARINGAN MEDIA
@@ -211,7 +216,7 @@ onBeforeUnmount(() => {
             <button
               v-for="filter in regionFilters" :key="filter.code" type="button"
               class="cursor-pointer px-3.5 py-2 text-[11px] tracking-[0.7px] transition-colors duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:inline-flex max-lg:min-h-[44px] max-lg:items-center"
-              :class="activeRegionCode === filter.code ? 'bg-[#ed3541] font-bold text-white' : 'border border-[#292929] bg-transparent text-[#ccc] hover:border-white/40 hover:text-white'"
+              :class="activeRegionCode === filter.code ? 'bg-[#c81e2b] font-bold text-white' : 'border border-[#292929] bg-transparent text-[#ccc] hover:border-white/40 hover:text-white'"
               :aria-pressed="activeRegionCode === filter.code" @click="activeRegionCode = filter.code"
             >
               {{ filter.label }}
@@ -236,7 +241,7 @@ onBeforeUnmount(() => {
           <p class="text-[14px] font-semibold text-white">{{ catalogState.message }}</p>
           <button
             type="button"
-            class="mt-4 cursor-pointer border border-[#ed3541] bg-[#ed3541] px-5 py-2.5 text-[11px] font-semibold tracking-[1.2px] text-white uppercase focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
+            class="mt-4 cursor-pointer border border-[#c81e2b] bg-[#c81e2b] px-5 py-2.5 text-[11px] font-semibold tracking-[1.2px] text-white uppercase hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
             @click="loadCatalog(undefined, { force: true })"
           >
             MUAT ULANG JARINGAN MEDIA
@@ -282,7 +287,6 @@ onBeforeUnmount(() => {
                   :is="resolveSafeUrl(account) ? 'a' : 'div'"
                   :href="resolveSafeUrl(account) ?? undefined" :target="resolveSafeUrl(account) ? '_blank' : undefined"
                   :rel="resolveSafeUrl(account) ? 'noopener noreferrer' : undefined"
-                  :aria-label="resolveSafeUrl(account) ? `Buka ${resolveAccountPlatformLabel(account)} ${account.name} (${account.handle}) di tab baru` : undefined"
                   class="group relative flex min-h-[68px] min-w-0 flex-1 items-center justify-between gap-4 px-3 py-4 text-white no-underline focus-visible:bg-[#141414] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#ed3541] sm:px-5"
                   @mouseenter="spotlightAccountId = account.id" @focusin="spotlightAccountId = account.id"
                 >
@@ -310,7 +314,13 @@ onBeforeUnmount(() => {
                       <div class="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] tracking-[1px] text-[#a3a3a3] uppercase">
                         <span>{{ account.regionLabel }}</span>
                         <span class="text-[#525252]" aria-hidden="true">·</span>
-                        <span>MULAI {{ formatIdr(account.pricing.directSinglePriceIdr) }}</span>
+                        <template v-if="account.isSellable && getAccountFormatPrice(account, 'FEED_REELS') !== null">
+                          <span>FEED {{ formatCompactIdr(getAccountFormatPrice(account, 'FEED_REELS')!) }}</span>
+                          <span v-if="getAccountFormatPrice(account, 'INSTASTORY') !== null" class="text-[#ccc]">
+                            · STORY {{ formatCompactIdr(getAccountFormatPrice(account, 'INSTASTORY')!) }}
+                          </span>
+                        </template>
+                        <span v-else class="text-[#ed3541]">AKUN INDUK · MIRRORING TIKTOK</span>
                         <template v-if="account.metrics?.followersCount != null">
                           <span class="text-[#525252]" aria-hidden="true">·</span>
                           <span class="text-[#ccc]">{{ formatCompactCount(account.metrics.followersCount) }} FOLLOWERS</span>
@@ -321,6 +331,7 @@ onBeforeUnmount(() => {
 
                   <div class="flex shrink-0 items-center gap-2 text-[10px] font-bold tracking-[1.4px] uppercase">
                     <span class="hidden text-[#ccc] transition-colors group-hover:text-white sm:inline">{{ resolveAccountPlatformLabel(account) }}</span>
+                    <span v-if="resolveSafeUrl(account)" class="sr-only"> (buka di tab baru)</span>
                     <span class="inline-flex h-8 w-8 items-center justify-center border border-[#292929] text-[13px] text-[#ccc] transition-all duration-200 group-hover:border-[#ed3541] group-hover:bg-[#ed3541] group-hover:text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true">↗</span>
                   </div>
                 </component>

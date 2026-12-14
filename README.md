@@ -2,7 +2,7 @@
 
 Repositori aplikasi web **Hallopedia** (PT Hallopedia) untuk pemesanan layanan periklanan digital pada jaringan media sosial regional Kalimantan (Samarinda, Balikpapan, Kalimantan Timur, dan Kalimantan).
 
-Berbeda dari *company profile* statis, Hallopedia dirancang sebagai **platform transaksional editorial** yang berfokus pada transparansi katalog harga, konfigurasi paket per akun media, alur *checkout* & pembayaran (`Penuh · DP 50% · Invoice`), serta *workspace* pascatransaksi (pengiriman brief, materi Google Drive, penjadwalan WITA, *Live Chat* Admin, hingga notifikasi PWA).
+Berbeda dari *company profile* statis, Hallopedia dirancang sebagai **platform transaksional editorial** yang berfokus pada transparansi katalog harga resmi (15 akun media + 5 Paket Hemat All In + Paket Visit + Talent), **Nota Multi-Item 1-Checkout** dengan *Smart Savings Advisor* dua arah, alur *checkout* & pembayaran (`Penuh · DP 50% · Invoice`), serta *workspace* pascatransaksi (pengiriman brief, materi Google Drive, penjadwalan WITA, *Live Chat* Admin, hingga notifikasi PWA).
 
 ---
 
@@ -11,7 +11,7 @@ Berbeda dari *company profile* statis, Hallopedia dirancang sebagai **platform t
 1. [Status Pengembangan (Faktual)](#1-status-pengembangan-faktual)
 2. [Alur Sistem End-to-End](#2-alur-sistem-end-to-end)
 3. [Fitur yang Sudah Diimplementasikan](#3-fitur-yang-sudah-diimplementasikan)
-4. [Jaringan Media & Paket Katalog Baseline](#4-jaringan-media--paket-katalog-baseline)
+4. [Jaringan Media & Katalog Harga Resmi](#4-jaringan-media--katalog-harga-resmi)
 5. [Tech Stack & Standar Arsitektur](#5-tech-stack--standar-arsitektur)
 6. [Struktur Direktori Repositori](#6-struktur-direktori-repositori)
 7. [Peta Rute Aplikasi](#7-peta-rute-aplikasi)
@@ -25,11 +25,12 @@ Dokumentasi ini memisahkan secara jujur bagian yang **sudah berjalan di reposito
 
 | Tahap | Cakupan | Status Saat Ini |
 | :--- | :--- | :--- |
-| **Tahap 1 (`01A`–`01L`)** | Homepage Transaksional, Katalog Dinamis & Konfigurator 12 Akun, Jaringan Media Sosial, FAQ, Footer, & Floating AI/Admin Widget | **Selesai & Teruji** |
+| **Tahap 1 (`01A`–`01L`)** | Homepage Transaksional, Katalog Dinamis, Jaringan Media Sosial, FAQ, Footer, & Floating AI/Admin Widget | **Selesai & Teruji** |
 | **Tahap 2A (`02A`)** | Autentikasi Pelanggan (`/login`, `/register`, middleware `auth`), Halaman `/checkout` (`FULL · DP 50% · INVOICE`), Penjadwalan WITA & Lokasi Visit, serta Modal Pratinjau Pembayaran | **Selesai & Teruji** |
-| **Tahap 2B (`02B`–`02B.2`)** | Workspace Pascatransaksi (`/dashboard/orders/[id]`): Form Brief `DIRECT_POST` & `VISIT_PRODUCTION`, Materi Google Drive/Berkas, Timeline Jadwal Per Akun, Live Chat Admin (`readByAdmin` & `unread`), serta Ikon Lonceng `NotificationBell` | **Selesai & Teruji** |
-| **Tahap 2C (`02C`–`02C.5`)** | Dashboard Riwayat Pesanan Multi-Filter, Pelunasan Sisa DP 50%, Siklus Invoice B2B, Batal Aman 2 Langkah, Cetak Bukti (`@media print`), PWA Manifest + Push-Ready Service Worker + App Badging API, *Interactive Spotlight Coachmark* 1-Kali, serta Link Google Drive Hasil Produksi di Live Chat | **Selesai & Teruji** |
-| **Tahap 3–6 (Roadmap)** | Backend monorepo `backend/` (Express.js + TypeScript + Zod + Prisma ORM + Supabase PostgreSQL), Midtrans Snap & Webhook *idempotent*, Dashboard Admin Operasional, OpenAI API untuk AI Chatbot, & VAPID Web Push dari server | **Belum Dimulai (Direncanakan)** |
+| **Tahap 2B (`02B`–`02B.2`)** | Workspace Pascatransaksi (`/dashboard/orders/[id]`): Form Brief `DIRECT_POST` & `VISIT_PRODUCTION`, Materi Google Drive/Berkas, Timeline Jadwal Per Slot Tayang, Live Chat Admin (`readByAdmin` & `unread`), serta Ikon Lonceng `NotificationBell` | **Selesai & Teruji** |
+| **Tahap 2C (`02C`–`02C.6`)** | Dashboard Riwayat Pesanan Multi-Filter, Pelunasan Sisa DP 50%, Siklus Invoice B2B, Batal Aman 2 Langkah, Cetak Bukti (`@media print`), PWA Manifest + Push-Ready Service Worker + App Badging API, *Interactive Spotlight Coachmark* 1-Kali, serta Link Google Drive Hasil Produksi di Live Chat | **Selesai & Teruji** |
+| **Tahap 2C.7 (`02C.7`)** | Katalog Resmi PT Hallopedia (**15 akun jual** dalam 3 wilayah + `@hallopedia.id` siap aktif dinamis, **5 Paket Hemat All In**, **1 Paket Visit + Talent Rp 2,5 jt**), **Nota Multi-Item 1-Checkout** (gabung Feed/Reels + Instastory + Visit), & ***Smart Savings Advisor* Dua Arah** | **Selesai & Teruji** |
+| **Tahap 2D–6 (Roadmap)** | Dashboard Admin Operasional (`/admin/*`), Backend monorepo `backend/` (Express.js + TypeScript + Zod + Prisma ORM + Supabase PostgreSQL), Midtrans Snap & Webhook *idempotent*, OpenAI API untuk AI Chatbot, & VAPID Web Push dari server | **Direncanakan (Blueprint Tersedia)** |
 
 > **Catatan Persistensi Saat Ini**: Sebelum integrasi backend pada Tahap 3, autentikasi pelanggan, daftar pesanan, pesan Live Chat, dan status onboarding PWA disimpan di sisi browser (`localStorage` / `sessionStorage`) serta dilengkapi panel lipat **Pratinjau Tanggapan Admin / Verifikasi Invoice** untuk menguji seluruh siklus pesanan secara lokal.
 
@@ -39,7 +40,7 @@ Dokumentasi ini memisahkan secara jujur bagian yang **sudah berjalan di reposito
 
 ```mermaid
 flowchart LR
-    A["Halaman Utama (/)"] --> B["02 / Katalog & Konfigurator 12 Akun"]
+    A["Halaman Utama (/)"] --> B["Katalog Resmi 3-Tab & Nota Multi-Item (15 Akun + All In + Visit)"]
     B --> C["Autentikasi (/login · /register)"]
     C --> D["Checkout (/checkout): Penuh · DP 50% · Invoice + Jadwal WITA"]
     D --> E["Dashboard Pesanan (/dashboard/orders)"]
@@ -56,11 +57,11 @@ flowchart LR
 
 ### A. Halaman Utama Transaksional (`/`)
 - **Hero Section (`HeroSection.vue`, `HeroNavbar.vue`, `HeroGallery.vue`)**: Desain editorial kontras tinggi dengan CTA langsung menuju `#katalog`, drawer navigasi `MENU ☰`, dan ikon lonceng `NotificationBell` bagi pelanggan yang sudah masuk.
-- **Katalog Dinamis & Konfigurator Paket (`CatalogSection.vue`, `PackageConfiguratorDrawer.vue`)**:
-  - Mendukung 2 jenis layanan: **Publikasi Langsung (`DIRECT_POST`)** dan **Kunjungan Produksi (`VISIT_PRODUCTION`)**.
-  - Mendukung 2 strategi harga: **`FIXED_PACKAGE`** (harga paket tetap terkunci) dan **`CUSTOM_PER_ACCOUNT`** (kalkulasi dinamis berdasarkan tarif satuan/collab/pisah/visit tiap akun media).
-  - Validasi kuota **Collab Post (`2–5` akun)**, deteksi *template drift* (`isMatchingPackageTemplate`), dan persistensi draf pesanan otomatis ke `sessionStorage`.
-- **Jaringan Media Sosial (`MediaNetworkSection.vue`, `MediaAccountSpotlight.vue`)**: Direktori 12 akun Instagram resmi Hallopedia dengan filter wilayah dinamis, pratinjau *spotlight* desktop & inline mobile, sanitasi URL `https://`, serta allowlist CDN thumbnail siap sinkronisasi API.
+- **Katalog Harga Resmi 3-Tab, Picker All In & Nota Multi-Item (`CatalogSection.vue`, `CatalogAlaCarteList.vue`, `AllInPickerDrawer.vue`, `OrderNotaDrawer.vue`)**:
+  - 3 tab editorial: **Paket Hemat All In** (`3` Feed/Reels + `2` Instastory, bebas pilih akun, gaya `Collab` atau `Post Sendiri` dengan pembagian klaster maks. 5 akun/post IG pada All In 10 akun), **Tarif Satuan (15 Akun)** dengan tombol berdampingan `+ Feed/Reels` & `+ Instastory`, serta **Paket Visit + Talent** (`Rp 2.500.000` + *Mirroring TikTok `@hallopedia.id`*).
+  - **Nota Multi-Item 1-Checkout (`useNotaComposer.ts`, `catalog-pricing.ts`)**: Menggabungkan Feed/Reels, Instastory, All In, maupun Visit ke dalam 1 nota & 1 kali checkout dengan validasi anti-tamper, anti-duplikat slot All In, serta persistensi otomatis ke `sessionStorage`.
+  - ***Smart Savings Advisor* Dua Arah (`catalog-savings.ts`)**: Menyarankan beralih ke Paket All In (termasuk *split* optimal 11–15 akun) bila eceran lebih mahal, dan sebaliknya menyarankan pindah ke tarif satuan tanpa *double-charge* bila akun pilihan di All In lebih murah dibeli satuan.
+- **Jaringan Media Sosial (`MediaNetworkSection.vue`, `MediaAccountSpotlight.vue`)**: Direktori **15 akun iklan resmi + 1 akun induk `@hallopedia.id`** dalam 3 wilayah (Samarinda, Balikpapan, Kaltim & Kalimantan) dengan tarif satuan transparan, pratinjau *spotlight* desktop & inline mobile, sanitasi URL `https://`, serta allowlist CDN thumbnail siap sinkronisasi API.
 - **FAQ Transaksi & Footer (`FaqSection.vue`, `AppFooter.vue`)**: Filter kategori FAQ, akordeon aksesibel, dan informasi operasional PT Hallopedia.
 - **Widget Mengambang Pra-Transaksi (`FloatingAssistantWidget.vue`)**:
   - **Tab AI Chatbot**: Menjawab pertanyaan katalog & FAQ berbasis data aktif dengan *starter prompts* klik-ke-input serta pintasan alih ke Admin.
@@ -94,24 +95,23 @@ flowchart LR
 
 ---
 
-## 4. Jaringan Media & Paket Katalog Baseline
+## 4. Jaringan Media & Katalog Harga Resmi
 
-### 12 Akun Media Sosial Kalimantan (`app/data/catalog-fixtures.ts`)
-- **Regional Samarinda (6 akun)**: `@hallosamarinda`, `@busamsamarinda`, `@samarindaterkini`, `@samarindaku`, `@samarindamedsos`, `@samarindapedia`
-- **Regional Balikpapan (3 akun)**: `@balikpapanmedsos`, `@infobalikpapanku`, `@hallobalikpapanku`
-- **Regional Kaltim (1 akun)**: `@kaltimku`
-- **Jaringan Kalimantan (2 akun)**: `@hallokalimantan`, `@hallopedia.id`
+### 15 Akun Iklan Resmi + 1 Akun Induk (`app/data/catalog-fixtures.ts`)
+- **Samarinda (8 akun)**: `@hallosamarinda` (500K/250K), `@busamsamarinda` (500K/250K), `@samarindaterkini` (500K/250K), `@samarindamedsos` (400K/200K), `@samarindaku` (400K/200K), `@busamsamarindaku` (400K/150K), `@soalsamarinda` (250K/100K), `@samarindapedia` (250K/100K)
+- **Balikpapan (4 akun)**: `@balikpapanmedsos` (250K/250K), `@infobalikpapanku` (350K/350K), `@soalbalikpapan` (100K/100K), `@hallobalikpapanku` (100K/100K)
+- **Kaltim & Kalimantan (3 akun jual + 1 akun induk)**: `@kaltimku` (500K/200K), `@hallokaltim` (250K/100K), `@hallokalimantan` (350K/150K), serta `@hallopedia.id` (`isSellable: false` — akun induk & bonus *mirroring* TikTok Paket Visit, siap aktif otomatis saat diberi harga resmi)
 
-### 6 Paket Katalog Baseline (`app/data/catalog-fixtures.ts`)
+### 6 Paket Resmi (`app/data/catalog-fixtures.ts` — Mendukung Penuh · DP 50% · Invoice)
 
-| SKU | Nama Paket | Jenis Layanan | Strategi Harga | Harga Baseline |
+| SKU | Nama Paket | Format / Layanan | Strategi Harga | Harga Resmi |
 | :--- | :--- | :--- | :--- | ---: |
-| `HLP-DP-01` | Publikasi Satuan (1 Akun Pilihan) | `DIRECT_POST` | `CUSTOM_PER_ACCOUNT` | Rp 350.000 |
-| `HLP-DP-02` | Samarinda Collab Boost (5 Akun) | `DIRECT_POST` | `CUSTOM_PER_ACCOUNT` | Rp 1.150.000 |
-| `HLP-DP-03` | Klaster Regional Balikpapan (3 Akun) | `DIRECT_POST` | `CUSTOM_PER_ACCOUNT` | Rp 750.000 |
-| `HLP-DP-04` | Dominasi Kalimantan (12 Akun Terpisah) | `DIRECT_POST` | `FIXED_PACKAGE` | Rp 2.400.000 |
-| `HLP-VS-01` | Visit Produksi + Collab Regional (5 Akun) | `VISIT_PRODUCTION` | `CUSTOM_PER_ACCOUNT` | Rp 2.750.000 |
-| `HLP-VS-02` | Visit Produksi + Distribusi Kaltim & Kalimantan | `VISIT_PRODUCTION` | `CUSTOM_PER_ACCOUNT` | Rp 4.500.000 |
+| `HLP-AIF-01` | Paket Hemat All In 1 — Feed / Reels (3 Akun) | `FEED_REELS` (`DIRECT_POST`) | `PICK_N_BUNDLE` (Bebas Pilih) | Rp 1.000.000 |
+| `HLP-AIF-02` | Paket Hemat All In 2 — Feed / Reels (5 Akun) | `FEED_REELS` (`DIRECT_POST`) | `PICK_N_BUNDLE` (Bebas Pilih) | Rp 1.500.000 |
+| `HLP-AIF-03` | Paket Hemat All In 3 — Feed / Reels (10 Akun) | `FEED_REELS` (`DIRECT_POST`) | `PICK_N_BUNDLE` (Bebas Pilih) | Rp 2.500.000 |
+| `HLP-AIS-01` | Paket Hemat All In 1 — Instastory (5 Akun) | `INSTASTORY` (`DIRECT_POST`) | `PICK_N_BUNDLE` (Bebas Pilih) | Rp 700.000 |
+| `HLP-AIS-02` | Paket Hemat All In 2 — Instastory (10 Akun) | `INSTASTORY` (`DIRECT_POST`) | `PICK_N_BUNDLE` (Bebas Pilih) | Rp 1.000.000 |
+| `HLP-VS-01` | Paket Visit + Pembuatan Konten Video with Talent / Model (5 Akun + Mirroring TikTok `@hallopedia.id`) | `VISIT_BUNDLE` (`VISIT_PRODUCTION`) | `FIXED_PACKAGE` | Rp 2.500.000 |
 
 ---
 
@@ -123,7 +123,7 @@ flowchart LR
 | **Styling & Design System** | Tailwind CSS (`@nuxtjs/tailwindcss ^6.14.0`), Palet Editorial Ketat (`#0b0b0b`, `#141414`, `#ffffff`, `#f6f5f2`, `#ed3541`) |
 | **Animasi & Smooth Scroll** | GSAP `^3.15.0` (`ScrollTrigger` + `prefers-reduced-motion` guard) & Lenis `^1.3.27` |
 | **Type Safety** | TypeScript `^6.0.3` & `vue-tsc ^3.3.14` (Discriminated Unions untuk state & spesifikasi layanan/pembayaran) |
-| **Modularitas Kode** | Seluruh **64 file di `app/`** dijaga `<= 400` baris (diuji otomatis pada `npm run test:catalog`) |
+| **Modularitas Kode** | Seluruh **67 file di `app/`** dijaga `<= 400` baris (diuji otomatis pada `npm run test:catalog`) |
 | **Keamanan & Aksesibilitas** | Zero `v-html` pada input/chat, sanitasi URL `https://` & allowlist CDN Instagram/Supabase, `useModalAccessibility` (Lenis lock, focus trap `Tab`, `Escape`, focus restore), target sentuh mobile `>= 44px` |
 
 ---
@@ -155,10 +155,10 @@ hallopedia/
 │   │   ├── portal/                    # DashboardStrip, BillingCard, Brief/Materials, Timeline, LiveChat, DriveModal, PWA
 │   │   ├── ui/                        # FloatingAssistantWidget, AssistantAdminTab, EditorialScrollRail
 │   │   └── archived/                  # Komponen lama yang diarsipkan (AboutHallopediaSection, MediaShowcaseSection)
-│   ├── composables/                   # useCatalogData, usePackageConfigurator, useOrderDraft, useCustomerAuth,
+│   ├── composables/                   # useCatalogData, useNotaComposer, useOrderDraft, useCustomerAuth,
 │   │                                  # useOrderPortal, usePwaStatus, useModalAccessibility, useAssistantWidget, dll.
-│   └── data/                          # Kontrak tipe, kalkulasi harga, parser chat/Drive, & fixtures baseline
-│       ├── catalog.ts & catalog-fixtures.ts
+│   └── data/                          # Kontrak tipe, kalkulasi nota/savings, parser chat/Drive, & fixtures resmi
+│       ├── catalog.ts, catalog-fixtures.ts, catalog-pricing.ts & catalog-savings.ts
 │       ├── order-types.ts & orders.ts
 │       ├── order-workspace.ts & order-dashboard.ts
 │       ├── order-chat-preview.ts
@@ -181,7 +181,7 @@ hallopedia/
 
 | Rute | Proteksi | Fungsi Utama |
 | :--- | :---: | :--- |
-| `/` | Publik | Halaman utama transaksional: Hero, Katalog & Konfigurator 12 Akun, Direktori Media, FAQ, & Widget AI/Admin |
+| `/` | Publik | Halaman utama transaksional: Hero, Katalog Resmi 3-Tab & Nota Multi-Item (15 Akun), Direktori Media, FAQ, & Widget AI/Admin |
 | `/login` | Publik | Masuk akun pelanggan (mendukung `?redirect=...` dan tombol masuk cepat akun demo) |
 | `/register` | Publik | Pendaftaran akun pelanggan baru (Nama, Email, WhatsApp Indonesia, Nama Brand) |
 | `/checkout` | `auth` | Konfirmasi komposisi akun, jadwal WITA / lokasi Visit, pilihan skema `FULL · DP · INVOICE`, & pratinjau pembayaran |
@@ -228,7 +228,7 @@ npm run typecheck
 ```
 
 ### Panduan Singkat Mencoba Fitur Utama
-1. **Alur Pemesanan**: Pilih paket di `/#katalog` → sesuaikan akun di Konfigurator → lanjut ke `/checkout` (gunakan tombol akun demo di `/login` jika belum punya akun) → pilih skema **Penuh**, **DP 50%**, atau **Invoice**.
+1. **Alur Pemesanan**: Pilih Paket All In, Tarif Satuan (Feed/Reels & Instastory), atau Visit di `/#katalog` → tinjau Nota Multi-Item (dan rekomendasi *Smart Savings* bila muncul) → lanjut ke `/checkout` (gunakan tombol akun uji di `/login` jika belum punya akun) → pilih skema **Penuh**, **DP 50%**, atau **Invoice**.
 2. **Alur Pascatransaksi & Review Hasil Video**: Buka salah satu pesanan di `/dashboard/orders/[id]` → isi Brief & tautan Google Drive → buka **Live Chat Admin** → buka panel lipat **`PRATINJAU TANGGAPAN ADMIN (UJI ALUR)`** → klik **`KIRIM CONTOH LINK DRIVE HASIL`** untuk melihat kartu tautan Google Drive, modal **`PUTAR PRATINJAU`**, dan *quick-reply* **ACC / Revisi**.
 3. **Pengujian PWA & Notifikasi**:
    - **Laptop (Chrome / Edge)**: Langsung dapat diuji di `http://localhost:3000/dashboard/orders` (klik **`PASANG APLIKASI →`** dan **`AKTIFKAN NOTIFIKASI BROWSER`** → **`KIRIM PRATINJAU NOTIFIKASI`**).

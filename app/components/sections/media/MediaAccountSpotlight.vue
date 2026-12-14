@@ -4,6 +4,7 @@ import {
   formatCompactCount,
   formatIdr,
   formatSyncedTimestamp,
+  getAccountFormatPrice,
   resolveAccountPlatformLabel,
   sanitizeExternalProfileUrl,
   sanitizeInstagramPermalink,
@@ -32,6 +33,9 @@ watch(
 
 const isInline = computed(() => props.variant === 'inline')
 const platformLabel = computed(() => resolveAccountPlatformLabel(props.account))
+const feedPriceIdr = computed(() => getAccountFormatPrice(props.account, 'FEED_REELS'))
+const storyPriceIdr = computed(() => getAccountFormatPrice(props.account, 'INSTASTORY'))
+
 const spotlightSafeUrl = computed(() => sanitizeExternalProfileUrl(props.account.profileUrl))
 
 const hasMetrics = computed(
@@ -121,8 +125,10 @@ function formatMediaTypeTag(mediaType: MediaRecentPost['mediaType']): string {
           <div class="mt-1 text-[12px] font-semibold text-white">{{ account.regionLabel }}</div>
         </div>
         <div>
-          <div class="text-[9px] tracking-[1.4px] text-[#a3a3a3] uppercase">TARIF 1 AKUN MULAI</div>
-          <div class="mt-1 text-[12px] font-semibold text-white">{{ formatIdr(account.pricing.directSinglePriceIdr) }}</div>
+          <div class="text-[9px] tracking-[1.4px] text-[#a3a3a3] uppercase">STATUS KATALOG</div>
+          <div class="mt-1 text-[12px] font-semibold text-white">
+            {{ feedPriceIdr !== null ? `Mulai ${formatIdr(Math.min(feedPriceIdr, storyPriceIdr ?? feedPriceIdr))}` : 'Akun Induk · Mirroring' }}
+          </div>
         </div>
       </div>
     </template>
@@ -148,27 +154,24 @@ function formatMediaTypeTag(mediaType: MediaRecentPost['mediaType']): string {
       class="border-b border-[#292929] py-4"
     >
       <div class="mb-2.5 flex items-center justify-between text-[9px] tracking-[1.4px] text-[#a3a3a3] uppercase">
-        <span>RINCIAN TARIF PER MODE TAYANG</span>
-        <span class="text-[#ed3541]">TERVERIFIKASI</span>
+        <span>{{ feedPriceIdr !== null ? 'TARIF SATUAN RESMI' : 'PERAN DI JARINGAN' }}</span>
+        <span class="text-[#ed3541]">{{ feedPriceIdr !== null ? 'TERVERIFIKASI' : 'BRAND HUB' }}</span>
       </div>
-      <div class="grid grid-cols-2 gap-2.5 text-[11px]">
-        <div class="border border-[#292929] bg-[#0b0b0b] px-3 py-2">
-          <div class="text-[9px] tracking-[1px] text-[#a3a3a3] uppercase">1 AKUN SATUAN</div>
-          <div class="mt-0.5 font-bold text-white tabular-nums">{{ formatIdr(account.pricing.directSinglePriceIdr) }}</div>
+      <div v-if="feedPriceIdr !== null" class="grid grid-cols-2 gap-2.5 text-[11px]">
+        <div class="border border-[#292929] bg-[#0b0b0b] px-3 py-2.5">
+          <div class="text-[9px] tracking-[1px] text-[#a3a3a3] uppercase">FEED / REELS</div>
+          <div class="mt-0.5 text-[13px] font-bold text-white tabular-nums">{{ formatIdr(feedPriceIdr) }}</div>
         </div>
-        <div class="border border-[#292929] bg-[#0b0b0b] px-3 py-2">
-          <div class="text-[9px] tracking-[1px] text-[#a3a3a3] uppercase">COLLAB ADD-ON</div>
-          <div class="mt-0.5 font-bold text-white tabular-nums">+{{ formatIdr(account.pricing.collabAddOnPriceIdr) }}</div>
-        </div>
-        <div class="border border-[#292929] bg-[#0b0b0b] px-3 py-2">
-          <div class="text-[9px] tracking-[1px] text-[#a3a3a3] uppercase">POST TERPISAH</div>
-          <div class="mt-0.5 font-bold text-white tabular-nums">{{ formatIdr(account.pricing.separatePostPriceIdr) }}</div>
-        </div>
-        <div class="border border-[#292929] bg-[#0b0b0b] px-3 py-2">
-          <div class="text-[9px] tracking-[1px] text-[#a3a3a3] uppercase">VISIT ADD-ON</div>
-          <div class="mt-0.5 font-bold text-white tabular-nums">+{{ formatIdr(account.pricing.visitAddOnPriceIdr) }}</div>
+        <div class="border border-[#292929] bg-[#0b0b0b] px-3 py-2.5">
+          <div class="text-[9px] tracking-[1px] text-[#a3a3a3] uppercase">INSTASTORY</div>
+          <div class="mt-0.5 text-[13px] font-bold text-white tabular-nums">
+            {{ storyPriceIdr !== null ? formatIdr(storyPriceIdr) : 'Hubungi Admin' }}
+          </div>
         </div>
       </div>
+      <p v-else class="m-0 border border-[#292929] bg-[#0b0b0b] px-3 py-2.5 text-[11px] leading-[1.55] text-[#ccc]">
+        {{ account.brandNote || 'Akun induk jaringan Hallopedia & kanal bonus mirroring TikTok untuk Paket Visit.' }}
+      </p>
     </div>
 
     <!-- Conditional Recent Posts Strip (Max 3 with Graceful CDN Fallback) -->
@@ -218,10 +221,9 @@ function formatMediaTypeTag(mediaType: MediaRecentPost['mediaType']): string {
         :href="spotlightSafeUrl"
         target="_blank"
         rel="noopener noreferrer"
-        :aria-label="`Kunjungi profil ${platformLabel} ${account.handle} di tab baru`"
-        class="group mt-6 flex w-full items-center justify-between bg-[#ed3541] px-5 py-3.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline transition-colors duration-200 hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        class="group mt-6 flex w-full items-center justify-between bg-[#c81e2b] px-5 py-3.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline transition-colors duration-200 hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
       >
-        <span>BUKA PROFIL {{ platformLabel }}</span>
+        <span>BUKA PROFIL {{ platformLabel }}<span class="sr-only"> {{ account.handle }} (tab baru)</span></span>
         <span class="transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true">↗</span>
       </a>
 

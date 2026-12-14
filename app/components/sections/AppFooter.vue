@@ -6,7 +6,7 @@ import {
   FOOTER_OPERATIONAL_INFO,
 } from '~/data/homepage-faq'
 
-const { accounts, regionGroups } = useCatalogData()
+const { sellableAccounts, sellableRegionGroups } = useCatalogData()
 const currentYear = computed(() => new Date().getFullYear())
 </script>
 
@@ -31,7 +31,7 @@ const currentYear = computed(() => new Date().getFullYear())
         <div class="flex flex-wrap gap-3">
           <a
             href="#katalog"
-            class="inline-flex min-h-[44px] items-center gap-2 bg-[#ed3541] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            class="inline-flex min-h-[44px] items-center gap-2 bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
             <span>BUKA KATALOG HARGA</span>
             <span aria-hidden="true">↑</span>
@@ -40,7 +40,7 @@ const currentYear = computed(() => new Date().getFullYear())
             href="#media-network"
             class="inline-flex min-h-[44px] items-center gap-2 border border-[#292929] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline transition-colors hover:border-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
           >
-            <span>DIREKTORI {{ accounts.length }} AKUN</span>
+            <span>DIREKTORI {{ sellableAccounts.length }} AKUN IKLAN</span>
             <span aria-hidden="true">↑</span>
           </a>
         </div>
@@ -59,7 +59,7 @@ const currentYear = computed(() => new Date().getFullYear())
             {{ FOOTER_OPERATIONAL_INFO.tagline }}
           </p>
           <div class="text-[11px] tracking-[1.2px] text-[#ccc] uppercase">
-            {{ accounts.length }} AKUN AKTIF · {{ regionGroups.length }} KLUSTER WILAYAH
+            {{ sellableAccounts.length }} AKUN IKLAN RESMI · {{ sellableRegionGroups.length }} WILAYAH
           </div>
         </div>
 
@@ -86,7 +86,7 @@ const currentYear = computed(() => new Date().getFullYear())
           </div>
           <ul class="m-0 list-none space-y-2.5 p-0 text-[13px] leading-[1.6] text-[#ccc]">
             <li>Publikasi Langsung (Feed · Reels · Story)</li>
-            <li>Kunjungan Produksi / Visit (Liputan + Edit)</li>
+            <li>Paket Visit + Video with Talent / Model (5 Akun + TikTok)</li>
             <li>{{ FOOTER_OPERATIONAL_INFO.paymentSupportLabel }}</li>
             <li>Koordinasi Brief &amp; Live Chat Admin Pascabayar</li>
           </ul>

@@ -196,12 +196,12 @@ async function handlePaymentComplete(payload: {
           Belum Ada Paket Iklan yang Dipilih
         </h2>
         <p class="mt-0 mb-6 max-w-[520px] text-[13px] leading-[1.65] text-[#525252]">
-          Silakan pilih paket kurasi atau atur komposisi akun custom dari katalog terlebih dahulu sebelum melanjutkan checkout.
+          Silakan pilih Paket Hemat All In, Tarif Satuan (Feed/Reels &amp; Instastory), atau Paket Visit + Talent dari katalog terlebih dahulu sebelum melanjutkan checkout.
         </p>
         <div class="flex flex-wrap gap-3">
           <NuxtLink
             to="/#katalog"
-            class="inline-flex min-h-[46px] items-center gap-2 bg-[#ed3541] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
+            class="inline-flex min-h-[46px] items-center gap-2 bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
           >
             <span>PILIH PAKET DI KATALOG</span>
             <span aria-hidden="true">→</span>
@@ -274,7 +274,7 @@ async function handlePaymentComplete(payload: {
             v-model:visit-location="visitMeetingLocation"
             v-model:visit-maps-url="visitMeetingMapsUrl"
             v-model:initial-notes="initialNotes"
-            :service-type="orderDraft.serviceType"
+            :service-type="pricingSummary.serviceType"
             :min-date="todayIsoDate"
           />
 
@@ -312,7 +312,7 @@ async function handlePaymentComplete(payload: {
               v-if="selectedScheme === 'INVOICE'"
               class="mt-4 space-y-3 border-l-2 border-[#ed3541] bg-[#f6f5f2] p-4"
             >
-              <div class="text-[10px] font-bold tracking-[1.4px] text-[#ed3541] uppercase">
+              <div class="text-[10px] font-bold tracking-[1.4px] text-[#b81d28] uppercase">
                 DATA PENGAJUAN INVOICE RESMI
               </div>
               <div class="grid gap-3 sm:grid-cols-2">
@@ -347,7 +347,7 @@ async function handlePaymentComplete(payload: {
 
           <button
             type="submit"
-            class="flex min-h-[50px] w-full cursor-pointer items-center justify-between bg-[#ed3541] px-6 py-3.5 text-[11px] font-bold tracking-[1.6px] text-white uppercase transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
+            class="flex min-h-[50px] w-full cursor-pointer items-center justify-between bg-[#c81e2b] px-6 py-3.5 text-[11px] font-bold tracking-[1.6px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
           >
             <span>
               {{ selectedScheme === 'INVOICE' ? 'AJUKAN INVOICE & BUAT PESANAN' : 'BUAT PESANAN & LANJUT KE PEMBAYARAN' }}
@@ -357,11 +357,10 @@ async function handlePaymentComplete(payload: {
         </form>
 
         <CheckoutOrderSummary
-          :draft="orderDraft"
-          :resolved-accounts="pricingSummary.resolvedAccounts"
+          :source-name="pricingSummary.sourceName"
+          :service-type="pricingSummary.serviceType"
+          :resolved-lines="pricingSummary.resolvedLines"
           :total-idr="pricingSummary.totalIdr"
-          :visit-base-fee-idr="pricingSummary.visitBaseFeeIdr"
-          :accounts-subtotal-idr="pricingSummary.accountsSubtotalIdr"
           :pay-now-idr="pricingSummary.payNowIdr"
           :remaining-idr="pricingSummary.remainingIdr"
           :selected-scheme="selectedScheme"

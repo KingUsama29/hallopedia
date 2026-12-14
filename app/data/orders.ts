@@ -1,18 +1,17 @@
 import {
   ALL_PAYMENT_SCHEMES,
-  DISTRIBUTION_MODE_LABELS,
+  CONTENT_FORMAT_LABELS,
   PAYMENT_SCHEME_LABELS,
   SERVICE_TYPE_LABELS,
-  VISIT_COLLAB_OR_SINGLE_BASE_FEE_IDR,
-  VISIT_SEPARATE_BASE_FEE_IDR,
-  calculateOrderEstimate,
+  buildNotaSummaryTitle,
   calculatePayNowAmount,
-  getAccountUnitDisplayPrice,
-  getAccountsByIds,
-  resolveCollabHostAccountId,
+  deriveNotaServiceType,
+  resolveNotaLineItems,
   type CatalogPackage,
-  type ConfiguredOrderDraft,
+  type DistributionMode,
   type MediaAccount,
+  type OrderNotaDraft,
+  type PackagePricingStrategy,
   type PaymentScheme,
 } from './catalog.ts'
 import {
@@ -23,6 +22,7 @@ import {
   resolveCheckoutSchedulePreference,
   type CustomerProfile,
   type OrderAccountSnapshot,
+  type OrderLineItemSnapshot,
   type OrderPaymentSummary,
   type OrderRecord,
   type OrderStatus,
@@ -33,7 +33,7 @@ export * from './order-types.ts'
 
 export interface CheckoutOrderInput {
   customer: CustomerProfile
-  draft: ConfiguredOrderDraft
+  draft: OrderNotaDraft
   brandName: string
   contactWhatsapp: string
   paymentScheme: PaymentScheme
@@ -51,40 +51,17 @@ export type CheckoutOrderResult =
   | { ok: false; error: string }
 
 export function resolveCheckoutPricing(
-  draft: ConfiguredOrderDraft,
+  draft: OrderNotaDraft,
   activeAccounts: readonly MediaAccount[],
   activePackages: readonly CatalogPackage[],
   requestedScheme?: PaymentScheme,
 ) {
-  const sourcePackage =
-    draft.sourcePackageId || draft.sourcePackageSku
-      ? activePackages.find(
-          (pkg) =>
-            (draft.sourcePackageId && pkg.id === draft.sourcePackageId) ||
-            (draft.sourcePackageSku && pkg.sku === draft.sourcePackageSku),
-        ) ?? null
-      : null
-
-  const allowedSchemes =
-    draft.pricingStrategy === 'FIXED_PACKAGE' && sourcePackage?.paymentSchemes.length
-      ? sourcePackage.paymentSchemes
-      : ALL_PAYMENT_SCHEMES
-
+  const resolvedLines = resolveNotaLineItems(draft.items, activeAccounts, activePackages)
+  const allowedSchemes = ALL_PAYMENT_SCHEMES
   const chosen = requestedScheme ?? draft.paymentScheme
   const effectiveScheme = allowedSchemes.includes(chosen) ? chosen : allowedSchemes[0]!
-  const resolvedAccounts = getAccountsByIds(draft.selectedAccountIds, activeAccounts)
 
-  const totalIdr = calculateOrderEstimate(
-    {
-      pricingStrategy: draft.pricingStrategy,
-      serviceType: draft.serviceType,
-      distributionMode: draft.distributionMode,
-      selectedAccountIds: resolvedAccounts.map((a) => a.id),
-    },
-    activeAccounts,
-    sourcePackage,
-  )
-
+  const totalIdr = resolvedLines.reduce((sum, line) => sum + line.subtotalIdr, 0)
   const payNowIdr = calculatePayNowAmount(totalIdr, effectiveScheme)
   const remainingIdr =
     effectiveScheme === 'FULL'
@@ -92,24 +69,51 @@ export function resolveCheckoutPricing(
       : effectiveScheme === 'DP'
         ? Math.max(0, totalIdr - payNowIdr)
         : totalIdr
-  const visitBaseFeeIdr =
-    draft.pricingStrategy !== 'FIXED_PACKAGE' && draft.serviceType === 'VISIT_PRODUCTION'
-      ? draft.distributionMode === 'SEPARATE_POSTS'
-        ? VISIT_SEPARATE_BASE_FEE_IDR
-        : VISIT_COLLAB_OR_SINGLE_BASE_FEE_IDR
-      : 0
-  const accountsSubtotalIdr = Math.max(0, totalIdr - visitBaseFeeIdr)
+
+  const seenAccIds = new Set<string>()
+  const resolvedAccounts: MediaAccount[] = []
+  for (const line of resolvedLines) {
+    for (const entry of line.accounts) {
+      if (seenAccIds.has(entry.account.id)) continue
+      seenAccIds.add(entry.account.id)
+      resolvedAccounts.push(entry.account)
+    }
+  }
+
+  const serviceType = deriveNotaServiceType(draft.items)
+  const sourceName = buildNotaSummaryTitle(draft.items, activeAccounts, activePackages)
+  const singleLine = resolvedLines.length === 1 ? resolvedLines[0]! : null
+  const sourcePackageId = singleLine?.packageId ?? null
+  const sourcePackageSku = singleLine?.packageSku ?? null
+  const pricingStrategy: PackagePricingStrategy =
+    singleLine?.itemKind === 'VISIT_PACKAGE'
+      ? 'FIXED_PACKAGE'
+      : singleLine?.itemKind === 'ALL_IN_BUNDLE'
+        ? 'PICK_N_BUNDLE'
+        : 'CUSTOM_PER_ACCOUNT'
+  const distributionMode: DistributionMode =
+    singleLine?.publicationStyle === 'COLLAB'
+      ? 'COLLAB_POST'
+      : resolvedAccounts.length === 1
+        ? 'SINGLE_ACCOUNT'
+        : 'SEPARATE_POSTS'
 
   return {
-    sourcePackage,
+    resolvedLines,
     allowedSchemes,
     effectiveScheme,
     totalIdr,
-    visitBaseFeeIdr,
-    accountsSubtotalIdr,
+    visitBaseFeeIdr: 0,
+    accountsSubtotalIdr: totalIdr,
     payNowIdr,
     remainingIdr,
     resolvedAccounts,
+    serviceType,
+    sourceName,
+    sourcePackageId,
+    sourcePackageSku,
+    pricingStrategy,
+    distributionMode,
   }
 }
 
@@ -129,14 +133,15 @@ export function createOrderRecordFromCheckout(
   if (!isValidIndonesianWhatsapp(input.contactWhatsapp)) {
     return { ok: false, error: 'Nomor WhatsApp aktif tidak valid (contoh: 081234567890).' }
   }
-  const scheduleRes = resolveCheckoutSchedulePreference(input.draft.serviceType, input)
-  if (!scheduleRes.ok) {
-    return { ok: false, error: scheduleRes.error }
-  }
 
   const pricing = resolveCheckoutPricing(input.draft, activeAccounts, activePackages, input.paymentScheme)
-  if (!pricing.resolvedAccounts.length || pricing.totalIdr <= 0) {
-    return { ok: false, error: 'Komposisi akun paket tidak valid atau kosong.' }
+  if (!pricing.resolvedLines.length || !pricing.resolvedAccounts.length || pricing.totalIdr <= 0) {
+    return { ok: false, error: 'Komposisi nota pesanan tidak valid atau kosong.' }
+  }
+
+  const scheduleRes = resolveCheckoutSchedulePreference(pricing.serviceType, input)
+  if (!scheduleRes.ok) {
+    return { ok: false, error: scheduleRes.error }
   }
 
   const companyName = input.invoiceCompanyName.trim()
@@ -144,31 +149,30 @@ export function createOrderRecordFromCheckout(
     return { ok: false, error: 'Nama Perusahaan / Instansi wajib diisi untuk pengajuan Invoice Resmi.' }
   }
 
-  const hostAccountId =
-    input.draft.distributionMode === 'COLLAB_POST'
-      ? resolveCollabHostAccountId(
-          pricing.resolvedAccounts.map((a) => a.id),
-          activeAccounts,
-        )
-      : null
-
-  const accountsSnapshot: OrderAccountSnapshot[] = pricing.resolvedAccounts.map((account) => ({
-    id: account.id,
-    name: account.name,
-    handle: account.handle,
-    regionLabel: account.regionLabel,
-    monogram: account.monogram,
-    logoPath: account.logoPath,
-    appliedUnitPriceIdr:
-      input.draft.pricingStrategy === 'FIXED_PACKAGE'
-        ? null
-        : getAccountUnitDisplayPrice(
-            account,
-            input.draft.serviceType,
-            input.draft.distributionMode,
-            account.id === hostAccountId,
-          ),
+  const itemsSnapshot: OrderLineItemSnapshot[] = pricing.resolvedLines.map((line) => ({
+    id: line.id,
+    itemKind: line.itemKind,
+    contentFormat: line.contentFormat,
+    publicationStyle: line.publicationStyle,
+    packageId: line.packageId,
+    packageSku: line.packageSku,
+    label: line.label,
+    sublabel: line.sublabel,
+    bonusMirroringNote: line.bonusMirroringNote,
+    subtotalIdr: line.subtotalIdr,
+    accounts: line.accounts.map((entry) => ({
+      id: entry.account.id,
+      name: entry.account.name,
+      handle: entry.account.handle,
+      regionLabel: entry.account.regionLabel,
+      monogram: entry.account.monogram,
+      logoPath: entry.account.logoPath,
+      contentFormat: line.contentFormat,
+      appliedUnitPriceIdr: entry.unitPriceIdr,
+    })),
   }))
+
+  const accountsSnapshot: OrderAccountSnapshot[] = itemsSnapshot.flatMap((item) => item.accounts)
 
   const nowIso = new Date().toISOString()
   const stamp = nowIso.slice(2, 10).replace(/-/g, '')
@@ -213,10 +217,13 @@ export function createOrderRecordFromCheckout(
     }
   }
 
-  const serviceDesc = `${SERVICE_TYPE_LABELS[input.draft.serviceType]} · ${DISTRIBUTION_MODE_LABELS[input.draft.distributionMode]}`
+  const formatSummary = Array.from(
+    new Set(itemsSnapshot.map((item) => CONTENT_FORMAT_LABELS[item.contentFormat])),
+  ).join(' + ')
+  const serviceDesc = `${SERVICE_TYPE_LABELS[pricing.serviceType]} · ${formatSummary}`
   const initialNoteText = isInvoice
-    ? `Pengajuan Invoice atas nama ${companyName} untuk ${input.draft.sourceName} — ${serviceDesc} — menunggu verifikasi admin.`
-    : `Pesanan ${input.draft.sourceName} — ${serviceDesc} — dibuat dengan skema ${PAYMENT_SCHEME_LABELS[pricing.effectiveScheme]}.`
+    ? `Pengajuan Invoice atas nama ${companyName} untuk ${pricing.sourceName} — ${serviceDesc} — menunggu verifikasi admin.`
+    : `Pesanan ${pricing.sourceName} — ${serviceDesc} — dibuat dengan skema ${PAYMENT_SCHEME_LABELS[pricing.effectiveScheme]}.`
 
   return {
     ok: true,
@@ -228,12 +235,13 @@ export function createOrderRecordFromCheckout(
       customerEmail: input.customer.email,
       customerWhatsapp: normalizeWhatsappNumber(input.contactWhatsapp),
       brandName,
-      sourcePackageId: input.draft.sourcePackageId,
-      sourcePackageSku: input.draft.sourcePackageSku,
-      sourceName: input.draft.sourceName,
-      pricingStrategy: input.draft.pricingStrategy,
-      serviceType: input.draft.serviceType,
-      distributionMode: input.draft.distributionMode,
+      sourcePackageId: pricing.sourcePackageId,
+      sourcePackageSku: pricing.sourcePackageSku,
+      sourceName: pricing.sourceName,
+      pricingStrategy: pricing.pricingStrategy,
+      serviceType: pricing.serviceType,
+      distributionMode: pricing.distributionMode,
+      itemsSnapshot,
       accountsSnapshot,
       visitBaseFeeIdr: pricing.visitBaseFeeIdr,
       accountsSubtotalIdr: pricing.accountsSubtotalIdr,

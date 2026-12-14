@@ -1,12 +1,17 @@
 import {
-  DISTRIBUTION_MODE_LABELS,
+  CATALOG_PACKAGES,
+  CONTENT_FORMAT_LABELS,
+  MEDIA_ACCOUNTS,
   PAYMENT_SCHEME_LABELS,
-  SERVICE_TYPE_LABELS,
+  buildNotaSummaryTitle,
   formatIdr,
   formatPaymentSchemes,
+  getAccountFormatPrice,
+  getSellableAccounts,
+  resolveNotaLineItems,
   type CatalogPackage,
-  type ConfiguredOrderDraft,
   type MediaAccount,
+  type OrderNotaDraft,
 } from './catalog.ts'
 import type { TransactionFaqItem } from './homepage-faq.ts'
 
@@ -43,14 +48,14 @@ export interface LocalAiReply {
 
 export const ASSISTANT_TEMPLATE_CHIPS: readonly AssistantTemplateChip[] = [
   {
-    id: 'chip-diff',
-    label: 'Beda Langsung & Visit',
-    promptText: 'Apa beda Publikasi Langsung dan Kunjungan Produksi (Visit)?',
+    id: 'chip-allin',
+    label: 'Paket All In & Satuan',
+    promptText: 'Berapa harga Paket Hemat All In Feed/Reels, Instastory, dan tarif satuan 15 akun?',
   },
   {
-    id: 'chip-price',
-    label: 'Harga 1 – 12 Akun',
-    promptText: 'Berapa kisaran harga iklan dari 1 akun sampai 12 akun?',
+    id: 'chip-visit',
+    label: 'Paket Visit + Talent',
+    promptText: 'Apa saja yang termasuk dalam Paket Visit + Talent Rp 2,5 juta?',
   },
   {
     id: 'chip-payment',
@@ -59,8 +64,8 @@ export const ASSISTANT_TEMPLATE_CHIPS: readonly AssistantTemplateChip[] = [
   },
   {
     id: 'chip-region',
-    label: 'Daftar Akun Daerah',
-    promptText: 'Akun media apa saja yang mencakup Samarinda dan Balikpapan?',
+    label: 'Daftar 15 Akun Daerah',
+    promptText: 'Akun media apa saja yang tersedia di Samarinda, Balikpapan, dan Kaltim?',
   },
 ]
 
@@ -71,19 +76,25 @@ export function formatCurrentClock(): string {
   }).format(new Date())
 }
 
-export function buildDraftInquiryPrefill(draft: ConfiguredOrderDraft): string {
-  return `Halo Admin, saya ingin menanyakan / melanjutkan draf paket "${draft.sourceName}" (${draft.selectedAccountIds.length} akun, mode ${DISTRIBUTION_MODE_LABELS[draft.distributionMode]}, estimasi ${formatIdr(draft.totalPriceIdr)}, skema ${PAYMENT_SCHEME_LABELS[draft.paymentScheme]}).`
+export function buildDraftInquiryPrefill(
+  draft: OrderNotaDraft,
+  accounts: readonly MediaAccount[] = MEDIA_ACCOUNTS,
+  packages: readonly CatalogPackage[] = CATALOG_PACKAGES,
+): string {
+  const lines = resolveNotaLineItems(draft.items, accounts, packages)
+  const title = buildNotaSummaryTitle(draft.items, accounts, packages)
+  const lineSummary = lines.map((line) => `${line.label} (${formatIdr(line.subtotalIdr)})`).join('; ')
+  return `Halo Admin, saya ingin konsultasi / melanjutkan nota "${title}" [${lineSummary}] — Total ${formatIdr(draft.totalPriceIdr)}, skema ${PAYMENT_SCHEME_LABELS[draft.paymentScheme]}.`
 }
 
 function buildAccountDirectorySummary(accounts: readonly MediaAccount[]): LocalAiReply {
-  const smd = accounts.filter((a) => a.isActive && a.regionCode === 'SAMARINDA').map((a) => a.handle)
-  const bpn = accounts.filter((a) => a.isActive && a.regionCode === 'BALIKPAPAN').map((a) => a.handle)
-  const wide = accounts
-    .filter((a) => a.isActive && (a.regionCode === 'KALTIM' || a.regionCode === 'KALIMANTAN'))
-    .map((a) => a.handle)
+  const sellable = getSellableAccounts(accounts)
+  const smd = sellable.filter((a) => a.regionCode === 'SAMARINDA').map((a) => a.handle)
+  const bpn = sellable.filter((a) => a.regionCode === 'BALIKPAPAN').map((a) => a.handle)
+  const wide = sellable.filter((a) => a.regionCode === 'KALTIM_KALIMANTAN').map((a) => a.handle)
 
   return {
-    text: `Total ${accounts.length} akun aktif tersedia:\n• Samarinda (${smd.length}): ${smd.join(', ')}\n• Balikpapan (${bpn.length}): ${bpn.join(', ')}\n• Kaltim & Kalimantan (${wide.length}): ${wide.join(', ')}`,
+    text: `Tersedia ${sellable.length} akun resmi siap dipesan (plus @hallopedia.id untuk mirroring TikTok Paket Visit):\n• Samarinda (${smd.length}): ${smd.join(', ')}\n• Balikpapan (${bpn.length}): ${bpn.join(', ')}\n• Kaltim & Kalimantan (${wide.length}): ${wide.join(', ')}`,
     suggestAdminHandoff: false,
   }
 }
@@ -95,24 +106,11 @@ function findMatchingPackage(
   for (const pkg of packages) {
     if (query.includes(pkg.sku.toLowerCase())) return pkg
   }
-  if (query.includes('dominasi kalimantan')) {
-    return packages.find((p) => p.sku === 'HLP-DP-04') ?? null
-  }
-  if (query.includes('samarinda collab')) {
-    return packages.find((p) => p.sku === 'HLP-DP-02') ?? null
-  }
-  if (query.includes('klaster') && query.includes('balikpapan')) {
-    return packages.find((p) => p.sku === 'HLP-DP-03') ?? null
-  }
-  if (query.includes('publikasi satuan')) {
-    return packages.find((p) => p.sku === 'HLP-DP-01') ?? null
-  }
-  if (query.includes('visit') && query.includes('collab regional')) {
-    return packages.find((p) => p.sku === 'HLP-VS-01') ?? null
-  }
-  if (query.includes('distribusi kaltim')) {
-    return packages.find((p) => p.sku === 'HLP-VS-02') ?? null
-  }
+  if (/all\s*in\s*1.*(story|instastory)/.test(query)) return packages.find((p) => p.sku === 'HLP-AIS-01') ?? null
+  if (/all\s*in\s*2.*(story|instastory)/.test(query)) return packages.find((p) => p.sku === 'HLP-AIS-02') ?? null
+  if (/all\s*in\s*3/.test(query)) return packages.find((p) => p.sku === 'HLP-AIF-03') ?? null
+  if (/all\s*in\s*2/.test(query)) return packages.find((p) => p.sku === 'HLP-AIF-02') ?? null
+  if (/all\s*in\s*1/.test(query)) return packages.find((p) => p.sku === 'HLP-AIF-01') ?? null
   return null
 }
 
@@ -130,58 +128,73 @@ export function resolveLocalAiReply(
     }
   }
 
-  // 1. Cek SKU atau nama paket spesifik terlebih dahulu
+  // 1. Cek SKU / nama paket spesifik
   const matchedPkg = findMatchingPackage(query, packages)
   if (matchedPkg) {
     const schemeList = formatPaymentSchemes(matchedPkg.paymentSchemes)
-    const priceLabel = matchedPkg.pricingStrategy === 'FIXED_PACKAGE' ? 'Harga paket tetap' : 'Estimasi tarif mulai'
+    const bonus = matchedPkg.bonusMirroringNote ? ` + ${matchedPkg.bonusMirroringNote}` : ''
     return {
-      text: `${matchedPkg.name} (${matchedPkg.sku}): ${priceLabel} ${formatIdr(matchedPkg.priceIdr)} untuk ${matchedPkg.includedAccountIds.length} akun (${SERVICE_TYPE_LABELS[matchedPkg.serviceType]} · ${DISTRIBUTION_MODE_LABELS[matchedPkg.distributionMode]}). Skema bayar tersedia: ${schemeList}.`,
+      text: `${matchedPkg.name} (${matchedPkg.sku}): Harga resmi ${formatIdr(matchedPkg.priceIdr)} untuk ${matchedPkg.requiredAccountCount} akun (${CONTENT_FORMAT_LABELS[matchedPkg.contentFormat]}${bonus}). Skema bayar: ${schemeList}.`,
       suggestAdminHandoff: false,
     }
   }
 
-  // 2. Disambiguasi Collab vs Post Terpisah sebelum pencocokan kata "beda"
-  if (/(collab|kolaborasi|terpisah|pisah|batas\s*5|maks(?:imal)?\s*5)/.test(query)) {
+  // 2. Disambiguasi Collab vs Post Sendiri & Paket All In
+  if (/(collab|kolaborasi|terpisah|post\s*sendiri|all\s*in)/.test(query)) {
+    const allInFeed = packages.filter((p) => p.pricingStrategy === 'PICK_N_BUNDLE' && p.contentFormat === 'FEED_REELS')
+    const allInStory = packages.filter((p) => p.pricingStrategy === 'PICK_N_BUNDLE' && p.contentFormat === 'INSTASTORY')
+    const feedSummary = allInFeed.map((p) => `${p.requiredAccountCount} akun ${formatIdr(p.priceIdr)}`).join(' · ')
+    const storySummary = allInStory.map((p) => `${p.requiredAccountCount} akun ${formatIdr(p.priceIdr)}`).join(' · ')
     return {
-      text: 'Mode Collab dibatasi 2 hingga maksimal 5 akun dalam satu postingan bersama (terdiri dari 1 akun host + add-on akun pendamping). Jika ingin menayangkan konten di lebih dari 5 akun (misal seluruh 12 akun), gunakan mode Post Terpisah atau pilih paket tetap Dominasi Kalimantan.',
+      text: `Paket Hemat All In bebas pilih akun — All In Feed/Reels bisa tayang Collab maupun Post Sendiri (${feedSummary}), sedangkan All In Instastory tayang masing-masing 24 jam di tiap akun terpilih (${storySummary}).\nJika pilih Collab pada 10 akun Feed/Reels, Admin membagi menjadi 2 klaster Collab (maks. 5 akun per post IG) tanpa biaya tambahan.`,
       suggestAdminHandoff: false,
     }
   }
 
-  // 3. Ketentuan Pembayaran (Penuh, DP 50%, Invoice) sebelum rule umum "beda"
+  // 3. Ketentuan Pembayaran (Penuh, DP 50%, Invoice)
   if (/(bayar|pembayaran|dp|uang muka|invoice|midtrans|qris|lunas|cicil)/.test(query)) {
     const paymentFaq = faqs.find((item) => item.id === 'faq-dp-invoice')
     return {
-      text: paymentFaq?.answer ?? 'Pembayaran Penuh 100% dan DP 50% diproses melalui Midtrans, sedangkan Invoice berlaku sesuai ketentuan paket dan persetujuan admin.',
+      text: paymentFaq?.answer ?? 'Pembayaran Penuh 100%, DP 50%, dan Invoice resmi tersedia untuk seluruh paket (Satuan, All In, maupun Visit).',
       suggestAdminHandoff: false,
     }
   }
 
-  // 4. Perbedaan Publikasi Langsung vs Kunjungan Produksi (Visit)
-  const directPkgs = packages.filter((p) => p.serviceType === 'DIRECT_POST')
-  const visitPkgs = packages.filter((p) => p.serviceType === 'VISIT_PRODUCTION')
-  const minDirect = directPkgs.length ? Math.min(...directPkgs.map((p) => p.priceIdr)) : 0
-  const maxDirect = directPkgs.length ? Math.max(...directPkgs.map((p) => p.priceIdr)) : 0
-  const minVisit = visitPkgs.length ? Math.min(...visitPkgs.map((p) => p.priceIdr)) : 0
-  const maxVisit = visitPkgs.length ? Math.max(...visitPkgs.map((p) => p.priceIdr)) : 0
-
-  if (/(visit|kunjungan|liputan|syuting|publikasi\s*langsung|(beda|perbedaan).*(langsung|visit|kunjungan|layanan))/.test(query)) {
-    return {
-      text: `Publikasi Langsung (mulai ${formatIdr(minDirect)}) memakai foto/video & caption siap tayang dari Anda. Visit Produksi (mulai ${formatIdr(minVisit)}) sudah termasuk tim liputan ke lokasi, narasi, editing, dan publikasi.`,
-      suggestAdminHandoff: false,
+  // 4. Paket Visit + Talent
+  const visitPkg = packages.find((p) => p.serviceType === 'VISIT_PRODUCTION')
+  if (/(visit|kunjungan|liputan|syuting|talent|model|tiktok)/.test(query)) {
+    if (visitPkg) {
+      return {
+        text: `${visitPkg.name} (${visitPkg.sku}) seharga ${formatIdr(visitPkg.priceIdr)}: produksi video lapangan dengan Talent/Model, tayang Instagram Reels & Instastory di 5 akun utama (${visitPkg.reachHeadline ?? '5 Akun'}) + ${visitPkg.bonusMirroringNote ?? 'Mirroring TikTok @hallopedia.id'}.`,
+        suggestAdminHandoff: false,
+      }
     }
   }
 
-  // 5. Wilayah & Direktori Akun (hindari false-positive kalimat "login akun" / "akun saya")
+  // 5. Wilayah & Direktori 15 Akun Media
   if (/(samarinda|balikpapan|kaltim|kalimantan|daerah|wilayah|daftar\s*akun|akun\s*media|media\s*(apa|mana)|instagram\s*(apa|mana|resmi|hallopedia))/.test(query)) {
     return buildAccountDirectorySummary(accounts)
   }
 
-  // 6. Pertanyaan seputar tarif & rentang harga umum
-  if (/(harga|biaya|tarif|paket|murah|mahal|berapa|estimasi|custom)/.test(query)) {
+  // 6. Pertanyaan tarif & harga umum (Feed/Reels, Instastory, All In, Visit)
+  if (/(harga|biaya|tarif|paket|murah|mahal|berapa|estimasi|satuan|eceran|feed|reels|story|instastory)/.test(query)) {
+    const sellable = getSellableAccounts(accounts)
+    const feedPrices = sellable.map((a) => getAccountFormatPrice(a, 'FEED_REELS')).filter((v): v is number => v !== null)
+    const storyPrices = sellable.map((a) => getAccountFormatPrice(a, 'INSTASTORY')).filter((v): v is number => v !== null)
+    const minFeed = feedPrices.length ? Math.min(...feedPrices) : 0
+    const maxFeed = feedPrices.length ? Math.max(...feedPrices) : 0
+    const minStory = storyPrices.length ? Math.min(...storyPrices) : 0
+    const maxStory = storyPrices.length ? Math.max(...storyPrices) : 0
+    const allInFeedSummary = packages
+      .filter((p) => p.pricingStrategy === 'PICK_N_BUNDLE' && p.contentFormat === 'FEED_REELS')
+      .map((p) => `${formatIdr(p.priceIdr)} (${p.requiredAccountCount} akun)`)
+      .join(', ')
+    const allInStorySummary = packages
+      .filter((p) => p.pricingStrategy === 'PICK_N_BUNDLE' && p.contentFormat === 'INSTASTORY')
+      .map((p) => `${formatIdr(p.priceIdr)} (${p.requiredAccountCount} akun)`)
+      .join(', ')
     return {
-      text: `Rentang tarif katalog aktif:\n• Publikasi Langsung: ${formatIdr(minDirect)} (1 akun) sampai ${formatIdr(maxDirect)} (${accounts.length} akun Kalimantan).\n• Visit Produksi: ${formatIdr(minVisit)} sampai ${formatIdr(maxVisit)}.\nAnda juga bisa menghitung kombinasi custom langsung di bagian Katalog.`,
+      text: `Daftar tarif resmi Hallopedia (${sellable.length} akun):\n• Satuan Feed/Reels: ${formatIdr(minFeed)} – ${formatIdr(maxFeed)} per akun.\n• Satuan Instastory: ${formatIdr(minStory)} – ${formatIdr(maxStory)} per akun.\n• All In Feed/Reels: ${allInFeedSummary || 'hubungi Admin'}.\n• All In Instastory: ${allInStorySummary || 'hubungi Admin'}.\n• Paket Visit + Talent: ${visitPkg ? formatIdr(visitPkg.priceIdr) : 'hubungi Admin'} (${visitPkg?.includedAccountIds.length ?? 5} akun + ${visitPkg?.bonusMirroringNote ?? 'Mirroring TikTok @hallopedia.id'}).\nAnda bisa gabungkan Feed + Story dalam 1 nota & 1 kali checkout di bagian Katalog.`,
       suggestAdminHandoff: false,
     }
   }
@@ -200,7 +213,6 @@ export function resolveLocalAiReply(
     if (matFaq) return { text: matFaq.answer, suggestAdminHandoff: false }
   }
 
-  // 8. Fallback: Pertanyaan spesifik / negosiasi / di luar katalog
   return {
     text: 'Pertanyaan spesifik atau permintaan khusus lebih tepat dijawab langsung oleh tim kami. Kirim pertanyaan ini lewat tab Chat Admin agar segera dibalas Admin.',
     suggestAdminHandoff: true,
