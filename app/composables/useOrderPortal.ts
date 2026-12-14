@@ -14,7 +14,9 @@ import {
   type AdminPreviewAction,
 } from '~/data/order-chat-preview'
 import {
+  applyPaymentExpiryIfDue,
   applySimulatedMidtransPayment,
+  buildRepricedDraftFromOrder,
   createOrderRecordFromCheckout,
   type CheckoutOrderInput,
   type CheckoutOrderResult,
@@ -22,6 +24,7 @@ import {
   type OrderMaterialItem,
   type OrderRecord,
   type PaymentChannel,
+  type RecreateDraftResult,
 } from '~/data/orders'
 import type { CatalogPackage, MediaAccount } from '~/data/catalog'
 
@@ -48,7 +51,7 @@ export function useOrderPortal() {
   const isOrdersHydrated = useState<boolean>('hallopedia:orders:hydrated', () => false)
 
   const { currentCustomer } = useCustomerAuth()
-  const { clearOrderDraft } = useOrderDraft()
+  const { saveOrderDraft, clearOrderDraft, setRecreateNotice } = useOrderDraft()
 
   const customerOrders = computed<OrderRecord[]>(() => {
     const customerId = currentCustomer.value?.id
@@ -72,14 +75,38 @@ export function useOrderPortal() {
     }
   }
 
+  function syncExpiredOrders(): boolean {
+    if (allOrders.value.length === 0) return false
+    let changed = false
+    const nextList = allOrders.value.map((order) => {
+      const evaluated = applyPaymentExpiryIfDue(order)
+      if (evaluated !== order) changed = true
+      return evaluated
+    })
+    if (changed) {
+      allOrders.value = nextList
+      persistOrders()
+    }
+    return changed
+  }
+
   function hydrateOrders() {
-    if (!import.meta.client || isOrdersHydrated.value) return
+    if (!import.meta.client) return
+    if (isOrdersHydrated.value) {
+      syncExpiredOrders()
+      return
+    }
     try {
       const raw = window.localStorage.getItem(ORDERS_STORAGE_KEY)
       if (raw) {
         const parsed: unknown = JSON.parse(raw)
         if (Array.isArray(parsed)) {
-          allOrders.value = parsed.filter(isValidOrderRecord).map(normalizeStoredOrderRecord)
+          const valid = parsed.filter(isValidOrderRecord)
+          const normalized = valid.map(normalizeStoredOrderRecord)
+          allOrders.value = normalized
+          if (normalized.some((item, i) => item.status !== valid[i]?.status)) {
+            persistOrders()
+          }
         }
       }
     } catch {
@@ -226,11 +253,49 @@ export function useOrderPortal() {
     return result
   }
 
+  function triggerPreviewOrderExpiry(
+    orderId: string,
+  ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
+    const target = getCustomerOrderById(orderId)
+    if (!target) return { ok: false, error: 'Pesanan tidak ditemukan pada akun aktif.' }
+    const expired = applyPaymentExpiryIfDue(target, Date.now(), { force: true })
+    if (expired === target) {
+      return { ok: false, error: 'Hanya pesanan Midtrans yang belum dibayar yang dapat kedaluwarsa otomatis.' }
+    }
+    updateCustomerOrder(orderId, () => expired)
+    return { ok: true, order: expired }
+  }
+
+  function recreateDraftFromOrder(
+    orderId: string,
+    activeAccounts: readonly MediaAccount[],
+    activePackages: readonly CatalogPackage[],
+  ): RecreateDraftResult {
+    const target = getCustomerOrderById(orderId)
+    if (!target) return { ok: false, error: 'Pesanan tidak ditemukan pada akun aktif.' }
+    const result = buildRepricedDraftFromOrder(target, activeAccounts, activePackages)
+    if (!result.ok) return result
+    saveOrderDraft(
+      { items: result.draft.items, paymentScheme: result.draft.paymentScheme },
+      activeAccounts,
+      activePackages,
+    )
+    setRecreateNotice({
+      sourceOrderCode: target.orderCode,
+      priceChanged: result.priceChanged,
+      previousTotalIdr: result.previousTotalIdr,
+      nextTotalIdr: result.draft.totalPriceIdr,
+      droppedItemsCount: result.droppedItemsCount,
+    })
+    return result
+  }
+
   return {
     customerOrders,
     isOrdersHydrated,
     totalUnreadMessages,
     hydrateOrders,
+    syncExpiredOrders,
     getCustomerOrderById,
     previewDraftCheckoutOrder,
     commitPendingOrderWithPayment,
@@ -242,6 +307,8 @@ export function useOrderPortal() {
     triggerPreviewAdminUpdate,
     cancelCustomerOrder,
     triggerPreviewInvoiceUpdate,
+    triggerPreviewOrderExpiry,
+    recreateDraftFromOrder,
   }
 }
 

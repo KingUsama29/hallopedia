@@ -9,15 +9,23 @@ import {
   canCancelOrder,
   computeDashboardMetrics,
   filterAndSearchOrders,
+  matchesOrderTab,
   resolveOrderCardAction,
 } from '../app/data/order-dashboard.ts'
 import {
+  ORDER_PAYMENT_EXPIRY_HOURS,
   ORDER_STATUS_LABELS,
+  applyPaymentExpiryIfDue,
   applySimulatedMidtransPayment,
+  buildRepricedDraftFromOrder,
+  computePaymentExpiryIso,
   createOrderRecordFromCheckout,
   formatIndonesianFullDateTime,
   formatPaymentChannelLabel,
+  formatRemainingPaymentWindow,
+  formatWitaExpiryTimestamp,
   getLocalTodayIsoDate,
+  isOrderPaymentExpired,
   isValidEmail,
   isValidIndonesianWhatsapp,
   isValidTargetDateInput,
@@ -1023,4 +1031,88 @@ if (overlapOrderRes.ok) {
 }
 
 console.log('[PASS] Tahap 2C.5 (Link Google Drive Live Chat Anti-XSS, Modal Pratinjau Drive & Quick-Reply ACC/Revisi) terverifikasi.')
-console.log('\nSEMUA PENGECEKAN PORTAL PELANGGAN (2A + 2B + 2B.1 + 2C + 2C.3 + 2C.5) LULUS (0 ERROR).')
+
+// 10. Tahap 2C.8: Kebijakan Batas Bayar 12 Jam, Status EXPIRED, Kebal INVOICE/DP_PAID & Zero-Trust Re-Pricing Buat Ulang Nota
+assert.equal(ORDER_PAYMENT_EXPIRY_HOURS, 12, 'Konstanta batas bayar default wajib 12 jam')
+assert.equal(ORDER_STATUS_LABELS.EXPIRED, 'KEDALUWARSA')
+assert.ok(dpOrderRes.ok && validInvoice.ok)
+assert.ok(dpOrderRes.order.paymentExpiresAt, 'Order Midtrans PENDING_PAYMENT wajib memiliki paymentExpiresAt')
+assert.equal(
+  Date.parse(dpOrderRes.order.paymentExpiresAt) - Date.parse(dpOrderRes.order.createdAt),
+  12 * 60 * 60 * 1000,
+  'Selisih paymentExpiresAt dari createdAt wajib tepat 12 jam',
+)
+assert.ok(formatWitaExpiryTimestamp(dpOrderRes.order.paymentExpiresAt)?.includes('WITA'))
+assert.equal(
+  formatRemainingPaymentWindow(computePaymentExpiryIso(new Date().toISOString(), 12))?.isExpired,
+  false,
+)
+assert.equal(
+  formatRemainingPaymentWindow(new Date(Date.now() - 60_000).toISOString())?.isExpired,
+  true,
+)
+
+// INVOICE wajib kebal auto-expire 12 jam
+assert.equal(validInvoice.order.paymentExpiresAt, null, 'Skema INVOICE tidak boleh memiliki paymentExpiresAt 12 jam')
+const futureAfter24h = Date.now() + 24 * 60 * 60 * 1000
+const invoiceAfter24h = applyPaymentExpiryIfDue(validInvoice.order, futureAfter24h)
+assert.equal(invoiceAfter24h.status, 'WAITING_INVOICE_APPROVAL', 'Order INVOICE tidak boleh hangus otomatis meski lewat 24 jam')
+
+// DP_PAID (uang muka sudah masuk) wajib kebal auto-expire & paymentExpiresAt dibersihkan
+const paidDpSample = applySimulatedMidtransPayment(dpOrderRes.order, 'VA_BCA', 'SUCCESS')
+assert.equal(paidDpSample.status, 'DP_PAID')
+assert.equal(paidDpSample.paymentExpiresAt, null, 'Setelah DP 50% terbayar, paymentExpiresAt wajib dibersihkan (null)')
+const dpPaidAfter24h = applyPaymentExpiryIfDue(paidDpSample, futureAfter24h)
+assert.equal(dpPaidAfter24h.status, 'DP_PAID', 'Order DP_PAID tidak boleh pernah hangus otomatis')
+
+// PENDING_PAYMENT Midtrans yang melewati 12 jam wajib otomatis menjadi EXPIRED & tidak bisa dibayar lagi
+const expiredMidtransOrder = applyPaymentExpiryIfDue(dpOrderRes.order, futureAfter24h)
+assert.equal(expiredMidtransOrder.status, 'EXPIRED', 'Order PENDING_PAYMENT lewat 12 jam wajib berubah menjadi EXPIRED')
+assert.equal(isOrderPaymentExpired(expiredMidtransOrder), true)
+assert.equal(canSubmitOrderBrief(expiredMidtransOrder), false, 'Order EXPIRED dilarang mengirim brief')
+assert.equal(canCancelOrder(expiredMidtransOrder), false, 'Order EXPIRED tidak lagi dalam status bisa dibatalkan')
+assert.equal(resolveOrderCardAction(expiredMidtransOrder).canQuickPay, false, 'Order EXPIRED tidak boleh punya tombol bayar')
+assert.equal(resolveOrderCardAction(expiredMidtransOrder).canRecreateNota, true, 'Order EXPIRED wajib punya aksi Buat Ulang Nota')
+assert.equal(matchesOrderTab(expiredMidtransOrder, 'ACTION_PAYMENT'), false, 'Order EXPIRED tidak boleh masuk tab PERLU BAYAR')
+assert.equal(matchesOrderTab(expiredMidtransOrder, 'CANCELLED'), true, 'Order EXPIRED masuk tab BATAL / KEDALUWARSA')
+assert.equal(computeDashboardMetrics([expiredMidtransOrder]).outstandingPaymentIdr, 0, 'Sisa tagihan order EXPIRED tidak boleh masuk KPI tagihan aktif')
+assert.equal(computeDashboardMetrics([expiredMidtransOrder]).expiredCount, 1)
+assert.equal(buildOrderPaymentMilestones(expiredMidtransOrder)[0]?.state, 'EXPIRED')
+
+// Pembayaran pada order yang sudah lewat batas waktu wajib ditolak (zero-trust guard)
+const latePayAttempt = applySimulatedMidtransPayment(expiredMidtransOrder, 'QRIS', 'SUCCESS')
+assert.equal(latePayAttempt.status, 'EXPIRED', 'Pembayaran pada order EXPIRED wajib ditolak')
+assert.equal(latePayAttempt.paymentSummary.paidIdr, 0)
+
+// Aksi preview admin pada order EXPIRED wajib ditolak
+assert.equal(applyPreviewAdminAction(expiredMidtransOrder, { type: 'CONFIRM_SCHEDULE' }).ok, false)
+
+// Zero-Trust Re-Pricing pada BUAT ULANG NOTA: jika harga katalog berubah, draft baru wajib mengikuti harga terbaru
+const repricedAccounts = MEDIA_ACCOUNTS.map((acc) =>
+  acc.id === 'hallosamarinda'
+    ? { ...acc, pricing: { ...acc.pricing, feedReelsPriceIdr: 550_000 } }
+    : acc,
+)
+const recreated = buildRepricedDraftFromOrder(expiredMidtransOrder, repricedAccounts, CATALOG_PACKAGES)
+assert.equal(recreated.ok, true)
+if (recreated.ok) {
+  assert.equal(recreated.draft.totalPriceIdr, 800_000, 'Buat Ulang Nota wajib menghitung ulang harga katalog terbaru (550rb + 250rb = 800rb)')
+  assert.equal(recreated.priceChanged, true, 'Harus mendeteksi perubahan harga dari 750rb menjadi 800rb')
+  assert.equal(recreated.draft.payNowIdr, 400_000, 'DP 50% baru wajib dihitung ulang dari 800rb -> 400rb')
+}
+
+// Fallback legacy Visit order (tanpa itemsSnapshot) wajib di-recreate sebagai VISIT_PACKAGE, bukan A_LA_CARTE
+const legacyVisitExpired = {
+  ...visitWithLocation.order,
+  itemsSnapshot: undefined,
+  status: 'EXPIRED',
+}
+const recreatedLegacyVisit = buildRepricedDraftFromOrder(legacyVisitExpired, MEDIA_ACCOUNTS, CATALOG_PACKAGES)
+assert.equal(recreatedLegacyVisit.ok, true)
+if (recreatedLegacyVisit.ok) {
+  assert.equal(recreatedLegacyVisit.draft.items[0]?.itemKind, 'VISIT_PACKAGE', 'Legacy Visit order wajib dibuat ulang sebagai VISIT_PACKAGE')
+  assert.equal(recreatedLegacyVisit.draft.totalPriceIdr, 2_500_000)
+}
+
+console.log('[PASS] Tahap 2C.8 (Batas Bayar 12 Jam, Status EXPIRED, Kebal INVOICE/DP_PAID & Zero-Trust Re-Pricing Buat Ulang Nota) terverifikasi.')
+console.log('\nSEMUA PENGECEKAN PORTAL PELANGGAN (2A + 2B + 2B.1 + 2C + 2C.3 + 2C.5 + 2C.8) LULUS (0 ERROR).')

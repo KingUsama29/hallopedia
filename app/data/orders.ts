@@ -15,21 +15,13 @@ import {
   type PaymentScheme,
 } from './catalog.ts'
 import {
-  formatPaymentChannelLabel,
-  isValidEmail,
-  isValidIndonesianWhatsapp,
-  normalizeWhatsappNumber,
-  resolveCheckoutSchedulePreference,
-  type CustomerProfile,
-  type OrderAccountSnapshot,
-  type OrderLineItemSnapshot,
-  type OrderPaymentSummary,
-  type OrderRecord,
-  type OrderStatus,
-  type PaymentChannel,
+  formatPaymentChannelLabel, isValidEmail, isValidIndonesianWhatsapp, normalizeWhatsappNumber, resolveCheckoutSchedulePreference,
+  type CustomerProfile, type OrderAccountSnapshot, type OrderLineItemSnapshot, type OrderPaymentSummary, type OrderRecord, type OrderStatus, type PaymentChannel,
 } from './order-types.ts'
+import { applyPaymentExpiryIfDue, computePaymentExpiryIso, isOrderPaymentExpired } from './order-expiry.ts'
 
 export * from './order-types.ts'
+export * from './order-expiry.ts'
 
 export interface CheckoutOrderInput {
   customer: CustomerProfile
@@ -249,6 +241,7 @@ export function createOrderRecordFromCheckout(
       targetPublishDate: scheduleRes.schedule.preferredDate,
       initialNotes: input.initialNotes.trim(),
       status,
+      paymentExpiresAt: isInvoice ? null : computePaymentExpiryIso(nowIso),
       paymentSummary,
       brief: null,
       materials: [],
@@ -305,10 +298,14 @@ export function applySimulatedMidtransPayment(
   const nowIso = new Date().toISOString()
   if (
     order.status === 'CANCELLED' ||
+    order.status === 'EXPIRED' ||
     order.paymentSummary.scheme === 'INVOICE' ||
     order.paymentSummary.remainingIdr <= 0
   ) {
     return order
+  }
+  if (isOrderPaymentExpired(order)) {
+    return applyPaymentExpiryIfDue(order)
   }
   const channelLabel = formatPaymentChannelLabel(channel)
 
@@ -327,6 +324,7 @@ export function applySimulatedMidtransPayment(
     return {
       ...order,
       status: 'PAID',
+      paymentExpiresAt: null,
       paymentSummary: {
         scheme: 'FULL',
         totalIdr: order.paymentSummary.totalIdr,
@@ -376,6 +374,7 @@ export function applySimulatedMidtransPayment(
   return {
     ...order,
     status: 'DP_PAID',
+    paymentExpiresAt: null,
     paymentSummary: {
       ...order.paymentSummary,
       paidIdr: dpPaid,

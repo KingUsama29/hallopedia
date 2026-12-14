@@ -8,6 +8,14 @@ import {
   type OrderNotaDraft,
 } from '~/data/catalog'
 
+export interface DraftRecreateNotice {
+  sourceOrderCode: string
+  priceChanged: boolean
+  previousTotalIdr: number
+  nextTotalIdr: number
+  droppedItemsCount: number
+}
+
 const STORAGE_KEY = 'hallopedia:order-draft:v2'
 const LEGACY_STORAGE_KEY = 'hallopedia:order-draft:v1'
 
@@ -16,6 +24,18 @@ export function useOrderDraft() {
     'hallopedia:order-draft',
     () => null,
   )
+  const recreateNotice = useState<DraftRecreateNotice | null>(
+    'hallopedia:order-draft:recreate-notice',
+    () => null,
+  )
+
+  function setRecreateNotice(notice: DraftRecreateNotice | null) {
+    recreateNotice.value = notice
+  }
+
+  function clearRecreateNotice() {
+    recreateNotice.value = null
+  }
 
   function hydrateOrderDraft(
     activeAccounts: readonly MediaAccount[] = MEDIA_ACCOUNTS,
@@ -60,6 +80,7 @@ export function useOrderDraft() {
 
   function clearOrderDraft() {
     orderDraft.value = null
+    recreateNotice.value = null
     if (!import.meta.client) return
     try {
       window.sessionStorage.removeItem(STORAGE_KEY)
@@ -70,6 +91,9 @@ export function useOrderDraft() {
 
   return {
     orderDraft,
+    recreateNotice,
+    setRecreateNotice,
+    clearRecreateNotice,
     hydrateOrderDraft,
     saveOrderDraft,
     clearOrderDraft,

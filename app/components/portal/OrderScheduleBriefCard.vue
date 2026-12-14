@@ -194,6 +194,7 @@ async function handleSubmitBrief() {
           <template v-else-if="order.status === 'PUBLISHED'">
             Kampanye telah berstatus <strong class="text-white">SUDAH TAYANG</strong> sehingga formulir brief tidak lagi menerima perubahan baru.
           </template>
+          <template v-else-if="order.status === 'EXPIRED'">Pesanan telah kedaluwarsa karena melewati batas bayar. Gunakan tombol <strong class="text-white">BUAT ULANG NOTA</strong> di atas untuk membuat pesanan baru dengan tarif katalog terbaru.</template>
           <template v-else>
             Pesanan tidak aktif sehingga pengiriman brief ditutup. Hubungi Admin melalui Live Chat bila memerlukan bantuan.
           </template>

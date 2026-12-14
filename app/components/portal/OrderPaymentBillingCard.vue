@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useCatalogData } from '~/composables/useCatalogData'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { PAYMENT_SCHEME_LABELS, formatIdr } from '~/data/catalog'
+import { buildOrderPaymentMilestones, canCancelOrder, type InvoicePreviewAction } from '~/data/order-dashboard'
 import {
-  buildOrderPaymentMilestones,
-  canCancelOrder,
-  type InvoicePreviewAction,
-} from '~/data/order-dashboard'
-import { formatPaymentChannelLabel, type OrderRecord } from '~/data/orders'
+  ORDER_PAYMENT_EXPIRY_HOURS,
+  formatPaymentChannelLabel,
+  formatRemainingPaymentWindow,
+  formatWitaExpiryTimestamp,
+  isOrderSubjectToPaymentExpiry,
+  resolveEffectivePaymentExpiryIso,
+  type OrderRecord,
+} from '~/data/orders'
 
 const props = defineProps<{
   order: OrderRecord
@@ -17,20 +22,44 @@ const emit = defineEmits<{
   openPayment: []
 }>()
 
-const { cancelCustomerOrder, triggerPreviewInvoiceUpdate } = useOrderPortal()
+const { accounts, packages } = useCatalogData()
+const {
+  cancelCustomerOrder,
+  triggerPreviewInvoiceUpdate,
+  triggerPreviewOrderExpiry,
+  recreateDraftFromOrder,
+} = useOrderPortal()
 
 const isCancelConfirmOpen = ref(false)
 const cancelReason = ref('')
 const actionError = ref('')
 const actionSuccess = ref('')
+const nowMs = ref(Date.now())
+let tickTimer: ReturnType<typeof setInterval> | null = null
+
+onMounted(() => {
+  tickTimer = setInterval(() => {
+    nowMs.value = Date.now()
+  }, 60_000)
+})
+
+onBeforeUnmount(() => {
+  if (tickTimer) clearInterval(tickTimer)
+})
 
 const milestones = computed(() => buildOrderPaymentMilestones(props.order))
 const canCancel = computed(() => canCancelOrder(props.order))
+const isClosedOrder = computed(() => props.order.status === 'CANCELLED' || props.order.status === 'EXPIRED')
+const expiryIso = computed(() => resolveEffectivePaymentExpiryIso(props.order))
+const expiryTimestampLabel = computed(() => formatWitaExpiryTimestamp(expiryIso.value))
+const remainingWindow = computed(() => formatRemainingPaymentWindow(expiryIso.value, nowMs.value))
+const showExpiryPreviewToggle = computed(() => isOrderSubjectToPaymentExpiry(props.order))
 const canPayMidtrans = computed(
   () =>
-    props.order.status !== 'CANCELLED' &&
+    !isClosedOrder.value &&
     props.order.paymentSummary.scheme !== 'INVOICE' &&
-    props.order.paymentSummary.remainingIdr > 0,
+    props.order.paymentSummary.remainingIdr > 0 &&
+    !remainingWindow.value?.isExpired,
 )
 const isFullySettledDp = computed(
   () => props.order.paymentSummary.scheme === 'DP' && props.order.paymentSummary.remainingIdr === 0,
@@ -76,6 +105,28 @@ function handleConfirmCancel() {
   isCancelConfirmOpen.value = false
   cancelReason.value = ''
   actionSuccess.value = 'Pesanan dibatalkan sebelum pembayaran diproses.'
+}
+
+function handlePreviewExpire() {
+  actionError.value = ''
+  actionSuccess.value = ''
+  const res = triggerPreviewOrderExpiry(props.order.id)
+  if (!res.ok) {
+    actionError.value = res.error
+    return
+  }
+  actionSuccess.value = 'Pratinjau batas bayar selesai: pesanan kini berstatus Kedaluwarsa.'
+}
+
+async function handleRecreateNota() {
+  actionError.value = ''
+  actionSuccess.value = ''
+  const res = recreateDraftFromOrder(props.order.id, accounts.value, packages.value)
+  if (!res.ok) {
+    actionError.value = res.error
+    return
+  }
+  await navigateTo('/checkout')
 }
 </script>
 
@@ -125,9 +176,9 @@ function handleConfirmCancel() {
         <div class="text-[9px] font-bold tracking-[1.4px] text-[#525252] uppercase">SISA TAGIHAN</div>
         <div
           class="mt-1 truncate text-[clamp(15px,2vw,17px)] font-black tabular-nums"
-          :class="order.paymentSummary.remainingIdr > 0 && order.status !== 'CANCELLED' ? 'text-[#b81d28]' : 'text-[#0b0b0b]'"
+          :class="order.paymentSummary.remainingIdr > 0 && !isClosedOrder ? 'text-[#b81d28]' : 'text-[#0b0b0b]'"
         >
-          {{ formatIdr(order.status === 'CANCELLED' ? 0 : order.paymentSummary.remainingIdr) }}
+          {{ formatIdr(isClosedOrder ? 0 : order.paymentSummary.remainingIdr) }}
         </div>
       </div>
     </div>
@@ -138,6 +189,48 @@ function handleConfirmCancel() {
     >
       Kanal transaksi terakhir: <strong class="text-[#0b0b0b]">{{ formatPaymentChannelLabel(order.paymentSummary.lastChannel) }}</strong>
     </p>
+
+    <!-- Info Batas Bayar 12 Jam (Khusus PENDING_PAYMENT Midtrans) -->
+    <div
+      v-if="expiryTimestampLabel && remainingWindow && !remainingWindow.isExpired"
+      role="status"
+      class="mt-4 border-l-2 border-[#0b0b0b] bg-[#f6f5f2] px-4 py-3 text-[12px] text-[#0b0b0b]"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="font-bold">Batas Bayar {{ ORDER_PAYMENT_EXPIRY_HOURS }} Jam: {{ expiryTimestampLabel }}</span>
+        <span
+          class="px-2 py-0.5 text-[10px] font-bold tracking-[1px] uppercase tabular-nums"
+          :class="remainingWindow.isUrgent ? 'bg-[#c81e2b] text-white' : 'border border-black/20 bg-white text-[#0b0b0b]'"
+        >
+          {{ remainingWindow.label }}
+        </span>
+      </div>
+      <p class="mt-1 mb-0 text-[11px] leading-[1.5] text-[#525252]">
+        Slot jadwal tayang &amp; tim Visit baru terkunci setelah pembayaran terkonfirmasi. Bila batas terlewati, pesanan otomatis kedaluwarsa.
+      </p>
+    </div>
+
+    <!-- Pemulihan Pesanan Kedaluwarsa (Zero-Trust Re-Pricing) -->
+    <div
+      v-else-if="order.status === 'EXPIRED'"
+      role="status"
+      class="no-print mt-4 border border-[#292929] bg-[#0b0b0b] p-4 text-white"
+    >
+      <div class="text-[10px] font-bold tracking-[1.5px] text-[#ed3541] uppercase">
+        PESANAN KEDALUWARSA (BATAS {{ ORDER_PAYMENT_EXPIRY_HOURS }} JAM TERLEWATI)
+      </div>
+      <p class="mt-1.5 mb-3 text-[12px] leading-[1.55] text-[#ccc]">
+        Tagihan ini sudah tidak dapat dibayar. Anda dapat langsung memuat ulang komposisi akun &amp; paket yang sama ke nota baru dengan tarif katalog terbaru.
+      </p>
+      <button
+        type="button"
+        class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 bg-[#c81e2b] px-4 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        @click="handleRecreateNota"
+      >
+        <span>BUAT ULANG NOTA INI</span>
+        <span aria-hidden="true">→</span>
+      </button>
+    </div>
 
     <!-- Daftar Tahap / Milestone Pembayaran -->
     <div class="mt-4 space-y-2.5">
@@ -150,7 +243,7 @@ function handleConfirmCancel() {
             ? 'border-l-4 border-[#ed3541] border-t-black/15 border-r-black/15 border-b-black/15 bg-white'
             : item.state === 'DONE'
               ? 'border-l-4 border-[#0b0b0b] border-t-black/10 border-r-black/10 border-b-black/10 bg-[#f6f5f2]'
-              : 'border-black/10 bg-white opacity-80'
+              : 'border-black/15 bg-white'
         "
       >
         <div class="min-w-0">
@@ -170,10 +263,10 @@ function handleConfirmCancel() {
                 ? 'bg-[#0b0b0b] text-white'
                 : item.state === 'ACTIVE'
                   ? 'bg-[#c81e2b] text-white'
-                  : 'border border-black/15 bg-[#f6f5f2] text-[#525252]'
+                  : 'border border-black/20 bg-[#f6f5f2] text-[#404040]'
             "
           >
-            {{ item.state === 'DONE' ? 'SELESAI' : item.state === 'ACTIVE' ? 'AKTIF' : item.state === 'CANCELLED' ? 'BATAL' : 'MENUNGGU' }}
+            {{ item.state === 'DONE' ? 'SELESAI' : item.state === 'ACTIVE' ? 'AKTIF' : item.state === 'EXPIRED' ? 'KEDALUWARSA' : item.state === 'CANCELLED' ? 'BATAL' : 'MENUNGGU' }}
           </span>
         </div>
       </div>
@@ -197,6 +290,26 @@ function handleConfirmCancel() {
         {{ order.paymentSummary.paidIdr > 0 ? `LUNASI SISA DP (${formatIdr(order.paymentSummary.remainingIdr)}) →` : 'BAYAR SEKARANG →' }}
       </button>
     </div>
+
+    <!-- Kontrol Pratinjau Batas Bayar 12 Jam untuk Uji Lokal (Terlipat Default) -->
+    <details
+      v-if="showExpiryPreviewToggle"
+      class="no-print mt-4 border border-black/15 bg-[#f6f5f2] px-4 py-3 text-[11px]"
+    >
+      <summary class="cursor-pointer font-bold tracking-[1.2px] text-[#525252] uppercase hover:text-[#0b0b0b]">
+        PRATINJAU BATAS BAYAR {{ ORDER_PAYMENT_EXPIRY_HOURS }} JAM (UJI ALUR)
+      </summary>
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-black/10 pt-3">
+        <span class="text-[#525252]">Uji transisi otomatis ke status Kedaluwarsa &amp; tombol Buat Ulang Nota.</span>
+        <button
+          type="button"
+          class="min-h-[44px] cursor-pointer border border-[#0b0b0b] bg-[#0b0b0b] px-4 py-2 text-[10px] font-bold tracking-[1.2px] text-white uppercase transition-colors hover:bg-[#c81e2b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+          @click="handlePreviewExpire"
+        >
+          TANDAI KEDALUWARSA SEKARANG
+        </button>
+      </div>
+    </details>
 
     <!-- Kontrol Pratinjau Verifikasi Admin untuk Skema Invoice (Terlipat Default) -->
     <details

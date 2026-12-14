@@ -93,11 +93,13 @@ function safePermalink(url: string | null): string | null {
         {{
           order.status === 'CANCELLED'
             ? 'PESANAN DIBATALKAN'
-            : order.status === 'PUBLISHED'
-              ? 'KAMPANYE TAYANG'
-              : order.status === 'SCHEDULED'
-                ? 'JADWAL TERKUNCI'
-                : 'ANTREAN JADWAL WITA'
+            : order.status === 'EXPIRED'
+              ? 'PESANAN KEDALUWARSA'
+              : order.status === 'PUBLISHED'
+                ? 'KAMPANYE TAYANG'
+                : order.status === 'SCHEDULED'
+                  ? 'JADWAL TERKUNCI'
+                  : 'ANTREAN JADWAL WITA'
         }}
       </span>
     </div>
@@ -113,7 +115,9 @@ function safePermalink(url: string | null): string | null {
           {{
             order.status === 'CANCELLED'
               ? 'DIBATALKAN'
-              : order.status === 'SCHEDULED' || order.status === 'PUBLISHED'
+              : order.status === 'EXPIRED'
+                ? 'KEDALUWARSA'
+                : order.status === 'SCHEDULED' || order.status === 'PUBLISHED'
                 ? 'TERKONFIRMASI'
                 : order.brief
                   ? 'MENUNGGU KONFIRMASI'
@@ -159,14 +163,16 @@ function safePermalink(url: string | null): string | null {
               {{ CONTENT_FORMAT_LABELS[item.contentFormat] }}
             </span>
           </div>
-          <div class="mt-0.5 text-[11px] text-[#525252]">{{ order.status === 'CANCELLED' ? 'Slot dibatalkan' : item.scheduledAtLabel }}</div>
+          <div class="mt-0.5 text-[11px] text-[#525252]">
+            {{ order.status === 'CANCELLED' ? 'Slot dibatalkan' : order.status === 'EXPIRED' ? 'Slot kedaluwarsa (batas bayar terlewati)' : item.scheduledAtLabel }}
+          </div>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
           <span
             class="border px-2 py-0.5 text-[9px] font-bold tracking-[1.1px] uppercase"
             :class="
-              order.status === 'CANCELLED'
+              order.status === 'CANCELLED' || order.status === 'EXPIRED'
                 ? 'border-black/20 bg-black/5 text-[#525252]'
                 : item.status === 'PUBLISHED'
                   ? 'border-[#c81e2b] bg-[#c81e2b] text-white'
@@ -175,7 +181,7 @@ function safePermalink(url: string | null): string | null {
                     : 'border-black/20 bg-[#f6f5f2] text-[#525252]'
             "
           >
-            {{ order.status === 'CANCELLED' ? 'DIBATALKAN' : statusBadgeLabel(item.status) }}
+            {{ order.status === 'CANCELLED' ? 'DIBATALKAN' : order.status === 'EXPIRED' ? 'KEDALUWARSA' : statusBadgeLabel(item.status) }}
           </span>
           <a
             v-if="safePermalink(item.publishedPermalink)"
