@@ -257,6 +257,16 @@ export function applyPreviewAdminAction(
     }
   }
 
+  if (order.status === 'PENDING_PAYMENT' || order.status === 'WAITING_INVOICE_APPROVAL') {
+    return {
+      ok: false,
+      error:
+        order.status === 'WAITING_INVOICE_APPROVAL'
+          ? 'Setujui pengajuan Invoice terlebih dahulu sebelum menetapkan jadwal atau menandai tayang.'
+          : 'Jadwal & status tayang baru dapat dikunci setelah pembayaran DP/Penuh pelanggan terkonfirmasi.',
+    }
+  }
+
   const visitLocation =
     order.schedulePreference?.serviceType === 'VISIT_PRODUCTION'
       ? order.schedulePreference.meetingLocation

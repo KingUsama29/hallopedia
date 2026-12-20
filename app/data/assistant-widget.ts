@@ -38,7 +38,9 @@ export interface AdminInquiryItem {
   packageContext: string | null
   message: string
   createdAtLabel: string
-  status: 'WAITING_ADMIN'
+  status: 'WAITING_ADMIN' | 'RESOLVED'
+  adminReply?: string | null
+  resolvedAtLabel?: string | null
 }
 
 export interface LocalAiReply {
@@ -230,14 +232,16 @@ export function isValidAdminInquiry(value: unknown): value is AdminInquiryItem {
     (c.packageContext === null || typeof c.packageContext === 'string') &&
     typeof c.message === 'string' &&
     typeof c.createdAtLabel === 'string' &&
-    c.status === 'WAITING_ADMIN'
+    (c.status === 'WAITING_ADMIN' || c.status === 'RESOLVED')
   )
 }
 
 export function loadStoredAdminInquiries(): AdminInquiryItem[] {
   if (typeof window === 'undefined') return []
   try {
-    const raw = window.sessionStorage.getItem(ADMIN_INQUIRY_STORAGE_KEY)
+    const raw =
+      window.localStorage.getItem(ADMIN_INQUIRY_STORAGE_KEY) ??
+      window.sessionStorage.getItem(ADMIN_INQUIRY_STORAGE_KEY)
     if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed.filter(isValidAdminInquiry) : []
@@ -249,8 +253,10 @@ export function loadStoredAdminInquiries(): AdminInquiryItem[] {
 export function persistAdminInquiries(items: readonly AdminInquiryItem[]): void {
   if (typeof window === 'undefined') return
   try {
-    window.sessionStorage.setItem(ADMIN_INQUIRY_STORAGE_KEY, JSON.stringify(items))
+    const serialized = JSON.stringify(items)
+    window.localStorage.setItem(ADMIN_INQUIRY_STORAGE_KEY, serialized)
+    window.sessionStorage.setItem(ADMIN_INQUIRY_STORAGE_KEY, serialized)
   } catch {
-    // Abaikan jika private mode membatasi sessionStorage
+    // Abaikan jika private mode membatasi storage
   }
 }

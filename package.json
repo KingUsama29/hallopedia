@@ -10,10 +10,12 @@
     "postinstall": "nuxt prepare",
     "test:catalog": "node scripts/verify-catalog-pricing.mjs",
     "test:portal": "node scripts/verify-user-portal.mjs",
-    "test:all": "node scripts/verify-catalog-pricing.mjs && node scripts/verify-user-portal.mjs",
+    "test:admin": "node scripts/verify-admin-portal.mjs",
+    "test:all": "node scripts/verify-catalog-pricing.mjs && node scripts/verify-user-portal.mjs && node scripts/verify-admin-portal.mjs",
     "typecheck": "nuxt typecheck"
   },
   "dependencies": {
+    "@lucide/vue": "^1.91.0",
     "@nuxtjs/tailwindcss": "^6.14.0",
     "gsap": "^3.15.0",
     "lenis": "^1.3.27",

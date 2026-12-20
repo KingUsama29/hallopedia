@@ -1,7 +1,17 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   modules: ['@nuxtjs/tailwindcss'],
-  css: ['~/assets/css/main.css'],
+  css: ['~/assets/css/main.css', '~/assets/css/admin-theme.css'],
+  tailwindcss: {
+    config: {
+      content: ['./app/**/*.{vue,js,ts}'],
+    },
+  },
+  vite: {
+    optimizeDeps: {
+      include: ['@lucide/vue'],
+    },
+  },
   app: {
     head: {
       htmlAttrs: { lang: 'id' },

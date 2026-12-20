@@ -36,7 +36,9 @@ export function useAssistantWidget() {
   const focusRequestCounter = useState<number>('hallopedia:assistant:focus-seq', () => 0)
   const focusRequestTarget = useState<AssistantFocusTarget>('hallopedia:assistant:focus-target', () => null)
 
-  const unreadBadgeCount = computed(() => adminInquiries.value.length)
+  const unreadBadgeCount = computed(
+    () => adminInquiries.value.filter((item) => item.status === 'WAITING_ADMIN').length,
+  )
 
   function requestFocus(target: Exclude<AssistantFocusTarget, null>) {
     focusRequestTarget.value = target

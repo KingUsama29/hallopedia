@@ -1,14 +1,9 @@
 import { formatIdr, type PaymentScheme } from './catalog.ts'
 import { canSubmitOrderBrief } from './order-workspace.ts'
 import { ORDER_PAYMENT_EXPIRY_HOURS, isOrderPaymentExpired } from './order-expiry.ts'
-import { formatShortDateTime, type OrderPaymentSummary, type OrderRecord, type OrderStatus } from './order-types.ts'
+import { formatIndonesianFullDateTime, formatShortDateTime, getLocalTodayIsoDate, type OrderPaymentSummary, type OrderRecord, type OrderStatus } from './order-types.ts'
 
-export type OrderDashboardTab =
-  | 'ALL'
-  | 'ACTION_PAYMENT'
-  | 'BRIEF_AND_SCHEDULE'
-  | 'COMPLETED'
-  | 'CANCELLED'
+export type OrderDashboardTab = 'ALL' | 'ACTION_PAYMENT' | 'BRIEF_AND_SCHEDULE' | 'COMPLETED' | 'CANCELLED'
 
 export type OrderDashboardSort = 'NEWEST' | 'HIGHEST_REMAINING' | 'UNREAD_FIRST'
 
@@ -186,29 +181,23 @@ function makeUniqueEventId(prefix: string): string {
 }
 
 export function canCancelOrder(order: OrderRecord): boolean {
-  if (order.status === 'PENDING_PAYMENT') {
-    return order.paymentSummary.paidIdr === 0
-  }
-  return order.status === 'WAITING_INVOICE_APPROVAL'
+  return order.status === 'PENDING_PAYMENT' ? order.paymentSummary.paidIdr === 0 : order.status === 'WAITING_INVOICE_APPROVAL'
 }
 
 export function applyOrderCancellation(
   order: OrderRecord,
   rawReason?: string,
+  options: { actor?: 'CUSTOMER' | 'ADMIN' } = {},
 ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
   if (!canCancelOrder(order)) {
-    return {
-      ok: false,
-      error: 'Pesanan yang sudah dibayar atau sedang diproses tidak dapat dibatalkan mandiri.',
-    }
+    return { ok: false, error: 'Pesanan yang sudah dibayar atau sedang diproses tidak dapat dibatalkan.' }
   }
-
+  const actor = options.actor ?? 'CUSTOMER'
   const nowIso = new Date().toISOString()
   const reason = (rawReason ?? '').trim().slice(0, 240)
-  const note = reason
-    ? `Pesanan dibatalkan oleh pelanggan. Alasan: ${reason}`
-    : 'Pesanan dibatalkan oleh pelanggan sebelum pembayaran dikonfirmasi.'
-
+  const note = actor === 'ADMIN'
+    ? reason ? `Pesanan ditolak/dibatalkan oleh Admin. Alasan: ${reason}` : 'Pesanan ditolak/dibatalkan oleh Admin sebelum diproses.'
+    : reason ? `Pesanan dibatalkan oleh pelanggan. Alasan: ${reason}` : 'Pesanan dibatalkan oleh pelanggan sebelum pembayaran dikonfirmasi.'
   return {
     ok: true,
     order: {
@@ -221,11 +210,11 @@ export function applyOrderCancellation(
         ...order.messages,
         {
           id: makeUniqueEventId('msg-cxl'),
-          senderRole: 'SYSTEM',
-          senderName: 'Sistem Pesanan Hallopedia',
+          senderRole: actor === 'ADMIN' ? 'ADMIN' : 'SYSTEM',
+          senderName: actor === 'ADMIN' ? 'Admin Operasional Hallopedia' : 'Sistem Pesanan Hallopedia',
           text: note,
           sentAt: nowIso,
-          readByCustomer: true,
+          readByCustomer: actor !== 'ADMIN',
           readByAdmin: true,
         },
       ],
@@ -238,6 +227,7 @@ export type InvoicePreviewAction = 'APPROVE' | 'SETTLE'
 export function applyPreviewInvoiceAction(
   order: OrderRecord,
   action: InvoicePreviewAction,
+  options: { dueDateIso?: string | null } = {},
 ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
   if (order.status === 'CANCELLED' || order.status === 'EXPIRED') {
     return { ok: false, error: 'Pesanan yang sudah dibatalkan atau kedaluwarsa tidak dapat diperbarui.' }
@@ -252,13 +242,14 @@ export function applyPreviewInvoiceAction(
   )
 
   if (action === 'APPROVE') {
-    if (order.paymentSummary.approvalStatus !== 'PENDING_REVIEW') {
-      return { ok: false, error: 'Pengajuan Invoice sudah disetujui sebelumnya.' }
-    }
-    const nextSummary: OrderPaymentSummary = { ...order.paymentSummary, approvalStatus: 'APPROVED' }
-    const nextStatus: OrderStatus =
-      order.status === 'WAITING_INVOICE_APPROVAL' ? 'INVOICE_APPROVED' : order.status
-    const note = `Pengajuan Invoice atas nama ${order.paymentSummary.companyName} telah disetujui Admin.`
+    if (order.paymentSummary.approvalStatus !== 'PENDING_REVIEW') return { ok: false, error: 'Pengajuan Invoice sudah disetujui sebelumnya.' }
+    const dueDate = options.dueDateIso?.trim() || null
+    const formattedDue = dueDate ? formatIndonesianFullDateTime(dueDate) : null
+    if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || !formattedDue)) return { ok: false, error: 'Format tanggal jatuh tempo Invoice tidak valid.' }
+    if (dueDate && dueDate < getLocalTodayIsoDate()) return { ok: false, error: 'Tanggal jatuh tempo Invoice tidak boleh berada di masa lalu.' }
+    const nextSummary: OrderPaymentSummary = { ...order.paymentSummary, approvalStatus: 'APPROVED', invoiceDueAt: dueDate ?? order.paymentSummary.invoiceDueAt ?? null }
+    const nextStatus: OrderStatus = order.status === 'WAITING_INVOICE_APPROVAL' ? 'INVOICE_APPROVED' : order.status
+    const note = `Pengajuan Invoice atas nama ${order.paymentSummary.companyName} telah disetujui Admin${formattedDue ? ` (jatuh tempo ${formattedDue})` : ''}.`
     return {
       ok: true,
       order: {
@@ -267,18 +258,7 @@ export function applyPreviewInvoiceAction(
         paymentSummary: nextSummary,
         updatedAt: nowIso,
         statusLogs: [{ id: makeUniqueEventId('log-inv'), status: nextStatus, note, createdAt: nowIso }, ...order.statusLogs],
-        messages: [
-          ...syncedMessages,
-          {
-            id: makeUniqueEventId('msg-adm-inv'),
-            senderRole: 'ADMIN',
-            senderName: 'Admin Keuangan Hallopedia',
-            text: `${note} Kampanye Anda siap diproses sesuai brief & jadwal.`,
-            sentAt: nowIso,
-            readByCustomer: false,
-            readByAdmin: true,
-          },
-        ],
+        messages: [...syncedMessages, { id: makeUniqueEventId('msg-adm-inv'), senderRole: 'ADMIN', senderName: 'Admin Keuangan Hallopedia', text: `${note} Kampanye Anda siap diproses sesuai brief & jadwal.`, sentAt: nowIso, readByCustomer: false, readByAdmin: true }],
       },
     }
   }
@@ -386,7 +366,16 @@ export function buildOrderPaymentMilestones(order: OrderRecord): OrderPaymentMil
       stepNumber: '02',
       title: 'Pelunasan Tagihan Invoice',
       amountLabel: formatIdr(pay.totalIdr),
-      detailLabel: settled && pay.paidAt ? `Lunas ${formatShortDateTime(pay.paidAt)}` : closedState ? closedDetail : approved ? 'Tagihan aktif sesuai termin' : 'Menunggu persetujuan Invoice',
+      detailLabel:
+        settled && pay.paidAt
+          ? `Lunas ${formatShortDateTime(pay.paidAt)}`
+          : closedState
+            ? closedDetail
+            : approved
+              ? pay.invoiceDueAt
+                ? `Jatuh tempo ${formatIndonesianFullDateTime(pay.invoiceDueAt) ?? pay.invoiceDueAt}`
+                : 'Tagihan aktif sesuai termin'
+              : 'Menunggu persetujuan Invoice',
       state: closedState ?? (settled ? 'DONE' : approved ? 'ACTIVE' : 'UPCOMING'),
     },
   ]
