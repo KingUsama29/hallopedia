@@ -1,0 +1,286 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import {
+  Ban,
+  Building2,
+  CalendarClock,
+  CheckCircle2,
+  CreditCard,
+  FileCheck2,
+  ReceiptText,
+} from '@lucide/vue'
+import { formatIdr, PAYMENT_SCHEME_LABELS } from '~/data/catalog'
+import { buildOrderPaymentMilestones, canCancelOrder } from '~/data/order-dashboard'
+import {
+  formatIndonesianFullDateTime,
+  formatPaymentChannelLabel,
+  getLocalTodayIsoDate,
+  type OrderRecord,
+} from '~/data/orders'
+
+const props = defineProps<{
+  order: OrderRecord
+}>()
+
+const { approveOrderInvoice, settleOrderInvoice, rejectOrCancelOrder } = useAdminPortal()
+
+const todayIso = getLocalTodayIsoDate()
+const invoiceDueDate = ref('')
+const isCancelConfirmOpen = ref(false)
+const cancelReason = ref('')
+const feedbackStatus = ref('')
+const feedbackError = ref('')
+
+watch(
+  () => props.order.id,
+  () => {
+    invoiceDueDate.value = ''
+    isCancelConfirmOpen.value = false
+    cancelReason.value = ''
+    feedbackStatus.value = ''
+    feedbackError.value = ''
+  },
+)
+
+const milestones = computed(() => buildOrderPaymentMilestones(props.order))
+const canAdminCancel = computed(() => canCancelOrder(props.order))
+const invoiceSummary = computed(() =>
+  props.order.paymentSummary.scheme === 'INVOICE' ? props.order.paymentSummary : null,
+)
+const lastChannelLabel = computed(() =>
+  props.order.paymentSummary.scheme !== 'INVOICE' && props.order.paymentSummary.lastChannel
+    ? formatPaymentChannelLabel(props.order.paymentSummary.lastChannel)
+    : null,
+)
+const isClosedOrder = computed(
+  () => props.order.status === 'CANCELLED' || props.order.status === 'EXPIRED',
+)
+
+function handleApproveInvoice() {
+  feedbackStatus.value = ''
+  feedbackError.value = ''
+  const res = approveOrderInvoice(props.order.id, invoiceDueDate.value || null)
+  if (!res.ok) {
+    feedbackError.value = res.error
+    return
+  }
+  feedbackStatus.value = invoiceDueDate.value
+    ? `Invoice resmi disetujui dengan jatuh tempo ${formatIndonesianFullDateTime(invoiceDueDate.value)}.`
+    : 'Invoice resmi disetujui. Pelanggan kini dapat melengkapi brief & penjadwalan.'
+}
+
+function handleSettleInvoice() {
+  feedbackStatus.value = ''
+  feedbackError.value = ''
+  const res = settleOrderInvoice(props.order.id)
+  if (!res.ok) {
+    feedbackError.value = res.error
+    return
+  }
+  feedbackStatus.value = 'Pelunasan Invoice dicatat resmi. Status pembayaran kini LUNAS.'
+}
+
+function handleRejectOrCancel() {
+  feedbackStatus.value = ''
+  feedbackError.value = ''
+  const res = rejectOrCancelOrder(props.order.id, cancelReason.value)
+  if (!res.ok) {
+    feedbackError.value = res.error
+    return
+  }
+  isCancelConfirmOpen.value = false
+  cancelReason.value = ''
+  feedbackStatus.value =
+    invoiceSummary.value
+      ? 'Pengajuan Invoice ditolak/dibatalkan dan tercatat di jejak audit.'
+      : 'Pesanan yang belum dibayar berhasil dibatalkan oleh Admin.'
+}
+</script>
+
+<template>
+  <section class="admin-card rounded-2xl p-5 sm:p-6">
+    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--adm-border)] pb-3.5">
+      <div>
+        <div class="inline-flex items-center gap-1.5 text-[10px] font-bold tracking-[1.4px] text-[var(--adm-text-muted)] uppercase">
+          <ReceiptText class="h-3.5 w-3.5 text-[var(--adm-accent-text)]" :stroke-width="2" aria-hidden="true" />
+          <span>Skema {{ PAYMENT_SCHEME_LABELS[order.paymentSummary.scheme] }}</span>
+        </div>
+        <h2 class="mt-1 mb-0 text-[17px] font-extrabold text-[var(--adm-text)]">
+          Termin Pembayaran &amp; Verifikasi Keuangan
+        </h2>
+      </div>
+
+      <span
+        v-if="lastChannelLabel"
+        class="inline-flex items-center gap-1.5 rounded-full border border-[var(--adm-border)] bg-[var(--adm-surface-muted)] px-3 py-1 text-[10px] font-bold text-[var(--adm-text)] uppercase"
+      >
+        <CreditCard class="h-3.5 w-3.5 text-[var(--adm-text-muted)]" :stroke-width="2" aria-hidden="true" />
+        <span>{{ lastChannelLabel }}</span>
+      </span>
+      <span
+        v-else-if="invoiceSummary"
+        class="inline-flex items-center gap-1.5 rounded-full border border-[var(--adm-border)] bg-[var(--adm-surface-muted)] px-3 py-1 text-[10px] font-extrabold text-[var(--adm-text)] uppercase"
+      >
+        <Building2 class="h-3.5 w-3.5 text-[var(--adm-text-muted)]" :stroke-width="2" aria-hidden="true" />
+        <span>
+          {{
+            order.status === 'CANCELLED'
+              ? 'Invoice Dibatalkan'
+              : order.status === 'EXPIRED'
+                ? 'Invoice Kedaluwarsa'
+                : invoiceSummary.approvalStatus === 'APPROVED'
+                  ? 'Invoice Disetujui'
+                  : invoiceSummary.approvalStatus === 'SETTLED'
+                    ? 'Invoice Lunas'
+                    : 'Menunggu Review'
+          }}
+        </span>
+      </span>
+    </header>
+
+    <div v-if="invoiceSummary" class="mt-3 flex flex-wrap gap-x-6 gap-y-2 border-b border-[var(--adm-border)] pb-3 text-[12px] text-[var(--adm-text-muted)]">
+      <div>Instansi: <strong class="text-[var(--adm-text)]">{{ invoiceSummary.companyName || order.brandName }}</strong></div>
+      <div>Nomor PO: <strong class="text-[var(--adm-text)]">{{ invoiceSummary.poNumber || 'Tidak dicantumkan' }}</strong></div>
+      <div v-if="invoiceSummary.invoiceDueAt" class="inline-flex items-center gap-1">
+        <CalendarClock class="h-3.5 w-3.5 text-[var(--adm-accent-text)]" :stroke-width="2" aria-hidden="true" />
+        <span>Jatuh Tempo: <strong class="text-[var(--adm-text)]">{{ formatIndonesianFullDateTime(invoiceSummary.invoiceDueAt) }}</strong></span>
+      </div>
+    </div>
+
+    <div class="mt-4 grid gap-2.5 sm:grid-cols-2">
+      <div
+        v-for="item in milestones"
+        :key="item.id"
+        class="flex flex-col gap-2.5 rounded-xl border p-3.5 text-[12px] sm:flex-row sm:items-start sm:justify-between"
+        :class="
+          item.state === 'ACTIVE'
+            ? 'border-l-4 border-l-[#ed3541] border-[var(--adm-border)] bg-[var(--adm-surface)]'
+            : item.state === 'DONE'
+              ? 'border-l-4 border-l-emerald-700 border-[var(--adm-border)] bg-[var(--adm-surface-muted)]'
+              : 'border-[var(--adm-border)] bg-[var(--adm-surface-muted)]'
+        "
+      >
+        <div class="min-w-0">
+          <div class="flex items-start gap-1.5">
+            <span class="mt-0.5 shrink-0 text-[10px] font-black text-[var(--adm-accent-text)] tabular-nums">{{ item.stepNumber }}</span>
+            <span class="font-bold text-[var(--adm-text)]">{{ item.title }}</span>
+          </div>
+          <div class="mt-1 text-[11px] text-[var(--adm-text-muted)]">{{ item.detailLabel }}</div>
+        </div>
+        <div class="flex items-center justify-between gap-2 sm:block sm:shrink-0 sm:text-right">
+          <div class="font-extrabold text-[var(--adm-text)] tabular-nums">{{ item.amountLabel }}</div>
+          <span
+            class="inline-block rounded-full px-2 py-0.5 text-[9px] font-bold uppercase sm:mt-1"
+            :class="
+              item.state === 'DONE'
+                ? 'bg-emerald-800 text-white print:border print:border-black/35 print:bg-[#f6f5f2] print:text-[#0b0b0b]'
+                : item.state === 'ACTIVE'
+                  ? 'bg-[#c81e2b] text-white print:border print:border-black/35 print:bg-[#f6f5f2] print:text-[#0b0b0b]'
+                  : 'border border-[var(--adm-border)] bg-[var(--adm-surface)] text-[var(--adm-text-muted)]'
+            "
+          >
+            {{ item.state === 'DONE' ? 'SELESAI' : item.state === 'ACTIVE' ? 'AKTIF' : item.state === 'EXPIRED' ? 'KEDALUWARSA' : item.state === 'CANCELLED' ? 'BATAL' : 'MENUNGGU' }}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="feedbackStatus"
+      role="status"
+      class="adm-badge-emerald mt-4 flex items-center gap-2 rounded-xl border border-l-4 border-l-emerald-700 px-3.5 py-2.5 text-[12px] font-semibold"
+    >
+      <CheckCircle2 class="h-4 w-4 shrink-0" :stroke-width="2" aria-hidden="true" />
+      <span>{{ feedbackStatus }}</span>
+    </div>
+    <div
+      v-if="feedbackError"
+      role="alert"
+      class="adm-badge-crimson mt-4 rounded-xl border border-l-4 border-l-[#c81e2b] px-3.5 py-2.5 text-[12px] font-semibold"
+    >
+      {{ feedbackError }}
+    </div>
+
+    <div v-if="!isClosedOrder" class="no-print mt-4 space-y-4 border-t border-[var(--adm-border)] pt-4">
+      <form
+        v-if="invoiceSummary && invoiceSummary.approvalStatus === 'PENDING_REVIEW'"
+        novalidate
+        class="flex flex-wrap items-end gap-3"
+        @submit.prevent="handleApproveInvoice"
+      >
+        <div class="w-full sm:w-auto">
+          <label for="admin-invoice-due-date" class="mb-1 block text-[10px] font-bold tracking-[1.1px] text-[var(--adm-text-muted)] uppercase">
+            Tanggal Jatuh Tempo Invoice (Opsional)
+          </label>
+          <input
+            id="admin-invoice-due-date"
+            v-model="invoiceDueDate"
+            type="date"
+            :min="todayIso"
+            class="min-h-[44px] w-full rounded-xl border border-[var(--adm-border-strong)] bg-[var(--adm-surface-muted)] px-3 text-[13px] text-[var(--adm-text)] focus:border-[#ed3541] focus:bg-[var(--adm-surface)] focus:outline-none sm:w-[220px]"
+          />
+        </div>
+        <button
+          type="submit"
+          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[11px] font-extrabold text-white transition-colors hover:bg-[#ed3541]"
+        >
+          <FileCheck2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+          <span>Setujui Invoice &amp; Buka Brief</span>
+        </button>
+      </form>
+
+      <div v-else-if="invoiceSummary && invoiceSummary.remainingIdr > 0">
+        <button
+          type="button"
+          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--adm-pill-active-bg)] px-5 text-[11px] font-extrabold text-[var(--adm-pill-active-text)] transition-colors hover:bg-emerald-800 hover:text-white"
+          @click="handleSettleInvoice"
+        >
+          <CheckCircle2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+          <span>Tandai Invoice Lunas ({{ formatIdr(invoiceSummary.remainingIdr) }})</span>
+        </button>
+      </div>
+
+      <div v-if="canAdminCancel">
+        <button
+          v-if="!isCancelConfirmOpen"
+          type="button"
+          class="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3.5 text-[11px] font-bold text-[var(--adm-text-muted)] transition-colors hover:border-[#c81e2b] hover:text-[var(--adm-accent-text)] max-lg:min-h-[44px]"
+          @click="isCancelConfirmOpen = true"
+        >
+          <Ban class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+          <span>{{ invoiceSummary ? 'Tolak / Batalkan Pengajuan Invoice' : 'Batalkan Pesanan Belum Dibayar' }}</span>
+        </button>
+
+        <div v-else class="rounded-xl border border-[#c81e2b]/40 bg-[var(--adm-surface-muted)] p-4">
+          <label for="admin-cancel-reason" class="block text-[10px] font-bold tracking-[1.1px] text-[var(--adm-text)] uppercase">
+            Alasan Penolakan / Pembatalan (Tercatat di Log &amp; Chat Pelanggan)
+          </label>
+          <input
+            id="admin-cancel-reason"
+            v-model="cancelReason"
+            type="text"
+            maxlength="240"
+            placeholder="Contoh: Nomor PO tidak sesuai atau permintaan pembatalan dari PIC via WA"
+            class="mt-2 min-h-[44px] w-full rounded-xl border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3 text-[12px] text-[var(--adm-text)] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
+          />
+          <div class="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              class="min-h-[44px] cursor-pointer rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white hover:bg-[#ed3541]"
+              @click="handleRejectOrCancel"
+            >
+              Konfirmasi Batalkan
+            </button>
+            <button
+              type="button"
+              class="min-h-[44px] cursor-pointer rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-4 text-[11px] font-bold text-[var(--adm-text)]"
+              @click="isCancelConfirmOpen = false"
+            >
+              Kembali
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>
