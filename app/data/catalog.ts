@@ -140,6 +140,7 @@ export interface CatalogPackage {
   spec: PackageDeliverableSpec
   paymentSchemes: PaymentScheme[]
   featured?: boolean
+  isActive?: boolean
 }
 
 export const ALL_PAYMENT_SCHEMES: readonly PaymentScheme[] = ['FULL', 'DP', 'INVOICE']

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import PwaInstallGuideModal from '~/components/portal/PwaInstallGuideModal.vue'
 import EditorialScrollRail from '~/components/ui/EditorialScrollRail.vue'
 import FloatingAssistantWidget from '~/components/ui/FloatingAssistantWidget.vue'
+import { useCatalogData } from '~/composables/useCatalogData'
 
 const route = useRoute()
+const { hydrateCatalogOverrides } = useCatalogData()
 const isAdminRoute = computed(() => route.path.startsWith('/admin'))
 const showFloatingAssistant = computed(
   () =>
@@ -14,6 +16,10 @@ const showFloatingAssistant = computed(
     route.path !== '/register' &&
     route.path !== '/checkout',
 )
+
+onMounted(() => {
+  hydrateCatalogOverrides()
+})
 </script>
 
 <template>

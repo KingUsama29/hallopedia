@@ -2,10 +2,12 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   Bell,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
   ExternalLink,
+  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -18,6 +20,7 @@ import AdminMobileNavDrawer from '~/components/admin/AdminMobileNavDrawer.vue'
 import { useAdminAuth } from '~/composables/useAdminAuth'
 import { useAdminPortal } from '~/composables/useAdminPortal'
 import { useAdminPreferences } from '~/composables/useAdminPreferences'
+import { useCatalogData } from '~/composables/useCatalogData'
 
 const route = useRoute()
 const { currentAdmin, isAuthenticatedAdmin, isAdminAuthHydrated, hydrateAdminAuth, logoutAdmin } = useAdminAuth()
@@ -35,6 +38,7 @@ const {
   toggleAdminTheme,
   toggleSidebarCollapsed,
 } = useAdminPreferences()
+const { hydrateCatalogOverrides } = useCatalogData()
 
 const isMobileNavOpen = ref(false)
 let syncTimer: ReturnType<typeof setInterval> | null = null
@@ -71,12 +75,32 @@ const adminNavItems = computed(() => [
     badge: totalInboxAttentionCount.value,
     isActive: route.path.startsWith('/admin/conversations'),
   },
+  {
+    number: '04',
+    label: 'Jadwal',
+    fullLabel: 'Agenda Jadwal WITA',
+    to: '/admin/schedules',
+    icon: CalendarDays,
+    badge: globalAnalytics.value.needsScheduleCount,
+    isActive: route.path.startsWith('/admin/schedules'),
+  },
+  {
+    number: '05',
+    label: 'Katalog',
+    fullLabel: 'Kelola Katalog',
+    to: '/admin/catalog',
+    icon: Layers,
+    badge: 0,
+    isActive: route.path.startsWith('/admin/catalog'),
+  },
 ])
 
 const activeSectionTitle = computed(() => {
   if (route.path.startsWith('/admin/orders/')) return 'Detail & Eksekusi Pesanan'
   if (route.path.startsWith('/admin/orders')) return 'Manajemen Pesanan'
   if (route.path.startsWith('/admin/conversations')) return 'Inbox Live Chat & Katalog'
+  if (route.path.startsWith('/admin/schedules')) return 'Agenda Jadwal WITA'
+  if (route.path.startsWith('/admin/catalog')) return 'Kelola Katalog & Tarif'
   return 'Ringkasan Operasional'
 })
 
@@ -91,6 +115,7 @@ const adminInitials = computed(() => {
 
 onMounted(async () => {
   hydrateAdminPreferences()
+  hydrateCatalogOverrides()
   hydrateAdminAuth()
   hydrateAdminOrders(true)
   syncExpiredOrders()
