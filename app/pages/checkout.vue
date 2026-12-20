@@ -14,7 +14,7 @@ import { getLocalTodayIsoDate, resolveCheckoutPricing, type OrderRecord, type Pa
 
 definePageMeta({ middleware: 'auth' })
 
-const { accounts, packages } = useCatalogData()
+const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { orderDraft, recreateNotice, clearRecreateNotice, hydrateOrderDraft } = useOrderDraft()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
 const { hydrateOrders, previewDraftCheckoutOrder, commitPendingOrderWithPayment, submitCheckoutOrder } = useOrderPortal()
@@ -67,6 +67,7 @@ watch(
 )
 
 onMounted(async () => {
+  hydrateCatalogOverrides()
   hydrateAuth()
   hydrateOrders()
   hydrateOrderDraft(accounts.value, packages.value)

@@ -15,7 +15,7 @@ import { ORDER_PAYMENT_EXPIRY_HOURS, ORDER_STATUS_LABELS, formatRemainingPayment
 definePageMeta({ middleware: 'auth' })
 
 const route = useRoute()
-const { accounts, packages } = useCatalogData()
+const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
 const { isOrdersHydrated, hydrateOrders, syncExpiredOrders, getCustomerOrderById, finalizePaymentPreview, recreateDraftFromOrder } = useOrderPortal()
 
@@ -78,6 +78,7 @@ onBeforeUnmount(() => {
 
 async function handleRecreateExpiredOrder() {
   if (!order.value) return
+  hydrateCatalogOverrides()
   recreateError.value = ''
   const res = recreateDraftFromOrder(order.value.id, accounts.value, packages.value)
   if (!res.ok) {

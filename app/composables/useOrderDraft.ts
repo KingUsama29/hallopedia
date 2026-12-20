@@ -1,6 +1,5 @@
+import { useCatalogData } from '~/composables/useCatalogData'
 import {
-  CATALOG_PACKAGES,
-  MEDIA_ACCOUNTS,
   isValidOrderNotaDraft,
   normalizeNotaDraft,
   type CatalogPackage,
@@ -29,6 +28,13 @@ export function useOrderDraft() {
     () => null,
   )
 
+  const {
+    accounts: catalogAccounts,
+    packages: catalogPackages,
+    isCatalogOverridesHydrated,
+    hydrateCatalogOverrides,
+  } = useCatalogData()
+
   function setRecreateNotice(notice: DraftRecreateNotice | null) {
     recreateNotice.value = notice
   }
@@ -38,21 +44,25 @@ export function useOrderDraft() {
   }
 
   function hydrateOrderDraft(
-    activeAccounts: readonly MediaAccount[] = MEDIA_ACCOUNTS,
-    activePackages: readonly CatalogPackage[] = CATALOG_PACKAGES,
+    activeAccounts?: readonly MediaAccount[],
+    activePackages?: readonly CatalogPackage[],
   ) {
     if (!import.meta.client) return
+    const wasHydrated = isCatalogOverridesHydrated.value
+    hydrateCatalogOverrides()
+    const effectiveAccounts = !wasHydrated || !activeAccounts ? catalogAccounts.value : activeAccounts
+    const effectivePackages = !wasHydrated || !activePackages ? catalogPackages.value : activePackages
     try {
       window.sessionStorage.removeItem(LEGACY_STORAGE_KEY)
       const raw = window.sessionStorage.getItem(STORAGE_KEY)
       if (!raw) return
       const parsed: unknown = JSON.parse(raw)
-      if (!isValidOrderNotaDraft(parsed, activeAccounts, activePackages)) {
+      if (!isValidOrderNotaDraft(parsed, effectiveAccounts, effectivePackages)) {
         window.sessionStorage.removeItem(STORAGE_KEY)
         orderDraft.value = null
         return
       }
-      orderDraft.value = normalizeNotaDraft(parsed, activeAccounts, activePackages)
+      orderDraft.value = normalizeNotaDraft(parsed, effectiveAccounts, effectivePackages)
     } catch {
       window.sessionStorage.removeItem(STORAGE_KEY)
       orderDraft.value = null
@@ -61,8 +71,8 @@ export function useOrderDraft() {
 
   function saveOrderDraft(
     draft: Pick<OrderNotaDraft, 'items' | 'paymentScheme'>,
-    activeAccounts: readonly MediaAccount[] = MEDIA_ACCOUNTS,
-    activePackages: readonly CatalogPackage[] = CATALOG_PACKAGES,
+    activeAccounts: readonly MediaAccount[] = catalogAccounts.value,
+    activePackages: readonly CatalogPackage[] = catalogPackages.value,
   ) {
     const normalized = normalizeNotaDraft(draft, activeAccounts, activePackages)
     if (normalized.items.length === 0 || normalized.totalPriceIdr <= 0) {

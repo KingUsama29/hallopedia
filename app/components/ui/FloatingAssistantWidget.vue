@@ -34,7 +34,7 @@ const aiTabButtonRef = ref<HTMLButtonElement | null>(null)
 const adminTabButtonRef = ref<HTMLButtonElement | null>(null)
 const messageListRef = ref<HTMLElement | null>(null)
 
-const { accounts, packages } = useCatalogData()
+const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { hydrateOrderDraft } = useOrderDraft()
 
 function scrollMessagesToBottom() {
@@ -112,6 +112,7 @@ function handleEscapeKey(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  hydrateCatalogOverrides()
   hydrateOrderDraft(accounts.value, packages.value)
   hydrateAdminInquiries()
   window.addEventListener('keydown', handleEscapeKey)

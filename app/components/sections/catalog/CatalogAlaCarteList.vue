@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   formatCompactIdr,
   formatIdr,
@@ -23,6 +23,15 @@ const emit = defineEmits<{
 }>()
 
 const activeRegion = ref<string>('ALL')
+
+watch(
+  () => props.regionGroups,
+  (groups) => {
+    if (activeRegion.value !== 'ALL' && !groups.some((g) => g.code === activeRegion.value)) {
+      activeRegion.value = 'ALL'
+    }
+  },
+)
 
 const visibleAccounts = computed(() => {
   if (activeRegion.value === 'ALL') return props.accounts

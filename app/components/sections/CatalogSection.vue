@@ -21,7 +21,7 @@ const pickerState = ref<{ isOpen: boolean; pkg: CatalogPackage | null; initialId
   isOpen: false, pkg: null, initialIds: [], initialStyle: 'SEPARATE', editingItemId: null, replaceItemIds: [],
 })
 
-const { catalogState, accounts: allAccounts, sellableAccounts, packages: activePackages, sellableRegionGroups, loadCatalog } = useCatalogData()
+const { catalogState, accounts: allAccounts, sellableAccounts, packages: activePackages, sellableRegionGroups, hydrateCatalogOverrides, loadCatalog } = useCatalogData()
 const composer = useNotaComposer({ accounts: allAccounts, packages: activePackages })
 const { openWidget } = useAssistantWidget()
 const route = useRoute()
@@ -141,6 +141,7 @@ watch([activeTab, () => catalogState.value.status], async () => {
 })
 
 onMounted(() => {
+  hydrateCatalogOverrides()
   composer.hydrateOrderDraft(allAccounts.value, activePackages.value)
   const section = catalogSection.value
   if (route.query.editDraft === '1' && composer.orderDraft.value) {
@@ -304,9 +305,10 @@ onBeforeUnmount(() => {
               <h3 class="m-0 text-[13px] font-extrabold tracking-[1.6px] uppercase">PAKET HEMAT ALL IN — FEED ATAU REELS</h3>
               <span class="text-[11px] text-[#525252]">Bebas pilih akun · Collab atau Post Sendiri</span>
             </div>
-            <div class="grid gap-7 md:grid-cols-2 xl:grid-cols-3">
+            <div v-if="allInFeedPackages.length" class="grid gap-7 md:grid-cols-2 xl:grid-cols-3">
               <CatalogPackageCard v-for="pkg in allInFeedPackages" :key="pkg.id" :pkg="pkg" :accounts="allAccounts" @select="handlePackageSelect" />
             </div>
+            <p v-else class="m-0 border border-dashed border-black/20 bg-white p-6 text-[13px] text-[#525252]">Paket All In Feed / Reels sedang tidak tersedia. Silakan pilih Tarif Satuan atau hubungi Admin.</p>
           </div>
 
           <div>
@@ -314,9 +316,10 @@ onBeforeUnmount(() => {
               <h3 class="m-0 text-[13px] font-extrabold tracking-[1.6px] uppercase">PAKET HEMAT ALL IN — INSTASTORY</h3>
               <span class="text-[11px] text-[#525252]">1x Posting Instastory 24 jam · Bebas pilih akun</span>
             </div>
-            <div class="grid gap-7 md:grid-cols-2">
+            <div v-if="allInStoryPackages.length" class="grid gap-7 md:grid-cols-2">
               <CatalogPackageCard v-for="pkg in allInStoryPackages" :key="pkg.id" :pkg="pkg" :accounts="allAccounts" @select="handlePackageSelect" />
             </div>
+            <p v-else class="m-0 border border-dashed border-black/20 bg-white p-6 text-[13px] text-[#525252]">Paket All In Instastory sedang tidak tersedia. Silakan pilih Tarif Satuan atau hubungi Admin.</p>
           </div>
         </div>
 
@@ -339,7 +342,7 @@ onBeforeUnmount(() => {
             <h3 class="m-0 text-[13px] font-extrabold tracking-[1.6px] uppercase">KUNJUNGAN PRODUKSI VIDEO WITH TALENT / MODEL</h3>
             <span class="text-[11px] text-[#525252]">Produksi lapangan + distribusi 5 akun utama &amp; mirroring TikTok</span>
           </div>
-          <div class="grid gap-7" :class="visitPackages.length > 1 ? 'md:grid-cols-2' : 'max-w-[780px]'">
+          <div v-if="visitPackages.length" class="grid gap-7" :class="visitPackages.length > 1 ? 'md:grid-cols-2' : 'max-w-[780px]'">
             <CatalogPackageCard
               v-for="pkg in visitPackages"
               :key="pkg.id"
@@ -349,6 +352,7 @@ onBeforeUnmount(() => {
               @select="handlePackageSelect"
             />
           </div>
+          <p v-else class="m-0 border border-dashed border-black/20 bg-white p-6 text-[13px] text-[#525252]">Paket Visit + Talent sedang diperbarui. Silakan konsultasi jadwal produksi melalui tombol Tanya AI / Admin.</p>
         </div>
       </Transition>
     </div>

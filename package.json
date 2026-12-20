@@ -11,7 +11,8 @@
     "test:catalog": "node scripts/verify-catalog-pricing.mjs",
     "test:portal": "node scripts/verify-user-portal.mjs",
     "test:admin": "node scripts/verify-admin-portal.mjs",
-    "test:all": "node scripts/verify-catalog-pricing.mjs && node scripts/verify-user-portal.mjs && node scripts/verify-admin-portal.mjs",
+    "test:admin2": "node scripts/verify-admin-02d2.mjs",
+    "test:all": "node scripts/verify-catalog-pricing.mjs && node scripts/verify-user-portal.mjs && node scripts/verify-admin-portal.mjs && node scripts/verify-admin-02d2.mjs",
     "typecheck": "nuxt typecheck"
   },
   "dependencies": {

@@ -74,9 +74,11 @@ function handleDateInput(event: Event) {
   <div class="space-y-3">
     <div class="grid gap-4 sm:grid-cols-2">
       <div>
-        <label :for="dateId" class="mb-1.5 block text-[10px] font-bold tracking-[1.3px] text-[var(--adm-text-muted,#525252)] uppercase">
-          {{ dateLabel }}<span v-if="required" class="whitespace-nowrap">&nbsp;*</span>
-        </label>
+        <div class="mb-1.5 flex min-h-[28px] items-center">
+          <label :for="dateId" class="block text-[10px] font-bold tracking-[1.3px] text-[var(--adm-text-muted,#525252)] uppercase">
+            {{ dateLabel }}<span v-if="required" class="whitespace-nowrap">&nbsp;*</span>
+          </label>
+        </div>
         <input
           :id="dateId"
           :value="date"
