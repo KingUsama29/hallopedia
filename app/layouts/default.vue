@@ -5,8 +5,10 @@ import EditorialScrollRail from '~/components/ui/EditorialScrollRail.vue'
 import FloatingAssistantWidget from '~/components/ui/FloatingAssistantWidget.vue'
 
 const route = useRoute()
+const isAdminRoute = computed(() => route.path.startsWith('/admin'))
 const showFloatingAssistant = computed(
   () =>
+    !isAdminRoute.value &&
     !route.path.startsWith('/dashboard') &&
     route.path !== '/login' &&
     route.path !== '/register' &&
@@ -19,8 +21,8 @@ const showFloatingAssistant = computed(
     <main id="main-content">
       <slot />
     </main>
-    <EditorialScrollRail />
+    <EditorialScrollRail v-if="!isAdminRoute" />
     <FloatingAssistantWidget v-if="showFloatingAssistant" />
-    <PwaInstallGuideModal />
+    <PwaInstallGuideModal v-if="!isAdminRoute" />
   </div>
 </template>
