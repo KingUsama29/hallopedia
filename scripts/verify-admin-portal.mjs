@@ -441,8 +441,13 @@ test('Architecture guardrails: zero localStorage/v-html in Admin Vue files & zer
   }
 
   const adminLayout = readFileSync(resolve(rootDir, 'app/layouts/admin.vue'), 'utf8')
-  assert.equal(adminLayout.includes('/admin/schedules'), false, 'Dead link /admin/schedules found in 02D.1')
-  assert.equal(adminLayout.includes('/admin/catalog'), false, 'Dead link /admin/catalog found in 02D.1')
+  assert.equal(adminLayout.includes('/admin/schedules'), true, 'Active route /admin/schedules must be wired in admin layout (02D.2)')
+  assert.equal(adminLayout.includes('/admin/catalog'), true, 'Active route /admin/catalog must be wired in admin layout (02D.2)')
+
+  const schedulesPage = readFileSync(resolve(rootDir, 'app/pages/admin/schedules.vue'), 'utf8')
+  const catalogPage = readFileSync(resolve(rootDir, 'app/pages/admin/catalog.vue'), 'utf8')
+  assert.equal(schedulesPage.includes("middleware: 'admin-auth'"), true, '/admin/schedules must guard via admin-auth middleware')
+  assert.equal(catalogPage.includes("middleware: 'admin-auth'"), true, '/admin/catalog must guard via admin-auth middleware')
 
   const nuxtConfig = readFileSync(resolve(rootDir, 'nuxt.config.ts'), 'utf8')
   assert.equal(
@@ -462,7 +467,7 @@ test('Architecture guardrails: zero localStorage/v-html in Admin Vue files & zer
   const schedulePanelVue = readFileSync(
     resolve(rootDir, 'app/components/admin/AdminOrderSchedulePanel.vue'),
     'utf8',
-  )
+  ).replace(/\r\n/g, '\n')
   assert.equal(
     schedulePanelVue.includes('v-else-if="isAwaitingPaymentOrApproval"\n      class="no-print'),
     true,
