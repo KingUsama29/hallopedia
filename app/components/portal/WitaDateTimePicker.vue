@@ -30,9 +30,10 @@ const emit = defineEmits<{
   'update:timeWita': [value: string]
 }>()
 
-const formattedSchedulePreview = computed(() =>
-  formatIndonesianFullDateTime(props.date, props.timeWita),
-)
+const formattedSchedulePreview = computed(() => {
+  if (props.date && props.minDate && props.date < props.minDate) return null
+  return formatIndonesianFullDateTime(props.date, props.timeWita)
+})
 
 function addOneDayIso(baseIso: string): string {
   const [y, m, d] = baseIso.split('-').map(Number)
@@ -73,8 +74,8 @@ function handleDateInput(event: Event) {
   <div class="space-y-3">
     <div class="grid gap-4 sm:grid-cols-2">
       <div>
-        <label :for="dateId" class="mb-1.5 block text-[10px] font-bold tracking-[1.3px] text-[#525252] uppercase">
-          {{ dateLabel }}<span v-if="required"> *</span>
+        <label :for="dateId" class="mb-1.5 block text-[10px] font-bold tracking-[1.3px] text-[var(--adm-text-muted,#525252)] uppercase">
+          {{ dateLabel }}<span v-if="required" class="whitespace-nowrap">&nbsp;*</span>
         </label>
         <input
           :id="dateId"
@@ -82,20 +83,20 @@ function handleDateInput(event: Event) {
           type="date"
           :min="minDate"
           :required="required"
-          class="min-h-[46px] w-full border border-black/20 bg-white px-3.5 text-[13px] text-[#0b0b0b] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
+          class="min-h-[46px] w-full border border-[var(--adm-border-strong,rgba(11,11,11,0.2))] bg-[var(--adm-surface,#ffffff)] px-3.5 text-[13px] text-[var(--adm-text,#0b0b0b)] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
           @input="handleDateInput"
         />
       </div>
 
       <div>
         <div class="mb-1.5 flex items-center justify-between gap-2">
-          <label :for="timeId" class="block text-[10px] font-bold tracking-[1.3px] text-[#525252] uppercase">
-            {{ timeLabel }}<span v-if="required"> *</span>
+          <label :for="timeId" class="block text-[10px] font-bold tracking-[1.3px] text-[var(--adm-text-muted,#525252)] uppercase">
+            {{ timeLabel }}<span v-if="required" class="whitespace-nowrap">&nbsp;*</span>
           </label>
           <button
             v-if="timeWita"
             type="button"
-            class="min-h-[28px] cursor-pointer border-0 bg-transparent px-1.5 py-0 text-[10px] font-bold tracking-[1px] text-[#ed3541] uppercase underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px] max-lg:px-2"
+            class="min-h-[28px] cursor-pointer whitespace-nowrap border-0 bg-transparent px-1.5 py-0 text-[10px] font-bold tracking-[1px] text-[var(--adm-accent-text,#b81d28)] uppercase underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px] max-lg:px-2"
             @click="emit('update:timeWita', '')"
           >
             RESET JAM
@@ -106,7 +107,7 @@ function handleDateInput(event: Event) {
           :value="timeWita"
           type="time"
           :required="required"
-          class="min-h-[46px] w-full border border-black/20 bg-white px-3.5 text-[13px] text-[#0b0b0b] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
+          class="min-h-[46px] w-full border border-[var(--adm-border-strong,rgba(11,11,11,0.2))] bg-[var(--adm-surface,#ffffff)] px-3.5 text-[13px] text-[var(--adm-text,#0b0b0b)] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
           @input="emit('update:timeWita', ($event.target as HTMLInputElement).value)"
         />
         <div class="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Pilih cepat slot jam WITA">
@@ -116,14 +117,14 @@ function handleDateInput(event: Event) {
             type="button"
             :disabled="isSlotDisabled(slot)"
             class="min-h-[34px] cursor-pointer border px-2.5 py-1 text-[10px] font-bold tracking-[0.8px] tabular-nums transition-colors disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
-            :class="timeWita === slot ? 'border-[#ed3541] bg-[#0b0b0b] text-white' : 'border-black/20 bg-[#f6f5f2] text-[#0b0b0b] hover:border-[#0b0b0b]'"
+            :class="timeWita === slot ? 'border-[#ed3541] bg-[var(--adm-pill-active-bg,#0b0b0b)] text-[var(--adm-pill-active-text,#ffffff)]' : 'border-[var(--adm-border-strong,rgba(11,11,11,0.2))] bg-[var(--adm-surface,#f6f5f2)] text-[var(--adm-text,#0b0b0b)] hover:border-[var(--adm-text,#0b0b0b)]'"
             :aria-pressed="timeWita === slot"
             @click="selectQuickTimeSlot(slot)"
           >
             {{ slot }} WITA
           </button>
         </div>
-        <p v-if="hasDisabledTodaySlot" class="mt-1.5 mb-0 text-[10px] text-[#525252]">
+        <p v-if="hasDisabledTodaySlot" class="mt-1.5 mb-0 text-[10px] text-[var(--adm-text-muted,#525252)]">
           Slot jam hari ini yang sudah lewat dinonaktifkan; pilih tanggal besok untuk jam tersebut.
         </p>
       </div>
@@ -131,12 +132,12 @@ function handleDateInput(event: Event) {
 
     <div
       v-if="formattedSchedulePreview"
-      class="border-l-2 border-[#ed3541] bg-[#f6f5f2] px-3.5 py-2.5 text-[12px] leading-[1.5]"
+      class="border-l-2 border-[#ed3541] bg-[var(--adm-surface,#f6f5f2)] px-3.5 py-2.5 text-[12px] leading-[1.5]"
     >
-      <div class="text-[9px] font-bold tracking-[1.4px] text-[#525252] uppercase">
+      <div class="text-[9px] font-bold tracking-[1.4px] text-[var(--adm-text-muted,#525252)] uppercase">
         {{ previewLabel }}
       </div>
-      <div class="mt-0.5 font-extrabold text-[#0b0b0b]">
+      <div class="mt-0.5 font-extrabold text-[var(--adm-text,#0b0b0b)]">
         {{ formattedSchedulePreview }}
       </div>
     </div>

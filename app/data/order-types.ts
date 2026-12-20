@@ -60,6 +60,7 @@ export type OrderPaymentSummary =
       companyName: string
       poNumber: string
       approvalStatus: 'PENDING_REVIEW' | 'APPROVED' | 'SETTLED'
+      invoiceDueAt?: string | null
       paidIdr: number
       remainingIdr: number
       paidAt: string | null

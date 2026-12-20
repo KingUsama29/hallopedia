@@ -60,6 +60,41 @@ onMounted(focusAdminInputIfRequested)
       {{ draftSummaryLabel }}
     </div>
 
+    <div v-if="adminInquiries.length > 0" class="mb-4 border-b border-[#292929] pb-3.5">
+      <div class="mb-2 text-[10px] font-bold tracking-[1.4px] text-[#a3a3a3] uppercase">
+        RIWAYAT &amp; BALASAN ADMIN ({{ adminInquiries.length }})
+      </div>
+      <div class="space-y-2">
+        <div
+          v-for="item in adminInquiries"
+          :key="item.id"
+          class="border border-[#292929] bg-[#141414] p-3 text-[12px]"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] uppercase">
+            <span
+              class="inline-flex items-center gap-1.5 font-bold"
+              :class="item.status === 'RESOLVED' ? 'text-emerald-400' : 'text-[#ed3541]'"
+            >
+              <span
+                class="h-[6px] w-[6px] rounded-full"
+                :class="item.status === 'RESOLVED' ? 'bg-emerald-400' : 'bg-[#ed3541]'"
+                aria-hidden="true"
+              ></span>
+              {{ item.status === 'RESOLVED' ? 'DITANGGAPI ADMIN' : 'MENUNGGU BALASAN ADMIN' }}
+            </span>
+            <span class="text-[#a3a3a3]">{{ item.resolvedAtLabel || item.createdAtLabel }}</span>
+          </div>
+          <p class="mt-1.5 mb-0 leading-[1.5] text-white">{{ item.message }}</p>
+          <p
+            v-if="item.adminReply"
+            class="mt-2 mb-0 border-l-2 border-emerald-500 bg-[#0b0b0b] px-2.5 py-2 text-[11px] leading-[1.5] text-[#e5e5e5]"
+          >
+            <strong class="text-emerald-400">Admin:</strong> {{ item.adminReply }}
+          </p>
+        </div>
+      </div>
+    </div>
+
     <form class="space-y-2.5" @submit.prevent="submitAdminInquiry">
       <div>
         <label for="floating-admin-contact" class="mb-1 block text-[10px] font-bold tracking-[1.2px] text-[#a3a3a3] uppercase">
@@ -96,28 +131,6 @@ onMounted(focusAdminInputIfRequested)
         KIRIM KE ADMIN &amp; TUNGGU BALASAN
       </button>
     </form>
-
-    <div v-if="adminInquiries.length > 0" class="mt-4 border-t border-[#292929] pt-3">
-      <div class="mb-2 text-[10px] font-bold tracking-[1.4px] text-[#a3a3a3] uppercase">
-        PERTANYAAN TERKIRIM ({{ adminInquiries.length }})
-      </div>
-      <div class="space-y-2">
-        <div
-          v-for="item in adminInquiries"
-          :key="item.id"
-          class="border border-[#292929] bg-[#141414] p-3 text-[12px]"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] uppercase">
-            <span class="inline-flex items-center gap-1.5 font-bold text-[#ed3541]">
-              <span class="h-[6px] w-[6px] rounded-full bg-[#ed3541]" aria-hidden="true"></span>
-              MENUNGGU BALASAN ADMIN
-            </span>
-            <span class="text-[#a3a3a3]">{{ item.createdAtLabel }}</span>
-          </div>
-          <p class="mt-1.5 mb-0 leading-[1.5] text-white">{{ item.message }}</p>
-        </div>
-      </div>
-    </div>
   </div>
 </template>
 
