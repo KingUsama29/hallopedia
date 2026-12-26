@@ -1,0 +1,78 @@
+import cookieParser from 'cookie-parser'
+import cors from 'cors'
+import express, { type Express, type Request, type Router } from 'express'
+import helmet from 'helmet'
+import type { Logger } from 'pino'
+import type { AppEnv } from './config/env.js'
+import { createLogger } from './config/logger.js'
+import { createCsrfOriginGuard } from './middlewares/csrfOrigin.middleware.js'
+import { createErrorHandler, notFoundHandler } from './middlewares/errorHandler.middleware.js'
+import { createDefaultRateLimiters } from './middlewares/rateLimit.middleware.js'
+import { requestIdMiddleware } from './middlewares/requestId.middleware.js'
+import { createApiRouter } from './routes/index.js'
+
+export interface CreateAppOptions {
+  logger?: Logger
+  rateLimitOverrides?: {
+    generalLimit?: number
+    authLimit?: number
+    webhookLimit?: number
+  }
+  mountExtraApiRoutes?: (router: Router) => void
+}
+
+const WEBHOOK_RAW_BODY_PATH = '/api/payments/midtrans/notifications'
+
+export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
+  const app = express()
+  const logger = options?.logger ?? createLogger(env)
+  const rateLimiters = createDefaultRateLimiters(options?.rateLimitOverrides)
+
+  app.disable('x-powered-by')
+  if (env.TRUST_PROXY) {
+    app.set('trust proxy', 1)
+  }
+
+  app.use(requestIdMiddleware)
+  app.use(helmet())
+  app.use(
+    cors({
+      origin: (requestOrigin, callback) => {
+        if (!requestOrigin) {
+          callback(null, false)
+          return
+        }
+        callback(null, requestOrigin === env.FRONTEND_ORIGIN ? env.FRONTEND_ORIGIN : false)
+      },
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    }),
+  )
+  app.use(cookieParser())
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        const expressReq = req as Request
+        const cleanPath = expressReq.originalUrl.split('?')[0]
+        if (cleanPath === WEBHOOK_RAW_BODY_PATH) {
+          expressReq.rawBody = Buffer.from(buf)
+        }
+      },
+    }),
+  )
+  app.use(createCsrfOriginGuard(env.FRONTEND_ORIGIN))
+
+  const apiRouter = createApiRouter()
+  if (options?.mountExtraApiRoutes) {
+    options.mountExtraApiRoutes(apiRouter)
+  }
+
+  app.use('/api', rateLimiters.generalApi, apiRouter)
+  app.use(notFoundHandler)
+  app.use(createErrorHandler(logger))
+
+  return app
+}
+
