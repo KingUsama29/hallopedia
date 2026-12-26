@@ -51,6 +51,13 @@ function test(name, fn) {
 
 console.log('Running Hallopedia Admin 02D.2 verification (Schedules WITA & Dynamic Catalog)...')
 
+function futureIsoDate(daysAhead) {
+  const target = new Date(Date.now() + daysAhead * 86_400_000)
+  return new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate(), 12))
+    .toISOString()
+    .slice(0, 10)
+}
+
 function makeDirectOrder(orderCode, accountIds, dateIso, timeWita, status = 'SCHEDULED') {
   const draft = normalizeNotaDraft(
     {
@@ -186,7 +193,7 @@ function makeVisitOrder(orderCode, dateIso, timeWita) {
 test('buildAdminScheduleEntries excludes CANCELLED, EXPIRED, PENDING_PAYMENT, and WAITING_INVOICE_APPROVAL', () => {
   const seeded = buildPreviewSeedOrders(MEDIA_ACCOUNTS, CATALOG_PACKAGES)
   // seeded[0] = BRIEF_SUBMITTED (included), seeded[1] = WAITING_INVOICE_APPROVAL (excluded)
-  const pendingOrder = makeDirectOrder('HLP-2026-P01', ['hallosamarinda'], '2026-12-22', '10:00', 'PENDING_PAYMENT')
+  const pendingOrder = makeDirectOrder('HLP-2026-P01', ['hallosamarinda'], futureIsoDate(12), '10:00', 'PENDING_PAYMENT')
   const expiredOrder = applyPaymentExpiryIfDue(pendingOrder, Date.now(), { force: true })
   const cancelRes = applyOrderCancellation(pendingOrder, 'Batal uji', 'ADMIN')
   assert.equal(cancelRes.ok, true)
@@ -204,12 +211,13 @@ test('buildAdminScheduleEntries excludes CANCELLED, EXPIRED, PENDING_PAYMENT, an
 })
 
 test('attachScheduleConflicts detects VISIT_TIME_CLASH & ACCOUNT_SLOT_CLASH and ignores PUBLISHED orders', () => {
-  const visitA = makeVisitOrder('HLP-2026-V01', '2026-12-24', '14:00')
-  const visitB = makeVisitOrder('HLP-2026-V02', '2026-12-24', '14:00')
-  const directA = makeDirectOrder('HLP-2026-D01', ['hallosamarinda', 'samarindaku'], '2026-12-24', '19:00', 'SCHEDULED')
-  const directB = makeDirectOrder('HLP-2026-D02', ['hallosamarinda'], '2026-12-24', '19:00', 'SCHEDULED')
-  const directPublished = makeDirectOrder('HLP-2026-D03', ['hallosamarinda'], '2026-12-24', '19:00', 'PUBLISHED')
-  const directDifferentSlot = makeDirectOrder('HLP-2026-D04', ['hallosamarinda'], '2026-12-24', '20:00', 'SCHEDULED')
+  const clashDate = futureIsoDate(14)
+  const visitA = makeVisitOrder('HLP-2026-V01', clashDate, '14:00')
+  const visitB = makeVisitOrder('HLP-2026-V02', clashDate, '14:00')
+  const directA = makeDirectOrder('HLP-2026-D01', ['hallosamarinda', 'samarindaku'], clashDate, '19:00', 'SCHEDULED')
+  const directB = makeDirectOrder('HLP-2026-D02', ['hallosamarinda'], clashDate, '19:00', 'SCHEDULED')
+  const directPublished = makeDirectOrder('HLP-2026-D03', ['hallosamarinda'], clashDate, '19:00', 'PUBLISHED')
+  const directDifferentSlot = makeDirectOrder('HLP-2026-D04', ['hallosamarinda'], clashDate, '20:00', 'SCHEDULED')
 
   const entries = buildAdminScheduleEntries([
     visitA,
@@ -244,10 +252,15 @@ test('attachScheduleConflicts detects VISIT_TIME_CLASH & ACCOUNT_SLOT_CLASH and 
 })
 
 test('computeScheduleKpis, filterAdminScheduleEntries, groupScheduleEntriesByDate & buildWitaMonthCalendar are accurate', () => {
-  const nowMs = Date.parse('2026-12-24T03:00:00.000Z') // 2026-12-24 11:00 WITA
-  const todayDirect = makeDirectOrder('HLP-2026-T01', ['hallosamarinda'], '2026-12-24', '15:00', 'SCHEDULED')
-  const tomorrowVisit = makeVisitOrder('HLP-2026-T02', '2026-12-25', '10:00')
-  const pubOrder = makeDirectOrder('HLP-2026-T03', ['kaltimku'], '2026-12-24', '09:00', 'PUBLISHED')
+  // Use a deterministic reference date 20 days ahead so it never collides with buildPreviewSeedOrders (+3 days)
+  const testTodayIso = futureIsoDate(20)
+  const testTomorrowIso = futureIsoDate(21)
+  const nowMs = Date.parse(`${testTodayIso}T03:00:00.000Z`) // 11:00 WITA on testTodayIso
+  const [calYear, calMonth] = testTodayIso.split('-').map(Number)
+
+  const todayDirect = makeDirectOrder('HLP-2026-T01', ['hallosamarinda'], testTodayIso, '15:00', 'SCHEDULED')
+  const tomorrowVisit = makeVisitOrder('HLP-2026-T02', testTomorrowIso, '10:00')
+  const pubOrder = makeDirectOrder('HLP-2026-T03', ['kaltimku'], testTodayIso, '09:00', 'PUBLISHED')
   const seeded = buildPreviewSeedOrders(MEDIA_ACCOUNTS, CATALOG_PACKAGES)
 
   const entries = buildAdminScheduleEntries([todayDirect, tomorrowVisit, pubOrder, seeded[0]])
@@ -278,14 +291,14 @@ test('computeScheduleKpis, filterAdminScheduleEntries, groupScheduleEntriesByDat
   assert.ok(grouped.datedGroups.some((g) => g.isToday && g.headingLabel.startsWith('Hari Ini')))
   assert.ok(grouped.datedGroups.some((g) => g.isTomorrow && g.headingLabel.startsWith('Besok')))
 
-  const calendarCells = buildWitaMonthCalendar(2026, 11, entries, nowMs)
+  const calendarCells = buildWitaMonthCalendar(calYear, calMonth - 1, entries, nowMs)
   assert.equal(calendarCells.length, 42, 'Monthly WITA calendar must render exact 6x7=42 day cells')
   const uniqueDates = new Set(calendarCells.map((c) => c.dateIso))
   assert.equal(uniqueDates.size, 42, 'All 42 calendar cells must represent distinct ISO dates')
-  const dec24Cell = calendarCells.find((c) => c.dateIso === '2026-12-24')
-  assert.equal(dec24Cell?.isToday, true)
-  assert.equal(dec24Cell?.directCount, 1)
-  assert.equal(dec24Cell?.publishedCount, 1)
+  const todayCell = calendarCells.find((c) => c.dateIso === testTodayIso)
+  assert.equal(todayCell?.isToday, true)
+  assert.equal(todayCell?.directCount, 1)
+  assert.equal(todayCell?.publishedCount, 1)
 })
 
 test('Activating @hallopedia.id lifts sellable accounts 15 -> 16 and integrates cleanly with Nota & Smart Savings', () => {
@@ -561,7 +574,7 @@ test('PICK_N_BUNDLE rejects non-sellable & format-incompatible accounts; Storefr
 })
 
 test('Issued OrderRecord stays immutable after Admin tariff edit, while Recreate Nota uses updated price', () => {
-  const originalOrder = makeDirectOrder('HLP-2026-IMM', ['hallosamarinda'], '2026-12-28', '19:00', 'PENDING_PAYMENT')
+  const originalOrder = makeDirectOrder('HLP-2026-IMM', ['hallosamarinda'], futureIsoDate(18), '19:00', 'PENDING_PAYMENT')
   assert.equal(originalOrder.paymentSummary.totalIdr, 500_000)
   const expiredOrder = applyPaymentExpiryIfDue(originalOrder, Date.now(), { force: true })
   assert.equal(expiredOrder.status, 'EXPIRED')
