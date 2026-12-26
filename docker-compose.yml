@@ -1,0 +1,45 @@
+name: hallopedia
+
+services:
+  postgres-dev:
+    image: postgres:17-alpine
+    container_name: hallopedia-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hallopedia
+      POSTGRES_PASSWORD: hallopedia_dev_local
+      POSTGRES_DB: hallopedia_dev
+      TZ: Asia/Makassar
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - hallopedia_pg_dev_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hallopedia -d hallopedia_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  postgres-test:
+    image: postgres:17-alpine
+    container_name: hallopedia-postgres-test
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hallopedia
+      POSTGRES_PASSWORD: hallopedia_test_local
+      POSTGRES_DB: hallopedia_test
+      TZ: Asia/Makassar
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - hallopedia_pg_test_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hallopedia -d hallopedia_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  hallopedia_pg_dev_data:
+  hallopedia_pg_test_data:
+

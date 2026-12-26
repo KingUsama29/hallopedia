@@ -1,6 +1,20 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   modules: ['@nuxtjs/tailwindcss'],
+  runtimeConfig: {
+    public: {
+      apiBase: process.env.NUXT_PUBLIC_API_BASE || '/api',
+    },
+  },
+  nitro: {
+    devProxy: {
+      '/api': {
+        target: process.env.NUXT_API_PROXY_TARGET || 'http://localhost:4000/api',
+        changeOrigin: true,
+        cookieDomainRewrite: '',
+      },
+    },
+  },
   css: ['~/assets/css/main.css', '~/assets/css/admin-theme.css'],
   tailwindcss: {
     config: {
