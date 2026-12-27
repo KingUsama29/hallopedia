@@ -39,6 +39,7 @@ const form = reactive({
   isActive: true,
 })
 const errorMessage = ref('')
+const isSubmitting = ref(false)
 
 const isVisitFormat = computed(() => form.contentFormat === 'VISIT_BUNDLE')
 const eligibleAccountChoices = computed(() =>
@@ -120,30 +121,36 @@ const toggleScheme = (scheme: PaymentScheme) => {
     : [...form.paymentSchemes, scheme]
 }
 
-function handleSubmit() {
+async function handleSubmit() {
+  if (isSubmitting.value) return
   errorMessage.value = ''
-  const res = saveManagedPackage(
-    {
-      sku: form.sku,
-      badgeLabel: form.badgeLabel,
-      name: form.name,
-      tagline: form.tagline,
-      contentFormat: form.contentFormat,
-      priceIdr: previewPrice.value,
-      priceNote: form.priceNote,
-      requiredAccountCount: isVisitFormat.value ? form.includedAccountIds.length : form.requiredAccountCount,
-      includedAccountIds: form.includedAccountIds,
-      paymentSchemes: form.paymentSchemes,
-      deliverables: form.deliverablesText.split('\n').map((l) => l.trim()).filter(Boolean),
-      reachHeadline: form.reachHeadline,
-      bonusMirroringNote: form.bonusMirroringNote,
-      featured: form.featured,
-      isActive: form.isActive,
-    },
-    props.pkg?.id ?? null,
-  )
-  if (!res.ok) { errorMessage.value = res.error; return }
-  emit('saved', props.pkg ? `Paket ${res.pkg.sku} berhasil diperbarui dan tersinkron ke Storefront.` : `Paket baru ${res.pkg.sku} berhasil ditambahkan ke katalog Storefront.`)
+  isSubmitting.value = true
+  try {
+    const res = await saveManagedPackage(
+      {
+        sku: form.sku,
+        badgeLabel: form.badgeLabel,
+        name: form.name,
+        tagline: form.tagline,
+        contentFormat: form.contentFormat,
+        priceIdr: previewPrice.value,
+        priceNote: form.priceNote,
+        requiredAccountCount: isVisitFormat.value ? form.includedAccountIds.length : form.requiredAccountCount,
+        includedAccountIds: form.includedAccountIds,
+        paymentSchemes: form.paymentSchemes,
+        deliverables: form.deliverablesText.split('\n').map((l) => l.trim()).filter(Boolean),
+        reachHeadline: form.reachHeadline,
+        bonusMirroringNote: form.bonusMirroringNote,
+        featured: form.featured,
+        isActive: form.isActive,
+      },
+      props.pkg?.id ?? null,
+    )
+    if (!res.ok) { errorMessage.value = res.error; return }
+    emit('saved', props.pkg ? `Paket ${res.pkg.sku} berhasil diperbarui dan tersinkron ke Storefront.` : `Paket baru ${res.pkg.sku} berhasil ditambahkan ke katalog Storefront.`)
+  } finally {
+    isSubmitting.value = false
+  }
 }
 </script>
 
@@ -295,9 +302,9 @@ function handleSubmit() {
 
           <div class="flex flex-wrap justify-end gap-2 border-t border-[var(--adm-border)] pt-4">
             <button type="button" class="min-h-[44px] cursor-pointer rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-4 text-[12px] font-bold text-[var(--adm-text)] hover:bg-[var(--adm-surface-muted)]" @click="emit('close')">Batal</button>
-            <button type="submit" class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[12px] font-extrabold text-white transition-colors hover:bg-[#ed3541]">
+            <button type="submit" :disabled="isSubmitting" class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[12px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-60">
               <CheckCircle2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-              <span>Simpan Paket ke Katalog</span>
+              <span>{{ isSubmitting ? 'Menyimpan...' : 'Simpan Paket ke Katalog' }}</span>
             </button>
           </div>
         </form>

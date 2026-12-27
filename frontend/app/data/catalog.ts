@@ -92,6 +92,7 @@ export interface MediaAccountMetrics {
 
 export interface MediaAccount {
   id: string
+  slug?: string
   name: string
   handle: string
   platform?: MediaPlatform
@@ -100,6 +101,7 @@ export interface MediaAccount {
   regionLabel: string
   monogram: string
   logoPath?: string
+  isBuiltIn?: boolean
   isActive: boolean
   isSellable: boolean
   brandNote?: string
@@ -120,6 +122,7 @@ export type PackageDeliverableSpec =
 
 export interface CatalogPackage {
   id: string
+  slug?: string
   sku: string
   badgeLabel: string
   name: string
@@ -140,6 +143,7 @@ export interface CatalogPackage {
   spec: PackageDeliverableSpec
   paymentSchemes: PaymentScheme[]
   featured?: boolean
+  isBuiltIn?: boolean
   isActive?: boolean
 }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { CheckCircle2, ExternalLink, Layers, Plus, RotateCcw, Search, Sparkles, Users } from '@lucide/vue'
+import { CheckCircle2, ExternalLink, Layers, Plus, Search, Sparkles, Users } from '@lucide/vue'
 import AdminAccountEditorModal from '~/components/admin/AdminAccountEditorModal.vue'
 import AdminCatalogAccountsPanel from '~/components/admin/AdminCatalogAccountsPanel.vue'
 import AdminCatalogPackagesPanel from '~/components/admin/AdminCatalogPackagesPanel.vue'
@@ -25,13 +25,11 @@ const {
   packages: activePublicPackages,
   allManagedAccounts,
   allManagedPackages,
-  hasCustomCatalogOverrides,
-  hydrateCatalogOverrides,
+  loadAdminCatalog,
   toggleAccountActive,
   deleteCustomAccount,
   togglePackageActive,
   deleteCustomPackage,
-  resetCatalogToBaseline,
 } = useCatalogData()
 
 const activeTab = ref<'ACCOUNTS' | 'PACKAGES'>('ACCOUNTS')
@@ -41,7 +39,7 @@ const packageFormatFilter = ref<'ALL' | 'FEED_REELS' | 'INSTASTORY' | 'VISIT_BUN
 const searchQuery = ref('')
 const feedbackMessage = ref('')
 const feedbackError = ref('')
-const isResetConfirmOpen = ref(false)
+const isMutating = ref(false)
 const pendingDelete = ref<
   { kind: 'ACCOUNT'; item: MediaAccount } | { kind: 'PACKAGE'; item: CatalogPackage } | null
 >(null)
@@ -54,12 +52,25 @@ const accountModal = ref<{ isOpen: boolean; account: MediaAccount | null; forceS
 })
 const packageModal = ref<{ isOpen: boolean; pkg: CatalogPackage | null }>({ isOpen: false, pkg: null })
 
-onMounted(() => {
-  hydrateCatalogOverrides(true)
+onMounted(async () => {
+  const res = await loadAdminCatalog(true)
+  if (!res.ok) {
+    feedbackError.value = res.error
+  }
 })
 
-const hallopediaHubAccount = computed(() => allManagedAccounts.value.find((a) => a.id === 'hallopedia') ?? null)
+const hallopediaHubAccount = computed(
+  () =>
+    allManagedAccounts.value.find(
+      (a) => (a.slug ?? a.id) === 'hallopedia' || a.handle.toLowerCase() === '@hallopedia.id',
+    ) ?? null,
+)
 const showHallopediaActivationCard = computed(() => Boolean(hallopediaHubAccount.value && !hallopediaHubAccount.value.isSellable))
+const archivedItemsCount = computed(
+  () =>
+    allManagedAccounts.value.filter((a) => !a.isActive).length +
+    allManagedPackages.value.filter((p) => p.isActive === false).length,
+)
 
 const hasActiveAccountFilters = computed(
   () => regionFilter.value !== 'ALL' || accountStatusFilter.value !== 'ALL' || searchQuery.value.trim().length > 0,
@@ -104,12 +115,22 @@ function openPackageEditor(pkg: CatalogPackage | null) {
   packageModal.value = { isOpen: true, pkg }
 }
 
-function handleToggleAccount(acc: MediaAccount) {
+async function handleToggleAccount(acc: MediaAccount) {
+  if (isMutating.value) return
   feedbackError.value = ''
-  toggleAccountActive(acc.id)
-  feedbackMessage.value = acc.isActive
-    ? `Akun ${acc.handle} dinonaktifkan dari Storefront (riwayat pesanan lama tetap aman).`
-    : `Akun ${acc.handle} diaktifkan kembali ke jaringan publik.`
+  isMutating.value = true
+  try {
+    const res = await toggleAccountActive(acc.id)
+    if (!res.ok) {
+      feedbackError.value = res.error
+      return
+    }
+    feedbackMessage.value = acc.isActive
+      ? `Akun ${acc.handle} dinonaktifkan dari Storefront (riwayat pesanan lama tetap aman).`
+      : `Akun ${acc.handle} diaktifkan kembali ke jaringan publik.`
+  } finally {
+    isMutating.value = false
+  }
 }
 
 function focusPendingDeleteBanner() {
@@ -123,43 +144,56 @@ function focusPendingDeleteBanner() {
 
 function handleDeleteAccount(acc: MediaAccount) {
   feedbackError.value = ''
-  isResetConfirmOpen.value = false
   pendingDelete.value = { kind: 'ACCOUNT', item: acc }
   focusPendingDeleteBanner()
 }
 
-function handleTogglePackage(pkg: CatalogPackage) {
+async function handleTogglePackage(pkg: CatalogPackage) {
+  if (isMutating.value) return
   feedbackError.value = ''
-  const wasActive = pkg.isActive !== false
-  togglePackageActive(pkg.id)
-  feedbackMessage.value = wasActive
-    ? `Paket ${pkg.sku} diarsipkan dari Storefront.`
-    : `Paket ${pkg.sku} diaktifkan kembali ke Storefront.`
+  isMutating.value = true
+  try {
+    const wasActive = pkg.isActive !== false
+    const res = await togglePackageActive(pkg.id)
+    if (!res.ok) {
+      feedbackError.value = res.error
+      return
+    }
+    feedbackMessage.value = wasActive
+      ? `Paket ${pkg.sku} diarsipkan dari Storefront.`
+      : `Paket ${pkg.sku} diaktifkan kembali ke Storefront.`
+  } finally {
+    isMutating.value = false
+  }
 }
 
 function handleDeletePackage(pkg: CatalogPackage) {
   feedbackError.value = ''
-  isResetConfirmOpen.value = false
   pendingDelete.value = { kind: 'PACKAGE', item: pkg }
   focusPendingDeleteBanner()
 }
 
-function handleConfirmPendingDelete() {
-  if (!pendingDelete.value) return
+async function handleConfirmPendingDelete() {
+  if (!pendingDelete.value || isMutating.value) return
   feedbackError.value = ''
-  if (pendingDelete.value.kind === 'ACCOUNT') {
+  isMutating.value = true
+  try {
+    if (pendingDelete.value.kind === 'ACCOUNT') {
+      const target = pendingDelete.value.item
+      const res = await deleteCustomAccount(target.id)
+      pendingDelete.value = null
+      if (!res.ok) { feedbackError.value = res.error; return }
+      feedbackMessage.value = `Akun kustom ${target.handle} dihapus permanen dari katalog.`
+      return
+    }
     const target = pendingDelete.value.item
-    const res = deleteCustomAccount(target.id)
+    const res = await deleteCustomPackage(target.id)
     pendingDelete.value = null
     if (!res.ok) { feedbackError.value = res.error; return }
-    feedbackMessage.value = `Akun kustom ${target.handle} dihapus permanen dari katalog.`
-    return
+    feedbackMessage.value = `Paket kustom ${target.sku} dihapus permanen dari katalog.`
+  } finally {
+    isMutating.value = false
   }
-  const target = pendingDelete.value.item
-  const res = deleteCustomPackage(target.id)
-  pendingDelete.value = null
-  if (!res.ok) { feedbackError.value = res.error; return }
-  feedbackMessage.value = `Paket kustom ${target.sku} dihapus permanen dari katalog.`
 }
 
 function handleCatalogTabKeydown(event: KeyboardEvent) {
@@ -168,14 +202,6 @@ function handleCatalogTabKeydown(event: KeyboardEvent) {
   const nextTab = activeTab.value === 'ACCOUNTS' ? 'PACKAGES' : 'ACCOUNTS'
   activeTab.value = nextTab
   nextTick(() => document.getElementById(`catalog-admin-tab-${nextTab}`)?.focus())
-}
-
-function handleConfirmResetBaseline() {
-  resetCatalogToBaseline()
-  isResetConfirmOpen.value = false
-  pendingDelete.value = null
-  feedbackError.value = ''
-  feedbackMessage.value = 'Katalog dikembalikan ke daftar resmi bawaan (15 akun jual + @hallopedia.id + 6 paket).'
 }
 </script>
 
@@ -241,39 +267,21 @@ function handleConfirmResetBaseline() {
         <div class="mt-2 text-[26px] font-black tracking-[-0.03em] text-[var(--adm-text)] tabular-nums">{{ activePublicPackages.length }}</div>
       </article>
       <article class="admin-card admin-bento-enter rounded-2xl p-5 xl:p-4" style="animation-delay: 135ms">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-[11px] font-bold text-[var(--adm-text-muted)]">Status Sinkronisasi</span>
-          <button
-            v-if="hasCustomCatalogOverrides && !isResetConfirmOpen"
-            type="button"
-            class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface-muted)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--adm-text)] hover:border-[#c81e2b] hover:text-[var(--adm-accent-text)]"
-            @click="isResetConfirmOpen = true"
-          >
-            <RotateCcw class="h-3 w-3" :stroke-width="2" aria-hidden="true" />
-            <span>Reset</span>
-          </button>
-        </div>
-        <div class="mt-2 text-[15px] font-extrabold text-[var(--adm-text)]">
-          {{ hasCustomCatalogOverrides ? 'Tarif Kustom Aktif' : 'Katalog Resmi Bawaan' }}
+        <div class="text-[11px] font-bold text-[var(--adm-text-muted)]">Arsip Nonaktif</div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span class="text-[26px] font-black tracking-[-0.03em] text-[var(--adm-text)] tabular-nums">{{ archivedItemsCount }}</span>
+          <span class="shrink-0 whitespace-nowrap rounded-full bg-[var(--adm-surface-muted)] px-2 py-0.5 text-[10px] font-bold text-[var(--adm-text-muted)]">Tersinkron Server</span>
         </div>
       </article>
     </section>
-
-    <div v-if="isResetConfirmOpen" role="alert" class="admin-card flex flex-wrap items-center justify-between gap-3 rounded-xl border-l-4 border-l-[#c81e2b] px-4 py-3 text-[12px]">
-      <span class="font-semibold text-[var(--adm-text)]">Kembalikan seluruh tarif, status @hallopedia.id, dan paket ke daftar resmi bawaan (15 akun + 6 paket)?</span>
-      <div class="flex items-center gap-2">
-        <button type="button" class="min-h-[38px] cursor-pointer rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white hover:bg-[#ed3541]" @click="handleConfirmResetBaseline">Ya, Reset Katalog</button>
-        <button type="button" class="min-h-[38px] cursor-pointer rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3.5 text-[11px] font-bold text-[var(--adm-text)]" @click="isResetConfirmOpen = false">Batal</button>
-      </div>
-    </div>
 
     <div ref="pendingDeleteRef" v-if="pendingDelete" role="alert" tabindex="-1" class="admin-card flex flex-wrap items-center justify-between gap-3 rounded-xl border-l-4 border-l-[#c81e2b] px-4 py-3 text-[12px] focus:outline-none">
       <span class="font-semibold text-[var(--adm-text)]">
         Hapus permanen {{ pendingDelete.kind === 'ACCOUNT' ? `akun kustom ${pendingDelete.item.handle}` : `paket kustom ${pendingDelete.item.sku} (${pendingDelete.item.name})` }} dari katalog? Nota pesanan lama tetap aman.
       </span>
       <div class="flex items-center gap-2">
-        <button type="button" class="min-h-[38px] cursor-pointer rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white hover:bg-[#ed3541]" @click="handleConfirmPendingDelete">Ya, Hapus Permanen</button>
-        <button type="button" class="min-h-[38px] cursor-pointer rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3.5 text-[11px] font-bold text-[var(--adm-text)]" @click="pendingDelete = null">Batal</button>
+        <button type="button" :disabled="isMutating" class="min-h-[38px] cursor-pointer rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-60" @click="handleConfirmPendingDelete">{{ isMutating ? 'Menghapus...' : 'Ya, Hapus Permanen' }}</button>
+        <button type="button" :disabled="isMutating" class="min-h-[38px] cursor-pointer rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3.5 text-[11px] font-bold text-[var(--adm-text)]" @click="pendingDelete = null">Batal</button>
       </div>
     </div>
 

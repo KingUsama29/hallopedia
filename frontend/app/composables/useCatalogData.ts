@@ -1,12 +1,8 @@
 import { computed } from 'vue'
 import {
   filterEligiblePublicPackages,
-  isBuiltInAccountId,
-  isBuiltInPackageId,
-  sanitizeStoredCatalogOverrides,
   validateManagedAccountInput,
   validateManagedPackageInput,
-  type CatalogOverridesPayload,
   type ManagedAccountFormInput,
   type ManagedPackageFormInput,
 } from '~/data/admin-catalog'
@@ -19,6 +15,7 @@ import {
   type MediaAccount,
   type RegionGroup,
 } from '~/data/catalog'
+import { ApiClientError, useApiClient } from './useApiClient'
 
 export type AsyncViewState<T> =
   | { status: 'idle' }
@@ -39,18 +36,21 @@ export type CatalogFetcher = () => Promise<{
   packages: readonly CatalogPackage[]
 }>
 
-const CATALOG_OVERRIDES_STORAGE_KEY = 'hallopedia:catalog-overrides:v1'
+interface PublicCatalogApiResponse {
+  accounts: MediaAccount[]
+  sellableAccounts: MediaAccount[]
+  packages: CatalogPackage[]
+}
 
 function cloneBaselineAccounts(): MediaAccount[] {
-  return MEDIA_ACCOUNTS.map((a) => ({
-    ...a,
-    pricing: { ...a.pricing },
-  }))
+  return MEDIA_ACCOUNTS.map((a) => ({ ...a, slug: a.id, isBuiltIn: true, pricing: { ...a.pricing } }))
 }
 
 function cloneBaselinePackages(): CatalogPackage[] {
   return CATALOG_PACKAGES.map((p) => ({
     ...p,
+    slug: p.id,
+    isBuiltIn: true,
     includedAccountIds: [...p.includedAccountIds],
     deliverables: [...p.deliverables],
     paymentSchemes: [...p.paymentSchemes],
@@ -58,63 +58,88 @@ function cloneBaselinePackages(): CatalogPackage[] {
   }))
 }
 
-function isMatchingBaselineCatalog(
-  accounts: readonly MediaAccount[],
-  packages: readonly CatalogPackage[],
-): boolean {
-  const baseAccounts = cloneBaselineAccounts()
-  const basePackages = cloneBaselinePackages()
-  if (accounts.length !== baseAccounts.length || packages.length !== basePackages.length) return false
-  const normalizePkg = (p: CatalogPackage) => ({ ...p, isActive: p.isActive !== false })
-  return (
-    JSON.stringify(accounts) === JSON.stringify(baseAccounts) &&
-    JSON.stringify(packages.map(normalizePkg)) === JSON.stringify(basePackages.map(normalizePkg))
-  )
-}
-
 function buildPayloadFromLists(
   rawAccounts: readonly MediaAccount[],
   rawPackages: readonly CatalogPackage[],
 ): CatalogPayload {
   const activeAccounts = rawAccounts.filter((account) => account.isActive)
-  const sellableAccounts = getSellableAccounts(activeAccounts)
-  const packages = filterEligiblePublicPackages(activeAccounts, rawPackages)
-
   return {
     accounts: activeAccounts,
-    sellableAccounts,
-    packages,
+    sellableAccounts: getSellableAccounts(activeAccounts),
+    packages: filterEligiblePublicPackages(activeAccounts, rawPackages),
     regionGroups: buildRegionGroups(activeAccounts),
     sellableRegionGroups: buildRegionGroups(activeAccounts, { sellableOnly: true }),
   }
 }
 
+function toAccountMutationBody(account: MediaAccount) {
+  return {
+    name: account.name,
+    handle: account.handle,
+    platform: account.platform ?? 'INSTAGRAM',
+    profileUrl: account.profileUrl,
+    regionCode: account.regionCode,
+    regionLabel: account.regionLabel,
+    monogram: account.monogram,
+    isActive: account.isActive,
+    isSellable: account.isSellable,
+    feedReelsPriceIdr: account.pricing.feedReelsPriceIdr,
+    instastoryPriceIdr: account.pricing.instastoryPriceIdr,
+    brandNote: account.brandNote ?? null,
+  }
+}
+
+function toPackageMutationBody(p: CatalogPackage) {
+  return {
+    sku: p.sku,
+    badgeLabel: p.badgeLabel,
+    name: p.name,
+    tagline: p.tagline,
+    pricingStrategy: p.pricingStrategy,
+    serviceType: p.serviceType,
+    contentFormat: p.contentFormat,
+    regionalScope: p.regionalScope,
+    regionalLabel: p.regionalLabel,
+    requiredAccountCount: p.requiredAccountCount,
+    allowCustomAccounts: p.allowCustomAccounts,
+    includedAccountIds: p.includedAccountIds,
+    priceIdr: p.priceIdr,
+    priceNote: p.priceNote,
+    reachHeadline: p.reachHeadline ?? null,
+    bonusMirroringNote: p.bonusMirroringNote ?? null,
+    deliverables: p.deliverables,
+    paymentSchemes: p.paymentSchemes,
+    featured: Boolean(p.featured),
+    isActive: p.isActive !== false,
+  }
+}
+
+function toApiError(error: unknown, fallback: string): string {
+  return error instanceof ApiClientError ? error.message : fallback
+}
+
+function upsertById<T extends { id: string }>(list: readonly T[], item: T): T[] {
+  const idx = list.findIndex((x) => x.id === item.id)
+  const next = [...list]
+  if (idx >= 0) next[idx] = item
+  else next.push(item)
+  return next
+}
+
 let clientInFlightLoad: Promise<void> | null = null
+let adminInFlightLoad: Promise<{ ok: true } | { ok: false; error: string }> | null = null
 
 export function useCatalogData() {
-  const managedAccounts = useState<MediaAccount[]>(
-    'hallopedia:catalog:managed-accounts',
-    () => cloneBaselineAccounts(),
-  )
-  const managedPackages = useState<CatalogPackage[]>(
-    'hallopedia:catalog:managed-packages',
-    () => cloneBaselinePackages(),
-  )
-  const hasCustomCatalogOverrides = useState<boolean>(
-    'hallopedia:catalog:has-overrides',
-    () => false,
-  )
-  const isCatalogOverridesHydrated = useState<boolean>(
-    'hallopedia:catalog:overrides-hydrated',
-    () => false,
-  )
-  const catalogState = useState<AsyncViewState<CatalogPayload>>(
-    'hallopedia:catalog-data',
-    () => ({
-      status: 'success',
-      data: buildPayloadFromLists(managedAccounts.value, managedPackages.value),
-    }),
-  )
+  const { apiFetch } = useApiClient()
+
+  const managedAccounts = useState<MediaAccount[]>('hallopedia:catalog:managed-accounts', cloneBaselineAccounts)
+  const managedPackages = useState<CatalogPackage[]>('hallopedia:catalog:managed-packages', cloneBaselinePackages)
+  const isCatalogOverridesHydrated = useState<boolean>('hallopedia:catalog:overrides-hydrated', () => false)
+  const isAdminCatalogHydrated = useState<boolean>('hallopedia:catalog:admin-hydrated', () => false)
+  const catalogState = useState<AsyncViewState<CatalogPayload>>('hallopedia:catalog-data', () => ({
+    status: 'success',
+    data: buildPayloadFromLists(managedAccounts.value, managedPackages.value),
+  }))
 
   function syncPayloadFromManaged() {
     catalogState.value = {
@@ -123,46 +148,78 @@ export function useCatalogData() {
     }
   }
 
-  function persistOverrides() {
-    if (!import.meta.client) return
-    try {
-      if (isMatchingBaselineCatalog(managedAccounts.value, managedPackages.value)) {
-        window.localStorage.removeItem(CATALOG_OVERRIDES_STORAGE_KEY)
-        hasCustomCatalogOverrides.value = false
-        return
-      }
-      const payload: CatalogOverridesPayload = {
-        accounts: managedAccounts.value,
-        packages: managedPackages.value,
-        updatedAt: new Date().toISOString(),
-      }
-      window.localStorage.setItem(CATALOG_OVERRIDES_STORAGE_KEY, JSON.stringify(payload))
-      hasCustomCatalogOverrides.value = true
-    } catch {
-      // Abaikan bila browser membatasi localStorage
-    }
-  }
+  async function loadCatalog(fetcher?: CatalogFetcher, options: { force?: boolean } = {}): Promise<void> {
+    if (!import.meta.client && !fetcher) return
+    if (import.meta.client && !fetcher && isCatalogOverridesHydrated.value && !options.force) return
+    if (import.meta.client && clientInFlightLoad && !options.force) return clientInFlightLoad
 
-  function hydrateCatalogOverrides(forceReload: boolean = false) {
-    if (!import.meta.client) return
-    if (isCatalogOverridesHydrated.value && !forceReload) return
-    try {
-      const raw = window.localStorage.getItem(CATALOG_OVERRIDES_STORAGE_KEY)
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw)
-        const clean = sanitizeStoredCatalogOverrides(parsed)
-        if (clean) {
-          managedAccounts.value = clean.accounts
-          managedPackages.value = clean.packages
-          hasCustomCatalogOverrides.value = !isMatchingBaselineCatalog(clean.accounts, clean.packages)
+    const run = async () => {
+      try {
+        if (fetcher) {
+          catalogState.value = { status: 'loading' }
+          const source = await fetcher()
+          managedAccounts.value = [...source.accounts]
+          managedPackages.value = [...source.packages]
           syncPayloadFromManaged()
+          isCatalogOverridesHydrated.value = true
+          return
+        }
+        const res = await apiFetch<PublicCatalogApiResponse>('/catalog', { retryOn401: false })
+        if (!isAdminCatalogHydrated.value) {
+          managedAccounts.value = [...res.data.accounts]
+          managedPackages.value = [...res.data.packages]
+        }
+        catalogState.value = { status: 'success', data: buildPayloadFromLists(res.data.accounts, res.data.packages) }
+        isCatalogOverridesHydrated.value = true
+      } catch (error) {
+        if (fetcher) {
+          catalogState.value = {
+            status: 'error',
+            message: error instanceof Error && error.message ? error.message : 'Gagal memuat katalog layanan Hallopedia.',
+          }
         }
       }
-    } catch {
-      // Tetap gunakan baseline resmi bila storage korup
-    } finally {
-      isCatalogOverridesHydrated.value = true
     }
+
+    if (!import.meta.client) return run()
+    const task = run().finally(() => {
+      if (clientInFlightLoad === task) clientInFlightLoad = null
+    })
+    clientInFlightLoad = task
+    return task
+  }
+
+  function hydrateCatalogOverrides(forceReload: boolean = false): Promise<void> {
+    return loadCatalog(undefined, { force: forceReload })
+  }
+
+  async function loadAdminCatalog(force: boolean = false): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!import.meta.client) return { ok: true }
+    if (isAdminCatalogHydrated.value && !force) return { ok: true }
+    if (adminInFlightLoad && !force) return adminInFlightLoad
+
+    const task = Promise.all([
+      apiFetch<MediaAccount[]>('/admin/media-accounts'),
+      apiFetch<CatalogPackage[]>('/admin/packages'),
+    ])
+      .then(([accountsRes, packagesRes]) => {
+        managedAccounts.value = [...accountsRes.data]
+        managedPackages.value = [...packagesRes.data]
+        isAdminCatalogHydrated.value = true
+        isCatalogOverridesHydrated.value = true
+        syncPayloadFromManaged()
+        return { ok: true as const }
+      })
+      .catch((error: unknown) => ({
+        ok: false as const,
+        error: toApiError(error, 'Gagal memuat data katalog Admin dari server.'),
+      }))
+      .finally(() => {
+        if (adminInFlightLoad === task) adminInFlightLoad = null
+      })
+
+    adminInFlightLoad = task
+    return task
   }
 
   const accounts = computed<readonly MediaAccount[]>(() =>
@@ -180,158 +237,103 @@ export function useCatalogData() {
   const sellableRegionGroups = computed<readonly RegionGroup[]>(() =>
     catalogState.value.status === 'success' ? catalogState.value.data.sellableRegionGroups : [],
   )
-
   const allManagedAccounts = computed<readonly MediaAccount[]>(() => managedAccounts.value)
   const allManagedPackages = computed<readonly CatalogPackage[]>(() => managedPackages.value)
 
-  function saveManagedAccount(
+  async function saveManagedAccount(
     input: ManagedAccountFormInput,
     editingAccountId?: string | null,
-  ): { ok: true; account: MediaAccount } | { ok: false; error: string } {
-    hydrateCatalogOverrides()
-    const res = validateManagedAccountInput(input, managedAccounts.value, editingAccountId)
-    if (!res.ok) return res
-
-    const idx = managedAccounts.value.findIndex((a) => a.id === res.account.id)
-    const nextList = [...managedAccounts.value]
-    if (idx >= 0) nextList[idx] = res.account
-    else nextList.push(res.account)
-
-    managedAccounts.value = nextList
-    syncPayloadFromManaged()
-    persistOverrides()
-    return res
-  }
-
-  function toggleAccountActive(accountId: string): boolean {
-    hydrateCatalogOverrides()
-    const idx = managedAccounts.value.findIndex((a) => a.id === accountId)
-    if (idx === -1) return false
-    const nextList = [...managedAccounts.value]
-    const current = nextList[idx]!
-    nextList[idx] = { ...current, isActive: !current.isActive }
-    managedAccounts.value = nextList
-    syncPayloadFromManaged()
-    persistOverrides()
-    return true
-  }
-
-  function deleteCustomAccount(accountId: string): { ok: true } | { ok: false; error: string } {
-    hydrateCatalogOverrides()
-    if (isBuiltInAccountId(accountId)) {
-      return { ok: false, error: 'Akun resmi bawaan tidak dapat dihapus permanen; gunakan tombol Nonaktifkan.' }
+  ): Promise<{ ok: true; account: MediaAccount } | { ok: false; error: string }> {
+    const preCheck = validateManagedAccountInput(input, managedAccounts.value, editingAccountId)
+    if (!preCheck.ok) return preCheck
+    try {
+      const body = toAccountMutationBody(preCheck.account)
+      const res = editingAccountId
+        ? await apiFetch<MediaAccount>(`/admin/media-accounts/${editingAccountId}`, { method: 'PATCH', body })
+        : await apiFetch<MediaAccount>('/admin/media-accounts', { method: 'POST', body })
+      managedAccounts.value = upsertById(managedAccounts.value, res.data)
+      syncPayloadFromManaged()
+      return { ok: true, account: res.data }
+    } catch (error) {
+      return { ok: false, error: toApiError(error, 'Gagal menyimpan akun media ke server.') }
     }
-    const nextList = managedAccounts.value.filter((a) => a.id !== accountId)
-    if (nextList.length === managedAccounts.value.length) {
-      return { ok: false, error: 'Akun tidak ditemukan.' }
-    }
-    managedAccounts.value = nextList
-    syncPayloadFromManaged()
-    persistOverrides()
-    return { ok: true }
   }
 
-  function saveManagedPackage(
+  async function toggleAccountActive(
+    accountId: string,
+  ): Promise<{ ok: true; account: MediaAccount } | { ok: false; error: string }> {
+    const current = managedAccounts.value.find((a) => a.id === accountId)
+    if (!current) return { ok: false, error: 'Akun media tidak ditemukan.' }
+    try {
+      const res = await apiFetch<MediaAccount>(`/admin/media-accounts/${accountId}/status`, {
+        method: 'PATCH',
+        body: { isActive: !current.isActive },
+      })
+      managedAccounts.value = upsertById(managedAccounts.value, res.data)
+      syncPayloadFromManaged()
+      return { ok: true, account: res.data }
+    } catch (error) {
+      return { ok: false, error: toApiError(error, 'Gagal memperbarui status akun media.') }
+    }
+  }
+
+  async function deleteCustomAccount(accountId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      await apiFetch<{ deletedId: string }>(`/admin/media-accounts/${accountId}`, { method: 'DELETE' })
+      managedAccounts.value = managedAccounts.value.filter((a) => a.id !== accountId)
+      syncPayloadFromManaged()
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: toApiError(error, 'Gagal menghapus akun media dari server.') }
+    }
+  }
+
+  async function saveManagedPackage(
     input: ManagedPackageFormInput,
     editingPackageId?: string | null,
-  ): { ok: true; pkg: CatalogPackage } | { ok: false; error: string } {
-    hydrateCatalogOverrides()
-    const res = validateManagedPackageInput(
-      input,
-      managedAccounts.value,
-      managedPackages.value,
-      editingPackageId,
-    )
-    if (!res.ok) return res
-
-    const idx = managedPackages.value.findIndex((p) => p.id === res.pkg.id)
-    const nextList = [...managedPackages.value]
-    if (idx >= 0) nextList[idx] = res.pkg
-    else nextList.push(res.pkg)
-
-    managedPackages.value = nextList
-    syncPayloadFromManaged()
-    persistOverrides()
-    return res
-  }
-
-  function togglePackageActive(packageId: string): boolean {
-    hydrateCatalogOverrides()
-    const idx = managedPackages.value.findIndex((p) => p.id === packageId)
-    if (idx === -1) return false
-    const nextList = [...managedPackages.value]
-    const current = nextList[idx]!
-    nextList[idx] = { ...current, isActive: current.isActive === false }
-    managedPackages.value = nextList
-    syncPayloadFromManaged()
-    persistOverrides()
-    return true
-  }
-
-  function deleteCustomPackage(packageId: string): { ok: true } | { ok: false; error: string } {
-    hydrateCatalogOverrides()
-    if (isBuiltInPackageId(packageId)) {
-      return { ok: false, error: 'Paket resmi bawaan tidak dapat dihapus permanen; gunakan tombol Nonaktifkan.' }
-    }
-    const nextList = managedPackages.value.filter((p) => p.id !== packageId)
-    if (nextList.length === managedPackages.value.length) {
-      return { ok: false, error: 'Paket tidak ditemukan.' }
-    }
-    managedPackages.value = nextList
-    syncPayloadFromManaged()
-    persistOverrides()
-    return { ok: true }
-  }
-
-  function resetCatalogToBaseline() {
-    managedAccounts.value = cloneBaselineAccounts()
-    managedPackages.value = cloneBaselinePackages()
-    hasCustomCatalogOverrides.value = false
-    syncPayloadFromManaged()
-    if (!import.meta.client) return
+  ): Promise<{ ok: true; pkg: CatalogPackage } | { ok: false; error: string }> {
+    const preCheck = validateManagedPackageInput(input, managedAccounts.value, managedPackages.value, editingPackageId)
+    if (!preCheck.ok) return preCheck
     try {
-      window.localStorage.removeItem(CATALOG_OVERRIDES_STORAGE_KEY)
-    } catch {
-      // Abaikan bila storage dibatasi
+      const body = toPackageMutationBody(preCheck.pkg)
+      const res = editingPackageId
+        ? await apiFetch<CatalogPackage>(`/admin/packages/${editingPackageId}`, { method: 'PATCH', body })
+        : await apiFetch<CatalogPackage>('/admin/packages', { method: 'POST', body })
+      managedPackages.value = upsertById(managedPackages.value, res.data)
+      syncPayloadFromManaged()
+      return { ok: true, pkg: res.data }
+    } catch (error) {
+      return { ok: false, error: toApiError(error, 'Gagal menyimpan paket layanan ke server.') }
     }
   }
 
-  async function loadCatalog(
-    fetcher?: CatalogFetcher,
-    options: { force?: boolean } = {},
-  ) {
-    if (import.meta.client && clientInFlightLoad && !options.force) {
-      return clientInFlightLoad
+  async function togglePackageActive(
+    packageId: string,
+  ): Promise<{ ok: true; pkg: CatalogPackage } | { ok: false; error: string }> {
+    const current = managedPackages.value.find((p) => p.id === packageId)
+    if (!current) return { ok: false, error: 'Paket layanan tidak ditemukan.' }
+    try {
+      const res = await apiFetch<CatalogPackage>(`/admin/packages/${packageId}/status`, {
+        method: 'PATCH',
+        body: { isActive: current.isActive === false },
+      })
+      managedPackages.value = upsertById(managedPackages.value, res.data)
+      syncPayloadFromManaged()
+      return { ok: true, pkg: res.data }
+    } catch (error) {
+      return { ok: false, error: toApiError(error, 'Gagal memperbarui status paket layanan.') }
     }
+  }
 
-    const run = async () => {
-      if (!fetcher) {
-        hydrateCatalogOverrides(true)
-        syncPayloadFromManaged()
-        return
-      }
-      catalogState.value = { status: 'loading' }
-      try {
-        const source = await fetcher()
-        managedAccounts.value = [...source.accounts]
-        managedPackages.value = [...source.packages]
-        syncPayloadFromManaged()
-      } catch (error) {
-        const message =
-          error instanceof Error && error.message
-            ? error.message
-            : 'Gagal memuat katalog layanan Hallopedia. Silakan coba lagi.'
-        catalogState.value = { status: 'error', message }
-      }
+  async function deleteCustomPackage(packageId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      await apiFetch<{ deletedId: string }>(`/admin/packages/${packageId}`, { method: 'DELETE' })
+      managedPackages.value = managedPackages.value.filter((p) => p.id !== packageId)
+      syncPayloadFromManaged()
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: toApiError(error, 'Gagal menghapus paket layanan dari server.') }
     }
-
-    if (!import.meta.client) return run()
-
-    const task = run().finally(() => {
-      if (clientInFlightLoad === task) clientInFlightLoad = null
-    })
-    clientInFlightLoad = task
-    return task
   }
 
   return {
@@ -343,16 +345,16 @@ export function useCatalogData() {
     sellableRegionGroups,
     allManagedAccounts,
     allManagedPackages,
-    hasCustomCatalogOverrides,
     isCatalogOverridesHydrated,
+    isAdminCatalogHydrated,
     hydrateCatalogOverrides,
+    loadAdminCatalog,
     saveManagedAccount,
     toggleAccountActive,
     deleteCustomAccount,
     saveManagedPackage,
     togglePackageActive,
     deleteCustomPackage,
-    resetCatalogToBaseline,
     loadCatalog,
   }
 }

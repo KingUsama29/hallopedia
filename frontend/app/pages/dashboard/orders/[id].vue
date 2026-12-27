@@ -78,7 +78,7 @@ onBeforeUnmount(() => {
 
 async function handleRecreateExpiredOrder() {
   if (!order.value) return
-  hydrateCatalogOverrides()
+  await hydrateCatalogOverrides(true)
   recreateError.value = ''
   const res = recreateDraftFromOrder(order.value.id, accounts.value, packages.value)
   if (!res.ok) {
