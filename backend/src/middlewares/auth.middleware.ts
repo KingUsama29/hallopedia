@@ -6,6 +6,7 @@ import { AppError } from '../domain/errors.js'
 
 export const ACCESS_COOKIE_NAME = 'hp_at'
 export const REFRESH_COOKIE_NAME = 'hp_rt'
+export const JWT_AUDIENCE = 'hallopedia-web'
 
 export type UserRole = 'CUSTOMER' | 'ADMIN'
 
@@ -54,6 +55,7 @@ export function createRequireAuth(
       decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
         algorithms: ['HS256'],
         issuer: env.JWT_ISSUER,
+        audience: JWT_AUDIENCE,
       })
     } catch {
       next(new AppError(401, 'INVALID_TOKEN', 'Token autentikasi tidak valid atau telah kedaluwarsa.'))

@@ -8,6 +8,7 @@ import { sendSuccess } from '../../src/domain/errors.js'
 import {
   ACCESS_COOKIE_NAME,
   createRequireAuth,
+  JWT_AUDIENCE,
   requireRole,
 } from '../../src/middlewares/auth.middleware.js'
 import { validate } from '../../src/middlewares/validate.middleware.js'
@@ -240,7 +241,7 @@ describe('Stage 0 Foundation Security & Contracts', () => {
     const customerToken = jwt.sign(
       { sub: customerId, role: 'CUSTOMER', tv: 0, typ: 'access' },
       env.JWT_ACCESS_SECRET,
-      { algorithm: 'HS256', issuer: env.JWT_ISSUER, expiresIn: '15m' },
+      { algorithm: 'HS256', issuer: env.JWT_ISSUER, audience: JWT_AUDIENCE, expiresIn: '15m' },
     )
     const customerOk = await request(app)
       .get('/api/test/protected')
@@ -257,7 +258,7 @@ describe('Stage 0 Foundation Security & Contracts', () => {
     const adminToken = jwt.sign(
       { sub: adminId, role: 'ADMIN', tv: 0, typ: 'access' },
       env.JWT_ACCESS_SECRET,
-      { algorithm: 'HS256', issuer: env.JWT_ISSUER, expiresIn: '15m' },
+      { algorithm: 'HS256', issuer: env.JWT_ISSUER, audience: JWT_AUDIENCE, expiresIn: '15m' },
     )
     const adminOk = await request(app)
       .get('/api/test/admin-only')

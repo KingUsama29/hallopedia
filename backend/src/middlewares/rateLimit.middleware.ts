@@ -7,6 +7,15 @@ export interface RateLimitProfile {
   message: string
 }
 
+export interface RateLimitOverrides {
+  generalLimit?: number
+  authLimit?: number
+  registerLimit?: number
+  adminLoginLimit?: number
+  refreshLimit?: number
+  webhookLimit?: number
+}
+
 export function createRateLimiter(profile: RateLimitProfile): RateLimitRequestHandler {
   const body: ApiErrorResponse = {
     success: false,
@@ -23,21 +32,32 @@ export function createRateLimiter(profile: RateLimitProfile): RateLimitRequestHa
   })
 }
 
-export function createDefaultRateLimiters(overrides?: {
-  generalLimit?: number
-  authLimit?: number
-  webhookLimit?: number
-}) {
+export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
   return {
     generalApi: createRateLimiter({
       windowMs: 60_000,
       limit: overrides?.generalLimit ?? 120,
       message: 'Terlalu banyak permintaan. Coba kembali dalam beberapa saat.',
     }),
+    register: createRateLimiter({
+      windowMs: 60 * 60_000,
+      limit: overrides?.registerLimit ?? 5,
+      message: 'Terlalu banyak percobaan pendaftaran. Coba lagi setelah 1 jam.',
+    }),
     auth: createRateLimiter({
       windowMs: 15 * 60_000,
       limit: overrides?.authLimit ?? 10,
-      message: 'Terlalu banyak percobaan autentikasi. Coba lagi setelah 15 menit.',
+      message: 'Terlalu banyak percobaan masuk. Coba lagi setelah 15 menit.',
+    }),
+    adminLogin: createRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: overrides?.adminLoginLimit ?? 5,
+      message: 'Terlalu banyak percobaan masuk Admin. Coba lagi setelah 15 menit.',
+    }),
+    refresh: createRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: overrides?.refreshLimit ?? 30,
+      message: 'Terlalu banyak permintaan pembaruan sesi. Coba lagi nanti.',
     }),
     webhook: createRateLimiter({
       windowMs: 60_000,
@@ -47,3 +67,4 @@ export function createDefaultRateLimiters(overrides?: {
   }
 }
 
+export type AppRateLimiters = ReturnType<typeof createDefaultRateLimiters>
