@@ -93,6 +93,23 @@ describe('Stage 0 Foundation Security & Contracts', () => {
         JWT_REFRESH_SECRET: TEST_ACCESS_SECRET,
       }),
     ).toThrow(/JWT_REFRESH_SECRET/)
+
+    expect(() =>
+      buildTestEnv({
+        STORAGE_DRIVER: 'b2',
+      }),
+    ).toThrow(/B2_ENDPOINT/)
+
+    const validB2Env = buildTestEnv({
+      STORAGE_DRIVER: 'b2',
+      B2_ENDPOINT: 'https://s3.us-west-004.backblazeb2.com',
+      B2_REGION: 'us-west-004',
+      B2_BUCKET: 'hallopedia-materials-private',
+      B2_KEY_ID: 'test-b2-key-id',
+      B2_APP_KEY: 'test-b2-app-key',
+    })
+    expect(validB2Env.STORAGE_DRIVER).toBe('b2')
+    expect(validB2Env.B2_BUCKET).toBe('hallopedia-materials-private')
   })
 
   it('serves GET /api/health with standard envelope, helmet headers, and zero x-powered-by or env leaks', async () => {

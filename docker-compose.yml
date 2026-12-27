@@ -26,7 +26,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: hallopedia
-      POSTGRES_PASSWORD: hallopedia_test_local
+      POSTGRES_PASSWORD: test
       POSTGRES_DB: hallopedia_test
       TZ: Asia/Makassar
     ports:
