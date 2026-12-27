@@ -1,7 +1,11 @@
 import type { CookieOptions, Response } from 'express'
 import type { AppEnv } from '../config/env.js'
 import { AppError, asyncHandler, sendSuccess } from '../domain/errors.js'
-import { ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME } from '../middlewares/auth.middleware.js'
+import {
+  ACCESS_COOKIE_NAME,
+  REFRESH_COOKIE_NAME,
+  SESSION_HINT_COOKIE_NAME,
+} from '../middlewares/auth.middleware.js'
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   REFRESH_TOKEN_TTL_SECONDS,
@@ -39,12 +43,26 @@ function setAuthCookies(
     path: '/api/auth',
     maxAge: REFRESH_TOKEN_TTL_SECONDS * 1000,
   })
+  // Non-secret UI hint only (never trusted by backend auth guards) to prevent anonymous 401 refresh bursts
+  res.cookie(SESSION_HINT_COOKIE_NAME, '1', {
+    httpOnly: false,
+    secure: env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: REFRESH_TOKEN_TTL_SECONDS * 1000,
+  })
 }
 
 function clearAuthCookies(res: Response, env: Pick<AppEnv, 'NODE_ENV'>): void {
   const base = buildBaseCookieOptions(env)
   res.clearCookie(ACCESS_COOKIE_NAME, { ...base, path: '/' })
   res.clearCookie(REFRESH_COOKIE_NAME, { ...base, path: '/api/auth' })
+  res.clearCookie(SESSION_HINT_COOKIE_NAME, {
+    httpOnly: false,
+    secure: env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+  })
 }
 
 export function createAuthController(authService: AuthService, env: Pick<AppEnv, 'NODE_ENV'>) {
@@ -103,9 +121,9 @@ export function createAuthController(authService: AuthService, env: Pick<AppEnv,
           ? cookies[REFRESH_COOKIE_NAME]
           : undefined
 
-      const userId = authService.resolveUserIdFromTokens({ accessToken, refreshToken })
-      if (userId) {
-        await authService.logout(userId, input.allDevices)
+      const actor = authService.resolveActorFromTokens({ accessToken, refreshToken })
+      if (actor) {
+        await authService.logout(actor, input.allDevices)
       }
       clearAuthCookies(res, env)
       sendSuccess(res, 200, 'Berhasil keluar dari sesi.', { loggedOut: true })

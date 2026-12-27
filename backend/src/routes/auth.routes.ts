@@ -1,5 +1,6 @@
 import { Router, type RequestHandler } from 'express'
 import type { createAuthController } from '../controllers/auth.controller.js'
+import { noStoreResponse } from '../middlewares/auth.middleware.js'
 import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
 import {
@@ -17,6 +18,7 @@ export interface AuthRouterDeps {
 
 export function createAuthRouter({ controller, requireAuth, rateLimiters }: AuthRouterDeps): Router {
   const router = Router()
+  router.use(noStoreResponse)
 
   router.post(
     '/register',
@@ -36,6 +38,7 @@ export function createAuthRouter({ controller, requireAuth, rateLimiters }: Auth
 
   router.post(
     '/logout',
+    rateLimiters.refresh,
     validate({ body: LogoutSchema }),
     controller.logout,
   )

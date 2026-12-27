@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { AdminCreateInputSchema } from '../../prisma/create-admin.js'
+import { AdminCreateInputSchema, processPasswordChunk } from '../../prisma/create-admin.js'
 import { seedCatalog } from '../../prisma/seed.js'
 
 const TEST_DB_URL =
@@ -140,6 +140,32 @@ describe('Stage 1 — 17-Table PostgreSQL Schema, Constraints & Official Seed', 
       password: `Ab1${'x'.repeat(70)}`,
     })
     expect(tooLong73.success).toBe(false)
+
+    // Masked keystroke handler: echoes '*', erases on Backspace, ignores ANSI arrow keys, strips bracketed paste
+    const typed = processPasswordChunk('', '\u001b[200~Hallopedia99\u001b[201~')
+    expect(typed).toEqual({
+      nextValue: 'Hallopedia99',
+      stdoutOutput: '************',
+      action: 'continue',
+    })
+    const arrowIgnored = processPasswordChunk(typed.nextValue, '\u001b[D')
+    expect(arrowIgnored).toEqual({
+      nextValue: 'Hallopedia99',
+      stdoutOutput: '',
+      action: 'continue',
+    })
+    const backspaced = processPasswordChunk(typed.nextValue, '\u007f')
+    expect(backspaced).toEqual({
+      nextValue: 'Hallopedia9',
+      stdoutOutput: '\b \b',
+      action: 'continue',
+    })
+    const submitted = processPasswordChunk(backspaced.nextValue, '0\r')
+    expect(submitted).toEqual({
+      nextValue: 'Hallopedia90',
+      stdoutOutput: '*\n',
+      action: 'submit',
+    })
   })
 
   it('enforces PostgreSQL CHECK constraints, anti-duplicate account slots, and ON DELETE RESTRICT', async () => {

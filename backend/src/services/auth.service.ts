@@ -5,7 +5,11 @@ import jwt from 'jsonwebtoken'
 import { z } from 'zod'
 import type { AppEnv } from '../config/env.js'
 import { AppError } from '../domain/errors.js'
-import { JWT_AUDIENCE, type AuthUser } from '../middlewares/auth.middleware.js'
+import {
+  AccessTokenPayloadSchema,
+  JWT_AUDIENCE,
+  type AuthUser,
+} from '../middlewares/auth.middleware.js'
 import type {
   LoginInput,
   RegisterCustomerInput,
@@ -199,20 +203,24 @@ export class AuthService {
     const isPasswordValid = await bcrypt.compare(input.password, profile.passwordHash)
 
     if (!isPasswordValid) {
-      const currentCount =
-        profile.lockedUntil !== null && profile.lockedUntil <= now ? 0 : profile.failedLoginCount
-      const nextCount = currentCount + 1
-      const shouldLock = nextCount >= MAX_FAILED_LOGIN_ATTEMPTS
+      if (profile.lockedUntil !== null && profile.lockedUntil <= now) {
+        await this.prisma.profile.updateMany({
+          where: { id: profile.id, lockedUntil: { lte: now } },
+          data: { failedLoginCount: 0, lockedUntil: null },
+        })
+      }
 
-      await this.prisma.profile.update({
+      const updated = await this.prisma.profile.update({
         where: { id: profile.id },
-        data: {
-          failedLoginCount: nextCount,
-          lockedUntil: shouldLock ? new Date(now.getTime() + LOCKOUT_DURATION_MS) : null,
-        },
+        data: { failedLoginCount: { increment: 1 } },
+        select: { failedLoginCount: true },
       })
 
-      if (shouldLock) {
+      if (updated.failedLoginCount >= MAX_FAILED_LOGIN_ATTEMPTS) {
+        await this.prisma.profile.update({
+          where: { id: profile.id },
+          data: { lockedUntil: new Date(now.getTime() + LOCKOUT_DURATION_MS) },
+        })
         throw new AppError(
           423,
           'ACCOUNT_LOCKED',
@@ -290,10 +298,10 @@ export class AuthService {
     }
   }
 
-  resolveUserIdFromTokens(tokens: {
+  resolveActorFromTokens(tokens: {
     accessToken?: string | undefined
     refreshToken?: string | undefined
-  }): string | null {
+  }): { id: string; role: UserRole } | null {
     if (tokens.accessToken) {
       try {
         const decoded = jwt.verify(tokens.accessToken, this.env.JWT_ACCESS_SECRET, {
@@ -301,8 +309,9 @@ export class AuthService {
           issuer: this.env.JWT_ISSUER,
           audience: JWT_AUDIENCE,
         })
-        if (typeof decoded === 'object' && decoded !== null && typeof decoded.sub === 'string') {
-          return decoded.sub
+        const parsed = AccessTokenPayloadSchema.safeParse(decoded)
+        if (parsed.success) {
+          return { id: parsed.data.sub, role: parsed.data.role }
         }
       } catch {
         // Fallback to refresh token when access token is already expired
@@ -318,7 +327,7 @@ export class AuthService {
         })
         const parsed = RefreshTokenPayloadSchema.safeParse(decoded)
         if (parsed.success) {
-          return parsed.data.sub
+          return { id: parsed.data.sub, role: parsed.data.role }
         }
       } catch {
         return null
@@ -328,10 +337,10 @@ export class AuthService {
     return null
   }
 
-  async logout(userId: string, allDevices: boolean): Promise<void> {
-    if (!allDevices) return
-    await this.prisma.profile.update({
-      where: { id: userId },
+  async logout(actor: { id: string; role: UserRole }, allDevices: boolean): Promise<void> {
+    if (!allDevices && actor.role !== 'ADMIN') return
+    await this.prisma.profile.updateMany({
+      where: { id: actor.id },
       data: {
         tokenVersion: { increment: 1 },
       },

@@ -5,7 +5,11 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../../src/app.js'
 import { loadEnv, type AppEnv } from '../../src/config/env.js'
-import { ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME } from '../../src/middlewares/auth.middleware.js'
+import {
+  ACCESS_COOKIE_NAME,
+  REFRESH_COOKIE_NAME,
+  SESSION_HINT_COOKIE_NAME,
+} from '../../src/middlewares/auth.middleware.js'
 
 const TEST_DB_URL =
   process.env.TEST_DATABASE_URL ??
@@ -83,6 +87,7 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     authLimit?: number
     registerLimit?: number
     adminLoginLimit?: number
+    refreshLimit?: number
   }) {
     return createApp(env, {
       prisma,
@@ -91,6 +96,7 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
         authLimit: overrides?.authLimit ?? 100,
         registerLimit: overrides?.registerLimit ?? 100,
         adminLoginLimit: overrides?.adminLoginLimit ?? 100,
+        refreshLimit: overrides?.refreshLimit ?? 100,
       },
     })
   }
@@ -148,10 +154,16 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     const cookies = extractCookies(created.headers['set-cookie'])
     const accessCookie = cookies.find((c) => c.startsWith(`${ACCESS_COOKIE_NAME}=`))
     const refreshCookie = cookies.find((c) => c.startsWith(`${REFRESH_COOKIE_NAME}=`))
+    const hintCookie = cookies.find((c) => c.startsWith(`${SESSION_HINT_COOKIE_NAME}=`))
     expect(accessCookie).toContain('HttpOnly')
     expect(accessCookie).toContain('SameSite=Lax')
     expect(refreshCookie).toContain('HttpOnly')
     expect(refreshCookie).toContain('Path=/api/auth')
+    expect(hintCookie).toContain(`${SESSION_HINT_COOKIE_NAME}=1`)
+    expect(hintCookie).toContain('SameSite=Lax')
+    expect(hintCookie).not.toContain('HttpOnly')
+    expect(created.headers['cache-control']).toBe('no-store')
+    expect(created.headers['pragma']).toBe('no-cache')
 
     // Duplicate email rejected with 409
     const duplicate = await request(app)
@@ -188,6 +200,8 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     expect(me.status).toBe(200)
     expect(me.body.data.email).toBe('sinta@auth-stage2.test')
     expect(me.body.data.passwordHash).toBeUndefined()
+    expect(me.headers['cache-control']).toBe('no-store')
+    expect(me.headers['pragma']).toBe('no-cache')
 
     // PATCH /api/auth/me rejects forbidden field `role`
     const patchTamper = await request(app)
@@ -253,6 +267,7 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     expect(expiredAccessLogout.status).toBe(200)
     const clearedCookies = extractCookies(expiredAccessLogout.headers['set-cookie']).join('\n')
     expect(clearedCookies).toContain(`${REFRESH_COOKIE_NAME}=;`)
+    expect(clearedCookies).toContain(`${SESSION_HINT_COOKIE_NAME}=;`)
 
     const refreshAfterExpiredLogout = await request(app)
       .post('/api/auth/refresh')
@@ -350,9 +365,32 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
       .set('Cookie', adminCookies)
     expect(adminSession.status).toBe(200)
     expect(adminSession.body.data.email).toBe('ops-admin@auth-stage2.test')
+    expect(adminSession.headers['cache-control']).toBe('no-store')
+    expect(adminSession.headers['pragma']).toBe('no-cache')
+
+    // M2: Default Admin logout ({}) always increments token_version and immediately revokes hp_at & hp_rt
+    const adminLogout = await request(app)
+      .post('/api/auth/logout')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookies)
+      .send({})
+    expect(adminLogout.status).toBe(200)
+
+    const adminReplaySession = await request(app)
+      .get('/api/admin/session')
+      .set('Cookie', adminCookies)
+    expect(adminReplaySession.status).toBe(401)
+    expect(adminReplaySession.body.code).toBe('SESSION_REVOKED')
+
+    const adminReplayRefresh = await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookies)
+    expect(adminReplayRefresh.status).toBe(401)
+    expect(adminReplayRefresh.body.code).toBe('SESSION_REVOKED')
   })
 
-  it('enforces 5-strike per-account lockout (423) and brute-force IP rate limiting (429)', async () => {
+  it('enforces 5-strike sequential lockout (423) and brute-force IP rate limiting (429)', async () => {
     const appLockout = makeApp({ authLimit: 50 })
     await request(appLockout)
       .post('/api/auth/register')
@@ -404,6 +442,84 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
       .send({ email: 'nope@auth-stage2.test', password: 'WrongPassword00' })
     expect(third.status).toBe(429)
     expect(third.body.code).toBe('RATE_LIMIT_EXCEEDED')
-  })
+  }, 15_000)
+
+  it('enforces atomic concurrent lockout (M1), CSRF guards on auth mutations (L2), and logout rate limit (L1)', async () => {
+    // M1: Concurrent failed logins atomically increment failedLoginCount and lock account
+    const appConcurrent = makeApp({ authLimit: 50 })
+    await request(appConcurrent)
+      .post('/api/auth/register')
+      .set('Origin', TEST_ORIGIN)
+      .send({
+        fullName: 'Target Concurrent',
+        email: 'concurrent@auth-stage2.test',
+        whatsappNumber: '081234567894',
+        brandName: 'Concurrent Brand',
+        password: 'CorrectPassword99',
+      })
+
+    const parallelResults = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        request(appConcurrent)
+          .post('/api/auth/login')
+          .set('Origin', TEST_ORIGIN)
+          .send({ email: 'concurrent@auth-stage2.test', password: 'WrongPassword00' }),
+      ),
+    )
+    expect(parallelResults.some((r) => r.status === 423)).toBe(true)
+
+    const afterConcurrentGood = await request(appConcurrent)
+      .post('/api/auth/login')
+      .set('Origin', TEST_ORIGIN)
+      .send({ email: 'concurrent@auth-stage2.test', password: 'CorrectPassword99' })
+    expect(afterConcurrentGood.status).toBe(423)
+    expect(afterConcurrentGood.body.code).toBe('ACCOUNT_LOCKED')
+
+    // L2: Cross-origin CSRF & missing header blocked on /api/auth/refresh and /api/auth/logout
+    const csrfReg = await request(appConcurrent)
+      .post('/api/auth/register')
+      .set('Origin', TEST_ORIGIN)
+      .send({
+        fullName: 'CSRF Guard User',
+        email: 'csrf@auth-stage2.test',
+        whatsappNumber: '081234567895',
+        brandName: 'CSRF Brand',
+        password: 'CorrectPassword99',
+      })
+    const csrfCookies = toCookieHeader(csrfReg.headers['set-cookie'])
+
+    const evilRefresh = await request(appConcurrent)
+      .post('/api/auth/refresh')
+      .set('Origin', 'https://evil.example')
+      .set('Cookie', csrfCookies)
+    expect(evilRefresh.status).toBe(403)
+    expect(evilRefresh.body.code).toBe('CSRF_ORIGIN_REJECTED')
+
+    const evilLogout = await request(appConcurrent)
+      .post('/api/auth/logout')
+      .set('Origin', 'https://evil.example')
+      .set('Cookie', csrfCookies)
+      .send({ allDevices: true })
+    expect(evilLogout.status).toBe(403)
+    expect(evilLogout.body.code).toBe('CSRF_ORIGIN_REJECTED')
+
+    const noHeaderLogout = await request(appConcurrent)
+      .post('/api/auth/logout')
+      .set('Cookie', csrfCookies)
+      .send({ allDevices: true })
+    expect(noHeaderLogout.status).toBe(403)
+    expect(noHeaderLogout.body.code).toBe('CSRF_HEADER_REQUIRED')
+
+    // L1: Dedicated rate limit on POST /api/auth/logout
+    const appLogoutRateLimited = makeApp({ refreshLimit: 2 })
+    await request(appLogoutRateLimited).post('/api/auth/logout').set('Origin', TEST_ORIGIN).send({})
+    await request(appLogoutRateLimited).post('/api/auth/logout').set('Origin', TEST_ORIGIN).send({})
+    const thirdLogout = await request(appLogoutRateLimited)
+      .post('/api/auth/logout')
+      .set('Origin', TEST_ORIGIN)
+      .send({})
+    expect(thirdLogout.status).toBe(429)
+    expect(thirdLogout.body.code).toBe('RATE_LIMIT_EXCEEDED')
+  }, 15_000)
 })
 

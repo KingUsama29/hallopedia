@@ -1,6 +1,6 @@
 import { Router, type RequestHandler } from 'express'
 import type { createAuthController } from '../controllers/auth.controller.js'
-import { requireRole } from '../middlewares/auth.middleware.js'
+import { noStoreResponse, requireRole } from '../middlewares/auth.middleware.js'
 import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
 import { LoginSchema } from '../validators/auth.validator.js'
@@ -17,6 +17,7 @@ export function createAdminRouter({
   rateLimiters,
 }: AdminRouterDeps): Router {
   const router = Router()
+  router.use(noStoreResponse)
 
   // Public admin login route (rate-limited strictly, no session required)
   router.post(
