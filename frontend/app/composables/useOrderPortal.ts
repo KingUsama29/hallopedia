@@ -376,6 +376,7 @@ export function useOrderPortal() {
     hydrateOrders,
     fetchOrderById,
     fetchOrderQuote,
+    upsertOrderDetail,
     syncExpiredOrders,
     getCustomerOrderById,
     submitCheckoutOrder,

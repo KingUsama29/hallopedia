@@ -10,14 +10,14 @@ import { useCatalogData } from '~/composables/useCatalogData'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { CONTENT_FORMAT_LABELS, DISTRIBUTION_MODE_LABELS, PAYMENT_SCHEME_LABELS, SERVICE_TYPE_LABELS, formatIdr } from '~/data/catalog'
-import { ORDER_PAYMENT_EXPIRY_HOURS, ORDER_STATUS_LABELS, formatRemainingPaymentWindow, formatShortDateTime, formatWitaExpiryTimestamp, resolveEffectivePaymentExpiryIso, type PaymentChannel } from '~/data/orders'
+import { ORDER_PAYMENT_EXPIRY_HOURS, ORDER_STATUS_LABELS, formatRemainingPaymentWindow, formatShortDateTime, formatWitaExpiryTimestamp, resolveEffectivePaymentExpiryIso } from '~/data/orders'
 
 definePageMeta({ middleware: 'auth' })
 
 const route = useRoute()
 const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
-const { fetchOrderById, syncExpiredOrders, getCustomerOrderById, finalizePaymentPreview, recreateDraftFromOrder } = useOrderPortal()
+const { fetchOrderById, syncExpiredOrders, getCustomerOrderById, recreateDraftFromOrder } = useOrderPortal()
 
 const isPaymentModalOpen = ref(false)
 const isDetailLoading = ref(true)
@@ -89,9 +89,9 @@ async function handleRecreateExpiredOrder() {
   await navigateTo('/checkout')
 }
 
-function handlePaymentComplete(payload: { orderId: string; channel: Exclude<PaymentChannel, 'INVOICE'>; outcome: 'SUCCESS' | 'PENDING' }) {
-  finalizePaymentPreview(payload.orderId, payload.channel, payload.outcome)
+function handlePaymentSynced() {
   isPaymentModalOpen.value = false
+  if (orderId.value) void loadDetail(orderId.value)
 }
 
 async function openUnreadAdminChat() {
@@ -380,7 +380,7 @@ async function openUnreadAdminChat() {
       :is-open="isPaymentModalOpen"
       :order="order"
       @close="isPaymentModalOpen = false"
-      @complete="handlePaymentComplete"
+      @synced="handlePaymentSynced"
     />
   </div>
 </template>

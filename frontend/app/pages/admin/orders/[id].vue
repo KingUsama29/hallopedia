@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   ArrowLeft,
   CalendarClock,
@@ -47,14 +47,19 @@ useSeoMeta({
 })
 
 const route = useRoute()
-const { allOrders, hydrateAdminOrders } = useAdminPortal()
-
-onMounted(() => {
-  hydrateAdminOrders()
-})
-
+const { allOrders, fetchAdminOrderById } = useAdminPortal()
 const orderId = computed(() => String(route.params.id ?? ''))
+const isLoadingDetail = ref(false)
 const order = computed(() => allOrders.value.find((item) => item.id === orderId.value) ?? null)
+
+async function loadOrderDetail(id: string) {
+  if (!id) return
+  isLoadingDetail.value = true
+  try { await fetchAdminOrderById(id) } finally { isLoadingDetail.value = false }
+}
+
+onMounted(() => { void loadOrderDetail(orderId.value) })
+watch(orderId, (nextId, prevId) => { if (nextId && nextId !== prevId) void loadOrderDetail(nextId) })
 
 const expiryIso = computed(() => (order.value ? resolveEffectivePaymentExpiryIso(order.value) : null))
 const expiryWindow = computed(() => (expiryIso.value ? formatRemainingPaymentWindow(expiryIso.value) : null))
@@ -102,9 +107,11 @@ function handlePrintOrder() {
 
 <template>
   <div v-if="!order" class="admin-card rounded-2xl p-8 text-center">
-    <h1 class="m-0 text-[22px] font-extrabold text-[var(--adm-text)]">Pesanan Tidak Ditemukan</h1>
+    <h1 class="m-0 text-[22px] font-extrabold text-[var(--adm-text)]">
+      {{ isLoadingDetail ? 'Memuat Detail Pesanan...' : 'Pesanan Tidak Ditemukan' }}
+    </h1>
     <p class="mt-2 mb-0 text-[13px] text-[var(--adm-text-muted)]">
-      ID pesanan tidak tersedia di data operasional saat ini.
+      {{ isLoadingDetail ? 'Mengambil data terbaru pesanan dari server operasional Hallopedia.' : 'ID pesanan tidak tersedia di data operasional saat ini.' }}
     </p>
     <div class="mt-5">
       <NuxtLink

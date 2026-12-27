@@ -122,7 +122,7 @@ onMounted(async () => {
   }
 
   await loadAdminCatalog()
-  hydrateAdminOrders(true)
+  await hydrateAdminOrders(true)
   syncExpiredOrders()
   syncTimer = setInterval(() => {
     syncExpiredOrders()

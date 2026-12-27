@@ -9,13 +9,13 @@ import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { DISTRIBUTION_MODE_LABELS, PAYMENT_SCHEME_LABELS, SERVICE_TYPE_LABELS, formatIdr, type PaymentScheme } from '~/data/catalog'
 import { ORDER_DASHBOARD_TABS, computeDashboardMetrics, countOrderUnreadAdmin, filterAndSearchOrders, matchesOrderTab, resolveOrderCardAction, type OrderDashboardFilter, type OrderDashboardSort, type OrderDashboardTab } from '~/data/order-dashboard'
-import { ORDER_PAYMENT_EXPIRY_HOURS, ORDER_STATUS_LABELS, formatIndonesianFullDateTime, formatRemainingPaymentWindow, formatShortDateTime, formatWitaExpiryTimestamp, resolveEffectivePaymentExpiryIso, type OrderRecord, type PaymentChannel } from '~/data/orders'
+import { ORDER_PAYMENT_EXPIRY_HOURS, ORDER_STATUS_LABELS, formatIndonesianFullDateTime, formatRemainingPaymentWindow, formatShortDateTime, formatWitaExpiryTimestamp, resolveEffectivePaymentExpiryIso, type OrderRecord } from '~/data/orders'
 
 definePageMeta({ middleware: 'auth' })
 
 const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
-const { customerOrders, isOrdersHydrated, hydrateOrders, syncExpiredOrders, getCustomerOrderById, finalizePaymentPreview, recreateDraftFromOrder } = useOrderPortal()
+const { customerOrders, isOrdersHydrated, hydrateOrders, syncExpiredOrders, getCustomerOrderById, recreateDraftFromOrder } = useOrderPortal()
 
 const nowMs = ref(Date.now())
 let expiryTimer: ReturnType<typeof setInterval> | null = null
@@ -53,13 +53,9 @@ function handleToggleUnread() {
   }
 }
 
-function handleQuickPaymentComplete(payload: {
-  orderId: string
-  channel: Exclude<PaymentChannel, 'INVOICE'>
-  outcome: 'SUCCESS' | 'PENDING'
-}) {
-  finalizePaymentPreview(payload.orderId, payload.channel, payload.outcome)
+function handleQuickPaymentSynced() {
   quickPayOrderId.value = null
+  void hydrateOrders(true)
 }
 
 function getOrderExpiryHint(order: OrderRecord): string | null {
@@ -384,7 +380,7 @@ onBeforeUnmount(() => {
       :is-open="Boolean(quickPayOrder)"
       :order="quickPayOrder"
       @close="quickPayOrderId = null"
-      @complete="handleQuickPaymentComplete"
+      @synced="handleQuickPaymentSynced"
     />
   </div>
 </template>

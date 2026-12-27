@@ -9,12 +9,12 @@ import {
   FileCheck2,
   ReceiptText,
 } from '@lucide/vue'
+import { getWitaIsoDate } from '~/data/admin-timeseries'
 import { formatIdr, PAYMENT_SCHEME_LABELS } from '~/data/catalog'
 import { buildOrderPaymentMilestones, canCancelOrder } from '~/data/order-dashboard'
 import {
   formatIndonesianFullDateTime,
   formatPaymentChannelLabel,
-  getLocalTodayIsoDate,
   type OrderRecord,
 } from '~/data/orders'
 
@@ -24,10 +24,11 @@ const props = defineProps<{
 
 const { approveOrderInvoice, settleOrderInvoice, rejectOrCancelOrder } = useAdminPortal()
 
-const todayIso = getLocalTodayIsoDate()
+const todayIso = getWitaIsoDate(Date.now())
 const invoiceDueDate = ref('')
 const isCancelConfirmOpen = ref(false)
 const cancelReason = ref('')
+const isSubmitting = ref(false)
 const feedbackStatus = ref('')
 const feedbackError = ref('')
 
@@ -56,44 +57,62 @@ const isClosedOrder = computed(
   () => props.order.status === 'CANCELLED' || props.order.status === 'EXPIRED',
 )
 
-function handleApproveInvoice() {
+async function handleApproveInvoice() {
+  if (isSubmitting.value) return
   feedbackStatus.value = ''
   feedbackError.value = ''
-  const res = approveOrderInvoice(props.order.id, invoiceDueDate.value || null)
-  if (!res.ok) {
-    feedbackError.value = res.error
-    return
+  isSubmitting.value = true
+  try {
+    const res = await approveOrderInvoice(props.order.id, invoiceDueDate.value || null)
+    if (!res.ok) {
+      feedbackError.value = res.error
+      return
+    }
+    feedbackStatus.value = invoiceDueDate.value
+      ? `Invoice resmi disetujui dengan jatuh tempo ${formatIndonesianFullDateTime(invoiceDueDate.value)}.`
+      : 'Invoice resmi disetujui. Pelanggan kini dapat melengkapi brief & penjadwalan.'
+  } finally {
+    isSubmitting.value = false
   }
-  feedbackStatus.value = invoiceDueDate.value
-    ? `Invoice resmi disetujui dengan jatuh tempo ${formatIndonesianFullDateTime(invoiceDueDate.value)}.`
-    : 'Invoice resmi disetujui. Pelanggan kini dapat melengkapi brief & penjadwalan.'
 }
 
-function handleSettleInvoice() {
+async function handleSettleInvoice() {
+  if (isSubmitting.value) return
   feedbackStatus.value = ''
   feedbackError.value = ''
-  const res = settleOrderInvoice(props.order.id)
-  if (!res.ok) {
-    feedbackError.value = res.error
-    return
+  isSubmitting.value = true
+  try {
+    const res = await settleOrderInvoice(props.order.id)
+    if (!res.ok) {
+      feedbackError.value = res.error
+      return
+    }
+    feedbackStatus.value = 'Pelunasan Invoice dicatat resmi. Status pembayaran kini LUNAS.'
+  } finally {
+    isSubmitting.value = false
   }
-  feedbackStatus.value = 'Pelunasan Invoice dicatat resmi. Status pembayaran kini LUNAS.'
 }
 
-function handleRejectOrCancel() {
+async function handleRejectOrCancel() {
+  if (isSubmitting.value) return
   feedbackStatus.value = ''
   feedbackError.value = ''
-  const res = rejectOrCancelOrder(props.order.id, cancelReason.value)
-  if (!res.ok) {
-    feedbackError.value = res.error
-    return
+  isSubmitting.value = true
+  try {
+    const res = await rejectOrCancelOrder(props.order.id, cancelReason.value)
+    if (!res.ok) {
+      feedbackError.value = res.error
+      return
+    }
+    isCancelConfirmOpen.value = false
+    cancelReason.value = ''
+    feedbackStatus.value =
+      invoiceSummary.value
+        ? 'Pengajuan Invoice ditolak/dibatalkan dan tercatat di jejak audit.'
+        : 'Pesanan yang belum dibayar berhasil dibatalkan oleh Admin.'
+  } finally {
+    isSubmitting.value = false
   }
-  isCancelConfirmOpen.value = false
-  cancelReason.value = ''
-  feedbackStatus.value =
-    invoiceSummary.value
-      ? 'Pengajuan Invoice ditolak/dibatalkan dan tercatat di jejak audit.'
-      : 'Pesanan yang belum dibayar berhasil dibatalkan oleh Admin.'
 }
 </script>
 
@@ -222,21 +241,23 @@ function handleRejectOrCancel() {
         </div>
         <button
           type="submit"
-          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[11px] font-extrabold text-white transition-colors hover:bg-[#ed3541]"
+          :disabled="isSubmitting"
+          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[11px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-wait disabled:opacity-60"
         >
           <FileCheck2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-          <span>Setujui Invoice &amp; Buka Brief</span>
+          <span>{{ isSubmitting ? 'Menyimpan...' : 'Setujui Invoice & Buka Brief' }}</span>
         </button>
       </form>
 
       <div v-else-if="invoiceSummary && invoiceSummary.remainingIdr > 0">
         <button
           type="button"
-          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--adm-pill-active-bg)] px-5 text-[11px] font-extrabold text-[var(--adm-pill-active-text)] transition-colors hover:bg-emerald-800 hover:text-white"
+          :disabled="isSubmitting"
+          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--adm-pill-active-bg)] px-5 text-[11px] font-extrabold text-[var(--adm-pill-active-text)] transition-colors hover:bg-emerald-800 hover:text-white disabled:cursor-wait disabled:opacity-60"
           @click="handleSettleInvoice"
         >
           <CheckCircle2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-          <span>Tandai Invoice Lunas ({{ formatIdr(invoiceSummary.remainingIdr) }})</span>
+          <span>{{ isSubmitting ? 'Memproses...' : `Tandai Invoice Lunas (${formatIdr(invoiceSummary.remainingIdr)})` }}</span>
         </button>
       </div>
 
@@ -244,7 +265,8 @@ function handleRejectOrCancel() {
         <button
           v-if="!isCancelConfirmOpen"
           type="button"
-          class="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3.5 text-[11px] font-bold text-[var(--adm-text-muted)] transition-colors hover:border-[#c81e2b] hover:text-[var(--adm-accent-text)] max-lg:min-h-[44px]"
+          :disabled="isSubmitting"
+          class="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3.5 text-[11px] font-bold text-[var(--adm-text-muted)] transition-colors hover:border-[#c81e2b] hover:text-[var(--adm-accent-text)] disabled:opacity-60 max-lg:min-h-[44px]"
           @click="isCancelConfirmOpen = true"
         >
           <Ban class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
@@ -253,12 +275,13 @@ function handleRejectOrCancel() {
 
         <div v-else class="rounded-xl border border-[#c81e2b]/40 bg-[var(--adm-surface-muted)] p-4">
           <label for="admin-cancel-reason" class="block text-[10px] font-bold tracking-[1.1px] text-[var(--adm-text)] uppercase">
-            Alasan Penolakan / Pembatalan (Tercatat di Log &amp; Chat Pelanggan)
+            Alasan Penolakan / Pembatalan {{ invoiceSummary ? '(Minimal 10 Karakter · Tercatat di Audit)' : '(Tercatat di Log & Chat Pelanggan)' }}
           </label>
           <input
             id="admin-cancel-reason"
             v-model="cancelReason"
             type="text"
+            :minlength="invoiceSummary ? 10 : undefined"
             maxlength="240"
             placeholder="Contoh: Nomor PO tidak sesuai atau permintaan pembatalan dari PIC via WA"
             class="mt-2 min-h-[44px] w-full rounded-xl border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3 text-[12px] text-[var(--adm-text)] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
@@ -266,13 +289,15 @@ function handleRejectOrCancel() {
           <div class="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
-              class="min-h-[44px] cursor-pointer rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white hover:bg-[#ed3541]"
+              :disabled="isSubmitting"
+              class="min-h-[44px] cursor-pointer rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white hover:bg-[#ed3541] disabled:cursor-wait disabled:opacity-60"
               @click="handleRejectOrCancel"
             >
-              Konfirmasi Batalkan
+              {{ isSubmitting ? 'Memproses...' : 'Konfirmasi Batalkan' }}
             </button>
             <button
               type="button"
+              :disabled="isSubmitting"
               class="min-h-[44px] cursor-pointer rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-4 text-[11px] font-bold text-[var(--adm-text)]"
               @click="isCancelConfirmOpen = false"
             >
