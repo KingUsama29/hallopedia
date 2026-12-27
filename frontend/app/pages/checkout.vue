@@ -1,23 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import CheckoutOrderSummary from '~/components/checkout/CheckoutOrderSummary.vue'
-import CheckoutPaymentModal from '~/components/checkout/CheckoutPaymentModal.vue'
 import CheckoutScheduleSection from '~/components/checkout/CheckoutScheduleSection.vue'
 import PortalTopBar from '~/components/portal/PortalTopBar.vue'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
-import { useOrderPortal } from '~/composables/useOrderPortal'
+import { useOrderPortal, type ServerOrderQuote } from '~/composables/useOrderPortal'
 import { handleRadioGroupKeydown } from '~/composables/useRadioGroupNavigation'
 import { PAYMENT_SCHEME_LABELS, formatIdr, type PaymentScheme } from '~/data/catalog'
-import { getLocalTodayIsoDate, resolveCheckoutPricing, type OrderRecord, type PaymentChannel } from '~/data/orders'
+import { getLocalTodayIsoDate, resolveCheckoutPricing } from '~/data/orders'
 
 definePageMeta({ middleware: 'auth' })
 
 const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { orderDraft, recreateNotice, clearRecreateNotice, hydrateOrderDraft } = useOrderDraft()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
-const { hydrateOrders, previewDraftCheckoutOrder, commitPendingOrderWithPayment, submitCheckoutOrder } = useOrderPortal()
+const { fetchOrderQuote, submitCheckoutOrder } = useOrderPortal()
 
 const brandName = ref('')
 const contactWhatsapp = ref('')
@@ -31,30 +30,53 @@ const visitMeetingMapsUrl = ref('')
 const initialNotes = ref('')
 const formError = ref('')
 const formErrorRef = ref<HTMLElement | null>(null)
+const isSubmitting = ref(false)
+const serverQuote = ref<ServerOrderQuote | null>(null)
+let quoteRequestSeq = 0
+let lastQuoteKey = ''
 
-const stagedPaymentOrder = ref<OrderRecord | null>(null)
-const isPaymentModalOpen = ref(false)
 const todayIsoDate = computed(() => getLocalTodayIsoDate())
 
-const pricingSummary = computed(() => {
-  if (!orderDraft.value) return null
-  return resolveCheckoutPricing(
-    orderDraft.value,
-    accounts.value,
-    packages.value,
-    selectedScheme.value,
-  )
-})
+const pricingSummary = computed(() =>
+  orderDraft.value
+    ? resolveCheckoutPricing(orderDraft.value, accounts.value, packages.value, selectedScheme.value)
+    : null,
+)
+const effectiveTotalIdr = computed(() => serverQuote.value?.totalIdr ?? pricingSummary.value?.totalIdr ?? 0)
+const effectivePayNowIdr = computed(() => serverQuote.value?.payNowIdr ?? pricingSummary.value?.payNowIdr ?? 0)
+const effectiveRemainingIdr = computed(() => serverQuote.value?.remainingAfterPayNowIdr ?? pricingSummary.value?.remainingIdr ?? 0)
+const effectiveAllowedSchemes = computed(() => serverQuote.value?.allowedPaymentSchemes ?? pricingSummary.value?.allowedSchemes ?? [])
+
+async function refreshServerQuote() {
+  if (!orderDraft.value || !import.meta.client) {
+    serverQuote.value = null
+    lastQuoteKey = ''
+    return
+  }
+  const key = JSON.stringify({ scheme: selectedScheme.value, items: orderDraft.value.items })
+  if (key === lastQuoteKey) return
+  lastQuoteKey = key
+  const seq = ++quoteRequestSeq
+  const quote = await fetchOrderQuote(orderDraft.value, selectedScheme.value)
+  if (seq !== quoteRequestSeq) return
+  serverQuote.value = quote
+  if (!quote) lastQuoteKey = ''
+}
 
 watch(
   orderDraft,
   (draft) => {
-    if (!draft) return
-    const check = resolveCheckoutPricing(draft, accounts.value, packages.value, draft.paymentScheme)
-    selectedScheme.value = check.effectiveScheme
+    if (!draft) {
+      serverQuote.value = null
+      lastQuoteKey = ''
+      return
+    }
+    selectedScheme.value = resolveCheckoutPricing(draft, accounts.value, packages.value, draft.paymentScheme).effectiveScheme
   },
   { immediate: true },
 )
+
+watch([orderDraft, selectedScheme], () => void refreshServerQuote(), { immediate: true, flush: 'post' })
 
 watch(
   currentCustomer,
@@ -69,14 +91,11 @@ watch(
 onMounted(async () => {
   await hydrateCatalogOverrides()
   await hydrateAuth()
-  hydrateOrders()
   hydrateOrderDraft(accounts.value, packages.value)
-
   if (!currentCustomer.value) {
     await navigateTo({ path: '/login', query: { redirect: '/checkout' } })
     return
   }
-
   brandName.value = currentCustomer.value.brandName
   contactWhatsapp.value = currentCustomer.value.whatsappNumber
 })
@@ -96,63 +115,38 @@ async function setFormError(message: string) {
 }
 
 async function handleCheckoutSubmit() {
+  if (isSubmitting.value) return
   formError.value = ''
   if (!currentCustomer.value || !orderDraft.value) return
 
-  const payload = {
-    customer: currentCustomer.value,
-    draft: orderDraft.value,
-    brandName: brandName.value,
-    contactWhatsapp: contactWhatsapp.value,
-    paymentScheme: selectedScheme.value,
-    invoiceCompanyName: invoiceCompanyName.value,
-    invoicePoNumber: invoicePoNumber.value,
-    targetPublishDate: targetPublishDate.value,
-    targetPublishTimeWita: targetPublishTimeWita.value,
-    visitMeetingLocation: visitMeetingLocation.value,
-    visitMeetingMapsUrl: visitMeetingMapsUrl.value,
-    initialNotes: initialNotes.value,
-  }
-
-  if (selectedScheme.value === 'INVOICE') {
-    const result = submitCheckoutOrder(payload, accounts.value, packages.value)
+  isSubmitting.value = true
+  try {
+    const result = await submitCheckoutOrder(
+      {
+        customer: currentCustomer.value,
+        draft: orderDraft.value,
+        brandName: brandName.value,
+        contactWhatsapp: contactWhatsapp.value,
+        paymentScheme: selectedScheme.value,
+        invoiceCompanyName: invoiceCompanyName.value,
+        invoicePoNumber: invoicePoNumber.value,
+        targetPublishDate: targetPublishDate.value,
+        targetPublishTimeWita: targetPublishTimeWita.value,
+        visitMeetingLocation: visitMeetingLocation.value,
+        visitMeetingMapsUrl: visitMeetingMapsUrl.value,
+        initialNotes: initialNotes.value,
+      },
+      accounts.value,
+      packages.value,
+    )
     if (!result.ok) {
       await setFormError(result.error)
       return
     }
     await navigateTo(`/dashboard/orders/${result.order.id}`)
-    return
+  } finally {
+    isSubmitting.value = false
   }
-
-  const previewResult = previewDraftCheckoutOrder(payload, accounts.value, packages.value)
-  if (!previewResult.ok) {
-    await setFormError(previewResult.error)
-    return
-  }
-
-  stagedPaymentOrder.value = previewResult.order
-  isPaymentModalOpen.value = true
-}
-
-function handleClosePaymentModal() {
-  isPaymentModalOpen.value = false
-  stagedPaymentOrder.value = null
-}
-
-async function handlePaymentComplete(payload: {
-  orderId: string
-  channel: Exclude<PaymentChannel, 'INVOICE'>
-  outcome: 'SUCCESS' | 'PENDING'
-}) {
-  if (!stagedPaymentOrder.value) return
-  const committed = commitPendingOrderWithPayment(
-    stagedPaymentOrder.value,
-    payload.channel,
-    payload.outcome,
-  )
-  isPaymentModalOpen.value = false
-  stagedPaymentOrder.value = null
-  await navigateTo(`/dashboard/orders/${committed.id}`)
 }
 </script>
 
@@ -301,10 +295,10 @@ async function handlePaymentComplete(payload: {
               class="grid gap-2.5 sm:grid-cols-3"
               role="radiogroup"
               aria-label="Pilih skema pembayaran"
-              @keydown="handleRadioGroupKeydown($event, pricingSummary.allowedSchemes, selectedScheme, (s) => (selectedScheme = s))"
+              @keydown="handleRadioGroupKeydown($event, effectiveAllowedSchemes, selectedScheme, (s) => (selectedScheme = s))"
             >
               <button
-                v-for="scheme in pricingSummary.allowedSchemes"
+                v-for="scheme in effectiveAllowedSchemes"
                 :key="scheme"
                 type="button"
                 role="radio"
@@ -361,34 +355,34 @@ async function handlePaymentComplete(payload: {
 
           <button
             type="submit"
-            class="flex min-h-[50px] w-full cursor-pointer items-center justify-between bg-[#c81e2b] px-6 py-3.5 text-[11px] font-bold tracking-[1.6px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
+            :disabled="isSubmitting"
+            class="flex min-h-[50px] w-full cursor-pointer items-center justify-between bg-[#c81e2b] px-6 py-3.5 text-[11px] font-bold tracking-[1.6px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
           >
             <span>
-              {{ selectedScheme === 'INVOICE' ? 'AJUKAN INVOICE & BUAT PESANAN' : 'BUAT PESANAN & LANJUT KE PEMBAYARAN' }}
+              {{
+                isSubmitting
+                  ? 'MEMPROSES PESANAN...'
+                  : selectedScheme === 'INVOICE'
+                    ? 'AJUKAN INVOICE & BUAT PESANAN'
+                    : 'BUAT PESANAN & LANJUT KE PEMBAYARAN'
+              }}
             </span>
             <span aria-hidden="true">→</span>
           </button>
         </form>
 
         <CheckoutOrderSummary
-          :source-name="pricingSummary.sourceName"
-          :service-type="pricingSummary.serviceType"
+          :source-name="serverQuote?.sourceName ?? pricingSummary.sourceName"
+          :service-type="serverQuote?.serviceType ?? pricingSummary.serviceType"
           :resolved-lines="pricingSummary.resolvedLines"
-          :total-idr="pricingSummary.totalIdr"
-          :pay-now-idr="pricingSummary.payNowIdr"
-          :remaining-idr="pricingSummary.remainingIdr"
+          :total-idr="effectiveTotalIdr"
+          :pay-now-idr="effectivePayNowIdr"
+          :remaining-idr="effectiveRemainingIdr"
           :selected-scheme="selectedScheme"
         />
         </div>
       </div>
     </section>
-
-    <CheckoutPaymentModal
-      :is-open="isPaymentModalOpen"
-      :order="stagedPaymentOrder"
-      @close="handleClosePaymentModal"
-      @complete="handlePaymentComplete"
-    />
   </div>
 </template>
 

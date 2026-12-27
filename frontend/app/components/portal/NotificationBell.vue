@@ -17,7 +17,7 @@ interface UnreadOrderNotification {
 
 const route = useRoute()
 const panelId = `notif-popover-${useId()}`
-const { hydrateAuth } = useCustomerAuth()
+const { currentCustomer, hydrateAuth } = useCustomerAuth()
 const { customerOrders, totalUnreadMessages, hydrateOrders } = useOrderPortal()
 const {
   notificationPermission,
@@ -72,7 +72,9 @@ function closePopover(restoreFocus: boolean = false) {
 }
 
 async function openPopover() {
-  hydrateOrders()
+  if (currentCustomer.value) {
+    void hydrateOrders()
+  }
   updatePopoverAnchor()
   isOpen.value = true
   await nextTick()
@@ -118,9 +120,11 @@ watch(
   () => closePopover(false),
 )
 
-onMounted(() => {
-  hydrateAuth()
-  hydrateOrders()
+onMounted(async () => {
+  await hydrateAuth()
+  if (currentCustomer.value) {
+    void hydrateOrders()
+  }
   refreshNotificationPermission()
   window.addEventListener('keydown', handleWindowKeydown)
   window.addEventListener('resize', handleWindowResize)

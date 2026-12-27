@@ -5,6 +5,7 @@ export interface RateLimitProfile {
   windowMs: number
   limit: number
   message: string
+  keyByUser?: boolean
 }
 
 export interface RateLimitOverrides {
@@ -14,6 +15,8 @@ export interface RateLimitOverrides {
   adminLoginLimit?: number
   refreshLimit?: number
   logoutLimit?: number
+  orderQuoteLimit?: number
+  createOrderLimit?: number
   webhookLimit?: number
 }
 
@@ -27,6 +30,9 @@ export function createRateLimiter(profile: RateLimitProfile): RateLimitRequestHa
   return rateLimit({
     windowMs: profile.windowMs,
     limit: profile.limit,
+    ...(profile.keyByUser
+      ? { keyGenerator: (req) => (req.user?.id ? `user:${req.user.id}` : (req.ip ?? 'unknown')) }
+      : {}),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: body,
@@ -64,6 +70,17 @@ export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
       windowMs: 15 * 60_000,
       limit: overrides?.logoutLimit ?? 30,
       message: 'Terlalu banyak permintaan keluar sesi. Coba lagi nanti.',
+    }),
+    orderQuote: createRateLimiter({
+      windowMs: 60_000,
+      limit: overrides?.orderQuoteLimit ?? 60,
+      message: 'Terlalu banyak permintaan kalkulasi harga. Coba lagi dalam 1 menit.',
+    }),
+    createOrder: createRateLimiter({
+      windowMs: 60 * 60_000,
+      limit: overrides?.createOrderLimit ?? 10,
+      message: 'Batas pembuatan pesanan (10 pesanan/jam) terlampaui. Coba lagi nanti.',
+      keyByUser: true,
     }),
     webhook: createRateLimiter({
       windowMs: 60_000,

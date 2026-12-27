@@ -89,6 +89,11 @@ assert.equal(isValidTargetDateInput('2026-11-25', '2026-11-19'), true)
 assert.equal(isValidTargetDateInput('2026-11-18', '2026-11-19'), false, 'Tanggal masa lalu wajib ditolak')
 assert.equal(isValidTargetDateInput('2026-02-31', '2026-11-19'), false, 'Tanggal kalender tidak valid wajib ditolak')
 assert.match(getLocalTodayIsoDate(new Date('2026-11-19T12:00:00Z')), /^\d{4}-\d{2}-\d{2}$/)
+assert.equal(
+  getLocalTodayIsoDate(new Date('2026-11-19T16:30:00Z')),
+  '2026-11-20',
+  '23:30 WIB (16:30 UTC) sudah masuk 00:30 WITA hari berikutnya',
+)
 assert.equal(isValidTimeInput('19:00'), true)
 assert.equal(isValidTimeInput('25:99'), false)
 assert.equal(formatPaymentChannelLabel('VA_BCA'), 'BCA Virtual Account')

@@ -9,6 +9,7 @@ import { createLogger } from './config/logger.js'
 import { getPrismaClient } from './config/prisma.js'
 import { createAuthController } from './controllers/auth.controller.js'
 import { createCatalogController } from './controllers/catalog.controller.js'
+import { createOrderController } from './controllers/order.controller.js'
 import { createRequireAuth } from './middlewares/auth.middleware.js'
 import { createCsrfOriginGuard } from './middlewares/csrfOrigin.middleware.js'
 import { createErrorHandler, notFoundHandler } from './middlewares/errorHandler.middleware.js'
@@ -20,6 +21,8 @@ import { requestIdMiddleware } from './middlewares/requestId.middleware.js'
 import { createApiRouter } from './routes/index.js'
 import { AuthService } from './services/auth.service.js'
 import { CatalogService } from './services/catalog.service.js'
+import { OrderPricingService } from './services/order-pricing.service.js'
+import { OrderService } from './services/order.service.js'
 
 export interface CreateAppOptions {
   logger?: Logger
@@ -40,6 +43,9 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   const authController = createAuthController(authService, env)
   const catalogService = new CatalogService(prisma)
   const catalogController = createCatalogController(catalogService)
+  const orderPricingService = new OrderPricingService(prisma)
+  const orderService = new OrderService(prisma, env, orderPricingService)
+  const orderController = createOrderController(orderService)
   const requireAuth = createRequireAuth(env, (user) => authService.isTokenVersionValid(user))
 
   app.disable('x-powered-by')
@@ -81,6 +87,7 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   const apiRouter = createApiRouter({
     authController,
     catalogController,
+    orderController,
     requireAuth,
     rateLimiters,
   })

@@ -22,7 +22,7 @@ const emit = defineEmits<{
   openPayment: []
 }>()
 
-const { accounts, packages } = useCatalogData()
+const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const {
   cancelCustomerOrder,
   triggerPreviewInvoiceUpdate,
@@ -94,10 +94,10 @@ function handleInvoiceAction(action: InvoicePreviewAction) {
       : 'Tagihan Invoice tercatat Lunas 100%.'
 }
 
-function handleConfirmCancel() {
+async function handleConfirmCancel() {
   actionError.value = ''
   actionSuccess.value = ''
-  const res = cancelCustomerOrder(props.order.id, cancelReason.value)
+  const res = await cancelCustomerOrder(props.order.id, cancelReason.value)
   if (!res.ok) {
     actionError.value = res.error
     return
@@ -121,7 +121,8 @@ function handlePreviewExpire() {
 async function handleRecreateNota() {
   actionError.value = ''
   actionSuccess.value = ''
-  const res = recreateDraftFromOrder(props.order.id, accounts.value, packages.value)
+  await hydrateCatalogOverrides(true)
+  const res = await recreateDraftFromOrder(props.order.id, accounts.value, packages.value)
   if (!res.ok) {
     actionError.value = res.error
     return

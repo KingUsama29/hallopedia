@@ -1,23 +1,24 @@
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
+import { ApiClientError, useApiClient } from '~/composables/useApiClient'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
+import type { CatalogPackage, MediaAccount, OrderNotaDraft, PaymentScheme } from '~/data/catalog'
 import {
-  applyOrderCancellation,
-  applyPreviewInvoiceAction,
-  type InvoicePreviewAction,
-} from '~/data/order-dashboard'
-import { applyOrderBriefSubmission, normalizeStoredOrderRecord } from '~/data/order-workspace'
+  buildCreateOrderRequestBody,
+  toZeroTrustOrderItems,
+  type ServerOrderQuote,
+  type ServerRecreatedDraftPayload,
+} from '~/data/order-api-payload'
 import {
   applyPreviewAdminAction,
   appendCustomerChatMessage,
   markAdminMessagesRead,
   type AdminPreviewAction,
 } from '~/data/order-chat-preview'
+import { applyPreviewInvoiceAction, type InvoicePreviewAction } from '~/data/order-dashboard'
 import {
   applyPaymentExpiryIfDue,
   applySimulatedMidtransPayment,
-  buildRepricedDraftFromOrder,
-  createOrderRecordFromCheckout,
   type CheckoutOrderInput,
   type CheckoutOrderResult,
   type OrderBriefSpec,
@@ -26,32 +27,50 @@ import {
   type PaymentChannel,
   type RecreateDraftResult,
 } from '~/data/orders'
-import type { CatalogPackage, MediaAccount } from '~/data/catalog'
+import { applyOrderBriefSubmission } from '~/data/order-workspace'
 
-const ORDERS_STORAGE_KEY = 'hallopedia:customer-orders:v1'
+export type { ServerOrderQuote }
 
-function isValidOrderRecord(value: unknown): value is OrderRecord {
-  if (!value || typeof value !== 'object') return false
-  const c = value as Record<string, unknown>
-  return (
-    typeof c.id === 'string' &&
-    typeof c.orderCode === 'string' &&
-    typeof c.customerId === 'string' &&
-    typeof c.sourceName === 'string' &&
-    (c.serviceType === 'DIRECT_POST' || c.serviceType === 'VISIT_PRODUCTION') &&
-    typeof c.status === 'string' &&
-    Array.isArray(c.accountsSnapshot) &&
-    !!c.paymentSummary &&
-    typeof c.paymentSummary === 'object'
-  )
+const LEGACY_ORDERS_STORAGE_KEY = 'hallopedia:customer-orders:v1'
+
+let ordersHydrationInFlight: Promise<OrderRecord[]> | null = null
+let activeHydratedCustomerId: string | null = null
+let legacyStorageCleaned = false
+
+function toErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiClientError ? error.message : fallback
+}
+
+function clearLegacyOrdersLocalStorage() {
+  if (!import.meta.client || legacyStorageCleaned) return
+  legacyStorageCleaned = true
+  try {
+    window.localStorage.removeItem(LEGACY_ORDERS_STORAGE_KEY)
+  } catch {
+    // Abaikan jika browser membatasi akses storage
+  }
 }
 
 export function useOrderPortal() {
+  const { apiFetch } = useApiClient()
   const allOrders = useState<OrderRecord[]>('hallopedia:orders:list', () => [])
+  const orderDetailsById = useState<Record<string, OrderRecord>>('hallopedia:orders:details', () => ({}))
   const isOrdersHydrated = useState<boolean>('hallopedia:orders:hydrated', () => false)
 
   const { currentCustomer } = useCustomerAuth()
   const { saveOrderDraft, clearOrderDraft, setRecreateNotice } = useOrderDraft()
+
+  watch(
+    () => currentCustomer.value?.id ?? null,
+    (nextId) => {
+      if (nextId !== activeHydratedCustomerId) {
+        allOrders.value = []
+        orderDetailsById.value = {}
+        isOrdersHydrated.value = nextId === null
+        activeHydratedCustomerId = nextId
+      }
+    },
+  )
 
   const customerOrders = computed<OrderRecord[]>(() => {
     const customerId = currentCustomer.value?.id
@@ -61,122 +80,241 @@ export function useOrderPortal() {
 
   const totalUnreadMessages = computed(() =>
     customerOrders.value.reduce(
-      (sum, order) => sum + order.messages.filter((m) => m.senderRole === 'ADMIN' && !m.readByCustomer).length,
+      (sum, order) =>
+        sum + order.messages.filter((m) => m.senderRole === 'ADMIN' && !m.readByCustomer).length,
       0,
     ),
   )
 
-  function persistOrders() {
-    if (!import.meta.client) return
-    try {
-      window.localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(allOrders.value))
-    } catch {
-      // Abaikan jika browser membatasi localStorage
+  function upsertOrderInState(order: OrderRecord) {
+    const idx = allOrders.value.findIndex((item) => item.id === order.id)
+    if (idx === -1) {
+      allOrders.value = [order, ...allOrders.value]
+      return
     }
+    const nextList = [...allOrders.value]
+    nextList[idx] = order
+    allOrders.value = nextList
+  }
+
+  function upsertOrderDetail(order: OrderRecord) {
+    orderDetailsById.value = { ...orderDetailsById.value, [order.id]: order }
+    upsertOrderInState(order)
   }
 
   function syncExpiredOrders(): boolean {
-    if (allOrders.value.length === 0) return false
     let changed = false
-    const nextList = allOrders.value.map((order) => {
-      const evaluated = applyPaymentExpiryIfDue(order)
-      if (evaluated !== order) changed = true
-      return evaluated
-    })
-    if (changed) {
-      allOrders.value = nextList
-      persistOrders()
+    if (allOrders.value.length > 0) {
+      const nextList = allOrders.value.map((order) => {
+        const evaluated = applyPaymentExpiryIfDue(order)
+        if (evaluated !== order) changed = true
+        return evaluated
+      })
+      if (changed) allOrders.value = nextList
+    }
+    const detailEntries = Object.entries(orderDetailsById.value)
+    if (detailEntries.length > 0) {
+      let detailChanged = false
+      const nextDetails: Record<string, OrderRecord> = {}
+      for (const [id, order] of detailEntries) {
+        const evaluated = applyPaymentExpiryIfDue(order)
+        if (evaluated !== order) detailChanged = true
+        nextDetails[id] = evaluated
+      }
+      if (detailChanged) {
+        orderDetailsById.value = nextDetails
+        changed = true
+      }
     }
     return changed
   }
 
-  function hydrateOrders() {
-    if (!import.meta.client) return
-    if (isOrdersHydrated.value) {
-      syncExpiredOrders()
-      return
-    }
-    try {
-      const raw = window.localStorage.getItem(ORDERS_STORAGE_KEY)
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw)
-        if (Array.isArray(parsed)) {
-          const valid = parsed.filter(isValidOrderRecord)
-          const normalized = valid.map(normalizeStoredOrderRecord)
-          allOrders.value = normalized
-          if (normalized.some((item, i) => item.status !== valid[i]?.status)) {
-            persistOrders()
-          }
-        }
-      }
-    } catch {
+  async function hydrateOrders(forceReload = false): Promise<OrderRecord[]> {
+    if (!import.meta.client) return []
+    clearLegacyOrdersLocalStorage()
+
+    const customerId = currentCustomer.value?.id ?? null
+    if (!customerId) {
       allOrders.value = []
-    } finally {
+      orderDetailsById.value = {}
       isOrdersHydrated.value = true
+      activeHydratedCustomerId = null
+      return []
+    }
+
+    if (isOrdersHydrated.value && activeHydratedCustomerId === customerId && !forceReload) {
+      syncExpiredOrders()
+      return customerOrders.value
+    }
+
+    if (ordersHydrationInFlight && !forceReload) {
+      return ordersHydrationInFlight
+    }
+
+    ordersHydrationInFlight = apiFetch<OrderRecord[]>('/orders', {
+      query: { page: 1, limit: 50 },
+    })
+      .then((res) => {
+        if (currentCustomer.value?.id === customerId) {
+          allOrders.value = res.data
+          activeHydratedCustomerId = customerId
+          const nextDetails = { ...orderDetailsById.value }
+          let evicted = false
+          for (const row of res.data) {
+            const cached = nextDetails[row.id]
+            if (!cached) continue
+            const cachedUnread = cached.messages.filter((m) => m.senderRole === 'ADMIN' && !m.readByCustomer).length
+            if (Date.parse(row.updatedAt) > Date.parse(cached.updatedAt) || row.status !== cached.status || row.messages.length !== cachedUnread) {
+              delete nextDetails[row.id]
+              evicted = true
+            }
+          }
+          if (evicted) orderDetailsById.value = nextDetails
+        }
+        return allOrders.value
+      })
+      .catch(() => allOrders.value)
+      .finally(() => {
+        isOrdersHydrated.value = true
+        ordersHydrationInFlight = null
+      })
+
+    return ordersHydrationInFlight
+  }
+
+  async function fetchOrderById(orderId: string): Promise<OrderRecord | null> {
+    if (!import.meta.client || !orderId || !currentCustomer.value) return null
+    clearLegacyOrdersLocalStorage()
+    try {
+      const res = await apiFetch<OrderRecord>(`/orders/${encodeURIComponent(orderId)}`)
+      upsertOrderDetail(res.data)
+      activeHydratedCustomerId = currentCustomer.value.id
+      isOrdersHydrated.value = true
+      return res.data
+    } catch {
+      isOrdersHydrated.value = true
+      return null
     }
   }
 
   function getCustomerOrderById(orderId: string): OrderRecord | null {
-    hydrateOrders()
     const customerId = currentCustomer.value?.id
     if (!customerId) return null
+    const cachedDetail = orderDetailsById.value[orderId]
+    if (cachedDetail && cachedDetail.customerId === customerId) return cachedDetail
     return allOrders.value.find((order) => order.id === orderId && order.customerId === customerId) ?? null
   }
 
-  function previewDraftCheckoutOrder(
+  async function fetchOrderQuote(
+    draft: OrderNotaDraft,
+    paymentScheme: PaymentScheme,
+  ): Promise<ServerOrderQuote | null> {
+    if (!import.meta.client || draft.items.length === 0) return null
+    try {
+      const res = await apiFetch<ServerOrderQuote>('/orders/quotes', {
+        method: 'POST',
+        body: {
+          items: toZeroTrustOrderItems(draft.items),
+          paymentScheme,
+        },
+        retryOn401: false,
+      })
+      return res.data
+    } catch {
+      return null
+    }
+  }
+
+  async function submitCheckoutOrder(
     input: CheckoutOrderInput,
     activeAccounts: readonly MediaAccount[],
     activePackages: readonly CatalogPackage[],
-  ): CheckoutOrderResult {
-    return createOrderRecordFromCheckout(input, activeAccounts, activePackages)
+  ): Promise<CheckoutOrderResult> {
+    const built = buildCreateOrderRequestBody(input, activeAccounts, activePackages)
+    if (!built.ok) return built
+
+    try {
+      const res = await apiFetch<OrderRecord>('/orders', {
+        method: 'POST',
+        body: built.body,
+      })
+      upsertOrderDetail(res.data)
+      activeHydratedCustomerId = res.data.customerId
+      isOrdersHydrated.value = true
+      clearOrderDraft()
+      return { ok: true, order: res.data }
+    } catch (error) {
+      return {
+        ok: false,
+        error: toErrorMessage(error, 'Gagal membuat pesanan. Silakan periksa data Anda dan coba lagi.'),
+      }
+    }
   }
 
-  function commitPendingOrderWithPayment(
-    pendingOrder: OrderRecord,
-    channel: Exclude<PaymentChannel, 'INVOICE'>,
-    outcome: 'SUCCESS' | 'PENDING',
-  ): OrderRecord {
-    hydrateOrders()
-    const finalized = applySimulatedMidtransPayment(pendingOrder, channel, outcome)
-    allOrders.value = [finalized, ...allOrders.value]
-    persistOrders()
-    clearOrderDraft()
-    return finalized
-  }
-
-  function submitCheckoutOrder(
-    input: CheckoutOrderInput,
-    activeAccounts: readonly MediaAccount[],
-    activePackages: readonly CatalogPackage[],
-  ): CheckoutOrderResult {
-    hydrateOrders()
-    const result = createOrderRecordFromCheckout(input, activeAccounts, activePackages)
-    if (!result.ok) return result
-
-    allOrders.value = [result.order, ...allOrders.value]
-    persistOrders()
-    clearOrderDraft()
-    return result
-  }
-
-  function updateCustomerOrder(
+  async function cancelCustomerOrder(
     orderId: string,
-    transform: (existing: OrderRecord) => OrderRecord | null,
-  ): OrderRecord | null {
-    hydrateOrders()
-    const customerId = currentCustomer.value?.id
-    const idx = allOrders.value.findIndex((o) => o.id === orderId && o.customerId === customerId)
-    if (idx === -1) return null
+    reason?: string,
+  ): Promise<{ ok: true; order: OrderRecord } | { ok: false; error: string }> {
+    try {
+      const res = await apiFetch<OrderRecord>(`/orders/${encodeURIComponent(orderId)}/cancellation`, {
+        method: 'POST',
+        body: { reason: (reason ?? '').trim() },
+      })
+      upsertOrderDetail(res.data)
+      return { ok: true, order: res.data }
+    } catch (error) {
+      return { ok: false, error: toErrorMessage(error, 'Gagal membatalkan pesanan saat ini.') }
+    }
+  }
 
-    const current = allOrders.value[idx]!
-    const nextOrder = transform(current)
-    if (!nextOrder || nextOrder === current) return current
+  async function recreateDraftFromOrder(
+    orderId: string,
+    activeAccounts: readonly MediaAccount[],
+    activePackages: readonly CatalogPackage[],
+  ): Promise<RecreateDraftResult> {
+    try {
+      const res = await apiFetch<ServerRecreatedDraftPayload>(
+        `/orders/${encodeURIComponent(orderId)}/recreations`,
+        { method: 'POST', body: {} },
+      )
+      const data = res.data
+      saveOrderDraft(
+        { items: data.draft.items, paymentScheme: data.draft.paymentScheme },
+        activeAccounts,
+        activePackages,
+      )
+      setRecreateNotice({
+        sourceOrderCode: data.sourceOrderCode,
+        priceChanged: data.priceChanged,
+        previousTotalIdr: data.previousTotalIdr,
+        nextTotalIdr: data.nextTotalIdr,
+        droppedItemsCount: data.droppedItemsCount,
+      })
+      return {
+        ok: true,
+        draft: data.draft,
+        priceChanged: data.priceChanged,
+        previousTotalIdr: data.previousTotalIdr,
+        droppedItemsCount: data.droppedItemsCount,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: toErrorMessage(error, 'Gagal memuat ulang nota pesanan kedaluwarsa.'),
+      }
+    }
+  }
 
-    const nextList = [...allOrders.value]
-    nextList[idx] = nextOrder
-    allOrders.value = nextList
-    persistOrders()
-    return nextOrder
+  // Stage 5-7 transitional in-memory UI preview helpers (replaced in Stages 5, 6, 7A)
+  function applyLocalOrderResult(
+    orderId: string,
+    fn: (target: OrderRecord) => { ok: true; order: OrderRecord } | { ok: false; error: string },
+  ) {
+    const target = getCustomerOrderById(orderId)
+    if (!target) return { ok: false as const, error: 'Pesanan tidak ditemukan pada akun aktif.' }
+    const result = fn(target)
+    if (result.ok) upsertOrderDetail(result.order)
+    return result
   }
 
   function finalizePaymentPreview(
@@ -184,110 +322,51 @@ export function useOrderPortal() {
     channel: Exclude<PaymentChannel, 'INVOICE'>,
     outcome: 'SUCCESS' | 'PENDING',
   ): OrderRecord | null {
-    return updateCustomerOrder(orderId, (existing) =>
-      applySimulatedMidtransPayment(existing, channel, outcome),
-    )
+    const target = getCustomerOrderById(orderId)
+    if (!target) return null
+    const nextOrder = applySimulatedMidtransPayment(target, channel, outcome)
+    if (nextOrder !== target) upsertOrderDetail(nextOrder)
+    return nextOrder
   }
 
   function saveOrderBrief(
     orderId: string,
     payload: { brief: OrderBriefSpec; materials: readonly OrderMaterialItem[] },
-  ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
-    const target = getCustomerOrderById(orderId)
-    if (!target) return { ok: false, error: 'Pesanan tidak ditemukan pada akun aktif.' }
-    const result = applyOrderBriefSubmission(target, payload)
-    if (!result.ok) return result
-    updateCustomerOrder(orderId, () => result.order)
-    return result
+  ) {
+    return applyLocalOrderResult(orderId, (target) => applyOrderBriefSubmission(target, payload))
   }
 
-  function sendOrderChatMessage(
-    orderId: string,
-    text: string,
-  ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
-    const target = getCustomerOrderById(orderId)
-    if (!target) return { ok: false, error: 'Pesanan tidak ditemukan pada akun aktif.' }
-    const result = appendCustomerChatMessage(target, text)
-    if (!result.ok) return result
-    updateCustomerOrder(orderId, () => result.order)
-    return result
+  function sendOrderChatMessage(orderId: string, text: string) {
+    return applyLocalOrderResult(orderId, (target) => appendCustomerChatMessage(target, text))
   }
 
   function markOrderMessagesAsRead(orderId: string): OrderRecord | null {
-    return updateCustomerOrder(orderId, (existing) => markAdminMessagesRead(existing))
+    const target = getCustomerOrderById(orderId)
+    if (!target) return null
+    const nextOrder = markAdminMessagesRead(target)
+    if (nextOrder !== target) upsertOrderDetail(nextOrder)
+    return nextOrder
   }
 
-  function triggerPreviewAdminUpdate(
-    orderId: string,
-    action: AdminPreviewAction,
-  ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
-    const target = getCustomerOrderById(orderId)
-    if (!target) return { ok: false, error: 'Pesanan tidak ditemukan pada akun aktif.' }
-    const result = applyPreviewAdminAction(target, action)
-    if (!result.ok) return result
-    updateCustomerOrder(orderId, () => result.order)
-    return result
+  function triggerPreviewAdminUpdate(orderId: string, action: AdminPreviewAction) {
+    return applyLocalOrderResult(orderId, (target) => applyPreviewAdminAction(target, action))
   }
 
-  function cancelCustomerOrder(
-    orderId: string,
-    reason?: string,
-  ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
-    const target = getCustomerOrderById(orderId)
-    if (!target) return { ok: false, error: 'Pesanan tidak ditemukan pada akun aktif.' }
-    const result = applyOrderCancellation(target, reason)
-    if (!result.ok) return result
-    updateCustomerOrder(orderId, () => result.order)
-    return result
+  function triggerPreviewInvoiceUpdate(orderId: string, action: InvoicePreviewAction) {
+    return applyLocalOrderResult(orderId, (target) => applyPreviewInvoiceAction(target, action))
   }
 
-  function triggerPreviewInvoiceUpdate(
-    orderId: string,
-    action: InvoicePreviewAction,
-  ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
-    const target = getCustomerOrderById(orderId)
-    if (!target) return { ok: false, error: 'Pesanan tidak ditemukan pada akun aktif.' }
-    const result = applyPreviewInvoiceAction(target, action)
-    if (!result.ok) return result
-    updateCustomerOrder(orderId, () => result.order)
-    return result
-  }
-
-  function triggerPreviewOrderExpiry(
-    orderId: string,
-  ): { ok: true; order: OrderRecord } | { ok: false; error: string } {
-    const target = getCustomerOrderById(orderId)
-    if (!target) return { ok: false, error: 'Pesanan tidak ditemukan pada akun aktif.' }
-    const expired = applyPaymentExpiryIfDue(target, Date.now(), { force: true })
-    if (expired === target) {
-      return { ok: false, error: 'Hanya pesanan Midtrans yang belum dibayar yang dapat kedaluwarsa otomatis.' }
-    }
-    updateCustomerOrder(orderId, () => expired)
-    return { ok: true, order: expired }
-  }
-
-  function recreateDraftFromOrder(
-    orderId: string,
-    activeAccounts: readonly MediaAccount[],
-    activePackages: readonly CatalogPackage[],
-  ): RecreateDraftResult {
-    const target = getCustomerOrderById(orderId)
-    if (!target) return { ok: false, error: 'Pesanan tidak ditemukan pada akun aktif.' }
-    const result = buildRepricedDraftFromOrder(target, activeAccounts, activePackages)
-    if (!result.ok) return result
-    saveOrderDraft(
-      { items: result.draft.items, paymentScheme: result.draft.paymentScheme },
-      activeAccounts,
-      activePackages,
-    )
-    setRecreateNotice({
-      sourceOrderCode: target.orderCode,
-      priceChanged: result.priceChanged,
-      previousTotalIdr: result.previousTotalIdr,
-      nextTotalIdr: result.draft.totalPriceIdr,
-      droppedItemsCount: result.droppedItemsCount,
+  function triggerPreviewOrderExpiry(orderId: string) {
+    return applyLocalOrderResult(orderId, (target) => {
+      const expired = applyPaymentExpiryIfDue(target, Date.now(), { force: true })
+      if (expired === target) {
+        return {
+          ok: false,
+          error: 'Hanya pesanan Midtrans yang belum dibayar yang dapat kedaluwarsa otomatis.',
+        }
+      }
+      return { ok: true, order: expired }
     })
-    return result
   }
 
   return {
@@ -295,10 +374,10 @@ export function useOrderPortal() {
     isOrdersHydrated,
     totalUnreadMessages,
     hydrateOrders,
+    fetchOrderById,
+    fetchOrderQuote,
     syncExpiredOrders,
     getCustomerOrderById,
-    previewDraftCheckoutOrder,
-    commitPendingOrderWithPayment,
     submitCheckoutOrder,
     finalizePaymentPreview,
     saveOrderBrief,
@@ -311,4 +390,3 @@ export function useOrderPortal() {
     recreateDraftFromOrder,
   }
 }
-
