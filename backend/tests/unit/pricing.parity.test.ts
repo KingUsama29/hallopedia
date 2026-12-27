@@ -403,6 +403,28 @@ describe('Stage 4 — OrderPricingService Parity & OrderStateMachine Unit Tests'
       packagesById,
     )
     expect(validRestrictedAllIn.totalIdr).toBe(1_000_000)
+
+    // L1-R2: Guard against exceeding PostgreSQL Decimal(12,2) ceiling (9,999,999,999)
+    const hugePkgId = pkgIdBySku.get('HLP-VS-01')!
+    const hugePkg = packagesById.get(hugePkgId)!
+    packagesById.set(hugePkgId, {
+      ...hugePkg,
+      priceIdr: new Prisma.Decimal('6000000000.00'),
+      allowedPaymentSchemes: ['FULL'],
+    })
+    expectAppErrorCode(
+      () =>
+        priceOrderFromCatalog(
+          [
+            { itemKind: 'VISIT_PACKAGE', packageId: hugePkgId },
+            { itemKind: 'VISIT_PACKAGE', packageId: hugePkgId },
+          ],
+          'FULL',
+          accountsById,
+          packagesById,
+        ),
+      'ORDER_TOTAL_LIMIT_EXCEEDED',
+    )
   })
 
   it('enforces canonical OrderStateMachine transitions and terminal states', () => {

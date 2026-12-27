@@ -671,6 +671,17 @@ describe('Stage 4 — Zero-Trust Order Engine, Quotes, State Machine & Anti-IDOR
     expect(cancelled.body.data.paymentExpiresAt).toBeNull()
     expect(cancelled.body.data.statusLogs).toHaveLength(2)
 
+    // M1-R2: Cancellation chat banner must be logged as SYSTEM (not CUSTOMER chat bubble),
+    // while OrderStatusLog keeps actorRole === 'CUSTOMER'
+    const cancelMsg = cancelled.body.data.messages[cancelled.body.data.messages.length - 1]
+    expect(cancelMsg.senderRole).toBe('SYSTEM')
+    expect(cancelMsg.senderName).toBe('Sistem Pesanan Hallopedia')
+    const cancelAuditLog = await prisma.orderStatusLog.findFirstOrThrow({
+      where: { orderId, newStatus: 'CANCELLED' },
+    })
+    expect(cancelAuditLog.actorRole).toBe('CUSTOMER')
+    expect(cancelAuditLog.actorId).toBe(customerAId)
+
     // Cancelling again rejected with 409
     const cancelAgain = await request(app)
       .post(`/api/orders/${orderId}/cancellation`)

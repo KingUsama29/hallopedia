@@ -28,6 +28,7 @@ export interface TransitionOrderParams {
   extraWhere?: Prisma.OrderWhereInput
   extraData?: Prisma.OrderUpdateManyMutationInput
   systemMessage?: {
+    senderRole?: ActorRole
     text: string
     readByCustomer?: boolean
     readByAdmin?: boolean
@@ -85,11 +86,12 @@ export async function transitionOrder(
 
     if (conversation) {
       const sentAt = new Date()
+      const messageRole: ActorRole = params.systemMessage.senderRole ?? 'SYSTEM'
       await tx.message.create({
         data: {
           conversationId: conversation.id,
-          senderId: params.actorId ?? null,
-          senderRole: params.actorRole,
+          senderId: messageRole === 'SYSTEM' ? null : (params.actorId ?? null),
+          senderRole: messageRole,
           content: params.systemMessage.text,
           readByCustomer: params.systemMessage.readByCustomer ?? true,
           readByAdmin: params.systemMessage.readByAdmin ?? true,

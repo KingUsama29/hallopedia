@@ -54,6 +54,7 @@ function clearLegacyOrdersLocalStorage() {
 export function useOrderPortal() {
   const { apiFetch } = useApiClient()
   const allOrders = useState<OrderRecord[]>('hallopedia:orders:list', () => [])
+  const orderDetailsById = useState<Record<string, OrderRecord>>('hallopedia:orders:details', () => ({}))
   const isOrdersHydrated = useState<boolean>('hallopedia:orders:hydrated', () => false)
 
   const { currentCustomer } = useCustomerAuth()
@@ -64,6 +65,7 @@ export function useOrderPortal() {
     (nextId) => {
       if (nextId !== activeHydratedCustomerId) {
         allOrders.value = []
+        orderDetailsById.value = {}
         isOrdersHydrated.value = nextId === null
         activeHydratedCustomerId = nextId
       }
@@ -73,7 +75,9 @@ export function useOrderPortal() {
   const customerOrders = computed<OrderRecord[]>(() => {
     const customerId = currentCustomer.value?.id
     if (!customerId) return []
-    return allOrders.value.filter((order) => order.customerId === customerId)
+    return allOrders.value
+      .filter((order) => order.customerId === customerId)
+      .map((order) => orderDetailsById.value[order.id] ?? order)
   })
 
   const totalUnreadMessages = computed(() =>
@@ -95,15 +99,35 @@ export function useOrderPortal() {
     allOrders.value = nextList
   }
 
+  function upsertOrderDetail(order: OrderRecord) {
+    orderDetailsById.value = { ...orderDetailsById.value, [order.id]: order }
+    upsertOrderInState(order)
+  }
+
   function syncExpiredOrders(): boolean {
-    if (allOrders.value.length === 0) return false
     let changed = false
-    const nextList = allOrders.value.map((order) => {
-      const evaluated = applyPaymentExpiryIfDue(order)
-      if (evaluated !== order) changed = true
-      return evaluated
-    })
-    if (changed) allOrders.value = nextList
+    if (allOrders.value.length > 0) {
+      const nextList = allOrders.value.map((order) => {
+        const evaluated = applyPaymentExpiryIfDue(order)
+        if (evaluated !== order) changed = true
+        return evaluated
+      })
+      if (changed) allOrders.value = nextList
+    }
+    const detailEntries = Object.entries(orderDetailsById.value)
+    if (detailEntries.length > 0) {
+      let detailChanged = false
+      const nextDetails: Record<string, OrderRecord> = {}
+      for (const [id, order] of detailEntries) {
+        const evaluated = applyPaymentExpiryIfDue(order)
+        if (evaluated !== order) detailChanged = true
+        nextDetails[id] = evaluated
+      }
+      if (detailChanged) {
+        orderDetailsById.value = nextDetails
+        changed = true
+      }
+    }
     return changed
   }
 
@@ -114,6 +138,7 @@ export function useOrderPortal() {
     const customerId = currentCustomer.value?.id ?? null
     if (!customerId) {
       allOrders.value = []
+      orderDetailsById.value = {}
       isOrdersHydrated.value = true
       activeHydratedCustomerId = null
       return []
@@ -152,7 +177,7 @@ export function useOrderPortal() {
     clearLegacyOrdersLocalStorage()
     try {
       const res = await apiFetch<OrderRecord>(`/orders/${encodeURIComponent(orderId)}`)
-      upsertOrderInState(res.data)
+      upsertOrderDetail(res.data)
       activeHydratedCustomerId = currentCustomer.value.id
       isOrdersHydrated.value = true
       return res.data
@@ -165,6 +190,8 @@ export function useOrderPortal() {
   function getCustomerOrderById(orderId: string): OrderRecord | null {
     const customerId = currentCustomer.value?.id
     if (!customerId) return null
+    const cachedDetail = orderDetailsById.value[orderId]
+    if (cachedDetail && cachedDetail.customerId === customerId) return cachedDetail
     return allOrders.value.find((order) => order.id === orderId && order.customerId === customerId) ?? null
   }
 
@@ -201,7 +228,7 @@ export function useOrderPortal() {
         method: 'POST',
         body: built.body,
       })
-      upsertOrderInState(res.data)
+      upsertOrderDetail(res.data)
       activeHydratedCustomerId = res.data.customerId
       isOrdersHydrated.value = true
       clearOrderDraft()
@@ -223,7 +250,7 @@ export function useOrderPortal() {
         method: 'POST',
         body: { reason: (reason ?? '').trim() },
       })
-      upsertOrderInState(res.data)
+      upsertOrderDetail(res.data)
       return { ok: true, order: res.data }
     } catch (error) {
       return { ok: false, error: toErrorMessage(error, 'Gagal membatalkan pesanan saat ini.') }
@@ -276,7 +303,7 @@ export function useOrderPortal() {
     const target = getCustomerOrderById(orderId)
     if (!target) return { ok: false as const, error: 'Pesanan tidak ditemukan pada akun aktif.' }
     const result = fn(target)
-    if (result.ok) upsertOrderInState(result.order)
+    if (result.ok) upsertOrderDetail(result.order)
     return result
   }
 
@@ -288,7 +315,7 @@ export function useOrderPortal() {
     const target = getCustomerOrderById(orderId)
     if (!target) return null
     const nextOrder = applySimulatedMidtransPayment(target, channel, outcome)
-    if (nextOrder !== target) upsertOrderInState(nextOrder)
+    if (nextOrder !== target) upsertOrderDetail(nextOrder)
     return nextOrder
   }
 
@@ -307,7 +334,7 @@ export function useOrderPortal() {
     const target = getCustomerOrderById(orderId)
     if (!target) return null
     const nextOrder = markAdminMessagesRead(target)
-    if (nextOrder !== target) upsertOrderInState(nextOrder)
+    if (nextOrder !== target) upsertOrderDetail(nextOrder)
     return nextOrder
   }
 

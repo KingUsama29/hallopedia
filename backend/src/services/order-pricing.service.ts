@@ -12,6 +12,7 @@ import { AppError } from '../domain/errors.js'
 import type { OrderItemInput } from '../validators/order.validator.js'
 
 export const COLLAB_MIN_ACCOUNTS = 2
+export const MAX_ORDER_TOTAL_IDR = new Prisma.Decimal('9999999999')
 
 const CONTENT_FORMAT_LABELS: Record<ContentFormat, string> = {
   FEED_REELS: 'Feed / Reels',
@@ -347,6 +348,14 @@ export function priceOrderFromCatalog(
         appliedUnitPriceIdr: null,
       })),
     })
+  }
+
+  if (totalAmount.gt(MAX_ORDER_TOTAL_IDR)) {
+    throw new AppError(
+      422,
+      'ORDER_TOTAL_LIMIT_EXCEEDED',
+      'Total nilai pesanan melebihi batas maksimal transaksi yang didukung sistem.',
+    )
   }
 
   if (!allowedSchemes.includes(requestedScheme)) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CheckoutPaymentModal from '~/components/checkout/CheckoutPaymentModal.vue'
 import OrderAdminChatCard from '~/components/portal/OrderAdminChatCard.vue'
 import OrderPaymentBillingCard from '~/components/portal/OrderPaymentBillingCard.vue'
@@ -17,9 +17,10 @@ definePageMeta({ middleware: 'auth' })
 const route = useRoute()
 const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
-const { isOrdersHydrated, fetchOrderById, syncExpiredOrders, getCustomerOrderById, finalizePaymentPreview, recreateDraftFromOrder } = useOrderPortal()
+const { fetchOrderById, syncExpiredOrders, getCustomerOrderById, finalizePaymentPreview, recreateDraftFromOrder } = useOrderPortal()
 
 const isPaymentModalOpen = ref(false)
+const isDetailLoading = ref(true)
 const recreateError = ref('')
 const nowMs = ref(Date.now())
 let expirySyncTimer: ReturnType<typeof setInterval> | null = null
@@ -32,31 +33,37 @@ const orderExpiryLabel = computed(() => formatWitaExpiryTimestamp(orderExpiryIso
 const orderRemainingWindow = computed(() => formatRemainingPaymentWindow(orderExpiryIso.value, nowMs.value))
 
 const unreadAdminCount = computed(() =>
-  order.value
-    ? order.value.messages.filter((m) => m.senderRole === 'ADMIN' && !m.readByCustomer).length
-    : 0,
+  order.value ? order.value.messages.filter((m) => m.senderRole === 'ADMIN' && !m.readByCustomer).length : 0,
 )
-
-const canTriggerPaymentModal = computed(() => {
-  if (!order.value) return false
-  if (order.value.status === 'CANCELLED' || order.value.status === 'EXPIRED') return false
-  if (order.value.paymentSummary.scheme === 'INVOICE') return false
-  if (orderRemainingWindow.value?.isExpired) return false
-  return order.value.paymentSummary.remainingIdr > 0
-})
-
+const canTriggerPaymentModal = computed(() =>
+  Boolean(
+    order.value &&
+      order.value.status !== 'CANCELLED' &&
+      order.value.status !== 'EXPIRED' &&
+      order.value.paymentSummary.scheme !== 'INVOICE' &&
+      !orderRemainingWindow.value?.isExpired &&
+      order.value.paymentSummary.remainingIdr > 0,
+  ),
+)
 const invoiceStatusLabel = computed(() => {
   if (!order.value || order.value.paymentSummary.scheme !== 'INVOICE') return ''
-  if (order.value.paymentSummary.approvalStatus === 'SETTLED') return 'Lunas'
-  if (order.value.paymentSummary.approvalStatus === 'APPROVED') return 'Disetujui Admin'
-  return 'Menunggu Persetujuan Admin'
+  const s = order.value.paymentSummary.approvalStatus
+  return s === 'SETTLED' ? 'Lunas' : s === 'APPROVED' ? 'Disetujui Admin' : 'Menunggu Persetujuan Admin'
 })
-
 const visitBaseFeeIdr = computed(() => order.value?.visitBaseFeeIdr ?? 0)
-const accountsSubtotalIdr = computed(() => {
-  if (!order.value) return 0
-  if (typeof order.value.accountsSubtotalIdr === 'number') return order.value.accountsSubtotalIdr
-  return Math.max(0, order.value.paymentSummary.totalIdr - visitBaseFeeIdr.value)
+const accountsSubtotalIdr = computed(() =>
+  !order.value ? 0 : typeof order.value.accountsSubtotalIdr === 'number'
+    ? order.value.accountsSubtotalIdr
+    : Math.max(0, order.value.paymentSummary.totalIdr - visitBaseFeeIdr.value),
+)
+
+async function loadDetail(id: string) {
+  isDetailLoading.value = true
+  try { await fetchOrderById(id) } finally { isDetailLoading.value = false }
+}
+
+watch(orderId, (nextId, prevId) => {
+  if (nextId && nextId !== prevId && currentCustomer.value) void loadDetail(nextId)
 })
 
 onMounted(async () => {
@@ -65,16 +72,10 @@ onMounted(async () => {
     await navigateTo({ path: '/login', query: { redirect: route.fullPath } })
     return
   }
-  await fetchOrderById(orderId.value)
-  expirySyncTimer = setInterval(() => {
-    nowMs.value = Date.now()
-    syncExpiredOrders()
-  }, 60_000)
+  await loadDetail(orderId.value)
+  expirySyncTimer = setInterval(() => { nowMs.value = Date.now(); syncExpiredOrders() }, 60_000)
 })
-
-onBeforeUnmount(() => {
-  if (expirySyncTimer) clearInterval(expirySyncTimer)
-})
+onBeforeUnmount(() => { if (expirySyncTimer) clearInterval(expirySyncTimer) })
 
 async function handleRecreateExpiredOrder() {
   if (!order.value) return
@@ -88,11 +89,7 @@ async function handleRecreateExpiredOrder() {
   await navigateTo('/checkout')
 }
 
-function handlePaymentComplete(payload: {
-  orderId: string
-  channel: Exclude<PaymentChannel, 'INVOICE'>
-  outcome: 'SUCCESS' | 'PENDING'
-}) {
+function handlePaymentComplete(payload: { orderId: string; channel: Exclude<PaymentChannel, 'INVOICE'>; outcome: 'SUCCESS' | 'PENDING' }) {
   finalizePaymentPreview(payload.orderId, payload.channel, payload.outcome)
   isPaymentModalOpen.value = false
 }
@@ -119,23 +116,14 @@ async function openUnreadAdminChat() {
         </NuxtLink>
       </div>
 
-      <div v-if="!isAuthHydrated || !isOrdersHydrated" class="border border-black/15 bg-white p-8 text-[13px] text-[#525252]">
+      <div v-if="!isAuthHydrated || isDetailLoading" class="border border-black/15 bg-white p-8 text-[13px] text-[#525252]">
         Memuat rincian pesanan...
       </div>
 
       <div v-else-if="!order" class="border border-black/15 bg-white p-8 sm:p-12">
-        <h1 class="mt-0 mb-2 text-[24px] font-extrabold tracking-[-0.03em]">
-          Pesanan Tidak Ditemukan
-        </h1>
-        <p class="mt-0 mb-6 text-[13px] text-[#525252]">
-          Kode pesanan ini tidak ditemukan di akun Anda. Pastikan Anda masuk menggunakan akun yang sama saat checkout.
-        </p>
-        <NuxtLink
-          to="/dashboard/orders"
-          class="inline-flex min-h-[44px] items-center bg-[#0b0b0b] px-5 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline hover:bg-[#ed3541]"
-        >
-          LIHAT SEMUA PESANAN
-        </NuxtLink>
+        <h1 class="mt-0 mb-2 text-[24px] font-extrabold tracking-[-0.03em]">Pesanan Tidak Ditemukan</h1>
+        <p class="mt-0 mb-6 text-[13px] text-[#525252]">Kode pesanan ini tidak ditemukan di akun Anda. Pastikan Anda masuk menggunakan akun yang sama saat checkout.</p>
+        <NuxtLink to="/dashboard/orders" class="inline-flex min-h-[44px] items-center bg-[#0b0b0b] px-5 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase no-underline hover:bg-[#ed3541]">LIHAT SEMUA PESANAN</NuxtLink>
       </div>
 
       <template v-else>
