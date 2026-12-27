@@ -94,6 +94,17 @@ function parseApiError(error: unknown): ApiClientError {
   )
 }
 
+export const SESSION_HINT_COOKIE_NAME = 'hp_session'
+
+export function hasSessionHintCookie(): boolean {
+  if (!import.meta.client || typeof document === 'undefined') {
+    return false
+  }
+  return document.cookie
+    .split(';')
+    .some((entry) => entry.trim() === `${SESSION_HINT_COOKIE_NAME}=1`)
+}
+
 export function useApiClient() {
   const config = useRuntimeConfig()
   const baseUrl = String(config.public.apiBase || '/api').replace(/\/+$/, '')

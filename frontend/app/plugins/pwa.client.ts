@@ -9,6 +9,10 @@ export default defineNuxtPlugin((nuxtApp) => {
 
   nuxtApp.hooks.hookOnce('page:finish', () => {
     void nextTick(() => {
+      if (import.meta.client && window.location.pathname.startsWith('/admin')) {
+        return
+      }
+
       const { hydrateAuth } = useCustomerAuth()
       const { hydrateOrders, totalUnreadMessages } = useOrderPortal()
       const { initPwaClient, maybeShowFirstVisitOnboarding } = usePwaStatus()

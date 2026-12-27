@@ -4,7 +4,7 @@ import {
   normalizeWhatsappNumber,
   type CustomerProfile,
 } from '~/data/orders'
-import { ApiClientError, useApiClient } from './useApiClient'
+import { ApiClientError, hasSessionHintCookie, useApiClient } from './useApiClient'
 
 interface ServerAuthProfile {
   id: string
@@ -43,6 +43,11 @@ export function useCustomerAuth() {
     if (!import.meta.client) return null
     if (isAuthHydrated.value && !forceReload) {
       return currentCustomer.value
+    }
+    if (!forceReload && !hasSessionHintCookie()) {
+      currentCustomer.value = null
+      isAuthHydrated.value = true
+      return null
     }
     if (customerHydrationInFlight && !forceReload) {
       return customerHydrationInFlight

@@ -1,6 +1,6 @@
 import { computed } from 'vue'
 import { isValidEmail } from '~/data/orders'
-import { ApiClientError, useApiClient } from './useApiClient'
+import { ApiClientError, hasSessionHintCookie, useApiClient } from './useApiClient'
 
 interface ServerAuthProfile {
   id: string
@@ -50,6 +50,11 @@ export function useAdminAuth() {
     if (!import.meta.client) return null
     if (isAdminAuthHydrated.value && !forceReload) {
       return currentAdmin.value
+    }
+    if (!forceReload && !hasSessionHintCookie()) {
+      currentAdmin.value = null
+      isAdminAuthHydrated.value = true
+      return null
     }
     if (adminHydrationInFlight && !forceReload) {
       return adminHydrationInFlight
@@ -121,7 +126,7 @@ export function useAdminAuth() {
     try {
       await apiFetch<{ loggedOut: boolean }>('/auth/logout', {
         method: 'POST',
-        body: { allDevices: Boolean(options?.allDevices) },
+        body: { allDevices: options?.allDevices ?? true },
         retryOn401: false,
       })
     } catch {
