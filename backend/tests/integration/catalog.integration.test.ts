@@ -651,5 +651,43 @@ describe('Stage 3 — Public Catalog API & Admin Catalog CRUD', () => {
       .set('Cookie', adminCookie)
     expect(deleteBuiltInPkg.status).toBe(409)
     expect(deleteBuiltInPkg.body.code).toBe('BUILTIN_RESOURCE_PROTECTED')
+
+    // L1: PICK_N_BUNDLE must validate ALL includedAccountIds before slicing to requiredAccountCount
+    const extraInvalidPick = await request(app)
+      .post('/api/admin/packages')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({
+        sku: 'HLP-T3-EXTRA',
+        name: 'Bundle Extra Akun Non Jual',
+        tagline: 'Paket uji validasi penuh seluruh akun rekomendasi sebelum slice',
+        pricingStrategy: 'PICK_N_BUNDLE',
+        serviceType: 'DIRECT_POST',
+        contentFormat: 'FEED_REELS',
+        priceIdr: 800000,
+        requiredAccountCount: 2,
+        includedAccountIds: [sellableIds[0]!, sellableIds[1]!, hubId],
+        paymentSchemes: ['FULL', 'DP'],
+        deliverables: ['Publikasi 2 akun Feed/Reels'],
+      })
+    expect(extraInvalidPick.status).toBe(422)
+    expect(extraInvalidPick.body.code).toBe('INVALID_ACCOUNT_SELECTION')
+
+    // L2: Valid non-existent UUID returns 404 (not 500) on account & package mutations
+    const missingUuid = '00000000-0000-4000-8000-000000000000'
+    const missingAcc = await request(app)
+      .patch(`/api/admin/media-accounts/${missingUuid}/status`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ isActive: false })
+    expect(missingAcc.status).toBe(404)
+    expect(missingAcc.body.code).toBe('ACCOUNT_NOT_FOUND')
+
+    const missingPkg = await request(app)
+      .delete(`/api/admin/packages/${missingUuid}`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+    expect(missingPkg.status).toBe(404)
+    expect(missingPkg.body.code).toBe('PACKAGE_NOT_FOUND')
   })
 })

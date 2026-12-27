@@ -687,13 +687,10 @@ export class CatalogService {
   }
 
   private async validatePackageAccounts(input: UpsertPackageInput): Promise<string[]> {
-    const selectedIds =
-      input.pricingStrategy === 'FIXED_PACKAGE'
-        ? input.includedAccountIds
-        : input.includedAccountIds.slice(0, input.requiredAccountCount)
+    const allRequestedIds = input.includedAccountIds
 
     const foundAccounts = await this.prisma.mediaAccount.findMany({
-      where: { id: { in: selectedIds } },
+      where: { id: { in: allRequestedIds } },
       select: {
         id: true,
         isActive: true,
@@ -703,7 +700,7 @@ export class CatalogService {
       },
     })
 
-    if (foundAccounts.length !== selectedIds.length) {
+    if (foundAccounts.length !== allRequestedIds.length) {
       throw new AppError(
         422,
         'INVALID_ACCOUNT_SELECTION',
@@ -720,7 +717,7 @@ export class CatalogService {
           'Seluruh akun pada Paket Visit wajib berstatus aktif.',
         )
       }
-      return selectedIds
+      return allRequestedIds
     }
 
     const incompatible = foundAccounts.find((a) => {
@@ -756,7 +753,7 @@ export class CatalogService {
       )
     }
 
-    return selectedIds
+    return allRequestedIds.slice(0, input.requiredAccountCount)
   }
 
   private derivePackageDefaults(input: UpsertPackageInput, accountCount: number) {
