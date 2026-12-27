@@ -13,12 +13,15 @@ export default defineNuxtPlugin((nuxtApp) => {
         return
       }
 
-      const { hydrateAuth } = useCustomerAuth()
+      const { currentCustomer, hydrateAuth } = useCustomerAuth()
       const { hydrateOrders, totalUnreadMessages } = useOrderPortal()
       const { initPwaClient, maybeShowFirstVisitOnboarding } = usePwaStatus()
 
-      hydrateAuth()
-      hydrateOrders()
+      void hydrateAuth().then(() => {
+        if (currentCustomer.value) {
+          void hydrateOrders()
+        }
+      })
       initPwaClient()
 
       if (!isBadgeWatcherBound) {

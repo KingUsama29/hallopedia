@@ -13,7 +13,7 @@ import { ORDER_PAYMENT_EXPIRY_HOURS, ORDER_STATUS_LABELS, formatIndonesianFullDa
 
 definePageMeta({ middleware: 'auth' })
 
-const { accounts, packages } = useCatalogData()
+const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
 const { customerOrders, isOrdersHydrated, hydrateOrders, syncExpiredOrders, getCustomerOrderById, finalizePaymentPreview, recreateDraftFromOrder } = useOrderPortal()
 
@@ -72,7 +72,8 @@ function getOrderExpiryHint(order: OrderRecord): string | null {
 
 async function handleRecreateFromCard(orderId: string) {
   recreateError.value = ''
-  const res = recreateDraftFromOrder(orderId, accounts.value, packages.value)
+  await hydrateCatalogOverrides(true)
+  const res = await recreateDraftFromOrder(orderId, accounts.value, packages.value)
   if (!res.ok) {
     recreateError.value = res.error
     return
@@ -82,15 +83,16 @@ async function handleRecreateFromCard(orderId: string) {
 
 onMounted(async () => {
   await hydrateAuth()
-  hydrateOrders()
+  if (!currentCustomer.value) {
+    await navigateTo({ path: '/login', query: { redirect: '/dashboard/orders' } })
+    return
+  }
+  await hydrateOrders(true)
   syncExpiredOrders()
   expiryTimer = setInterval(() => {
     nowMs.value = Date.now()
     syncExpiredOrders()
   }, 60_000)
-  if (!currentCustomer.value) {
-    await navigateTo({ path: '/login', query: { redirect: '/dashboard/orders' } })
-  }
 })
 
 onBeforeUnmount(() => {

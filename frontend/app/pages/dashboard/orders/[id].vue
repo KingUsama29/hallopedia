@@ -17,7 +17,7 @@ definePageMeta({ middleware: 'auth' })
 const route = useRoute()
 const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
-const { isOrdersHydrated, hydrateOrders, syncExpiredOrders, getCustomerOrderById, finalizePaymentPreview, recreateDraftFromOrder } = useOrderPortal()
+const { isOrdersHydrated, fetchOrderById, syncExpiredOrders, getCustomerOrderById, finalizePaymentPreview, recreateDraftFromOrder } = useOrderPortal()
 
 const isPaymentModalOpen = ref(false)
 const recreateError = ref('')
@@ -61,15 +61,15 @@ const accountsSubtotalIdr = computed(() => {
 
 onMounted(async () => {
   await hydrateAuth()
-  hydrateOrders()
-  syncExpiredOrders()
+  if (!currentCustomer.value) {
+    await navigateTo({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  await fetchOrderById(orderId.value)
   expirySyncTimer = setInterval(() => {
     nowMs.value = Date.now()
     syncExpiredOrders()
   }, 60_000)
-  if (!currentCustomer.value) {
-    await navigateTo({ path: '/login', query: { redirect: route.fullPath } })
-  }
 })
 
 onBeforeUnmount(() => {
@@ -80,7 +80,7 @@ async function handleRecreateExpiredOrder() {
   if (!order.value) return
   await hydrateCatalogOverrides(true)
   recreateError.value = ''
-  const res = recreateDraftFromOrder(order.value.id, accounts.value, packages.value)
+  const res = await recreateDraftFromOrder(order.value.id, accounts.value, packages.value)
   if (!res.ok) {
     recreateError.value = res.error
     return
