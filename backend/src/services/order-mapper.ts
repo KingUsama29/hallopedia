@@ -43,6 +43,12 @@ export const FULL_ORDER_INCLUDE = {
   },
   payments: {
     orderBy: { createdAt: 'desc' as const },
+    select: {
+      paymentPurpose: true,
+      status: true,
+      channel: true,
+      paidAt: true,
+    },
   },
   statusLogs: {
     orderBy: { createdAt: 'desc' as const },
@@ -99,6 +105,12 @@ export const ORDER_LIST_INCLUDE = {
   },
   payments: {
     orderBy: { createdAt: 'desc' as const },
+    select: {
+      paymentPurpose: true,
+      status: true,
+      channel: true,
+      paidAt: true,
+    },
   },
   brief: true,
   conversation: {

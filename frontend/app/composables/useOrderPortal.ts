@@ -75,9 +75,7 @@ export function useOrderPortal() {
   const customerOrders = computed<OrderRecord[]>(() => {
     const customerId = currentCustomer.value?.id
     if (!customerId) return []
-    return allOrders.value
-      .filter((order) => order.customerId === customerId)
-      .map((order) => orderDetailsById.value[order.id] ?? order)
+    return allOrders.value.filter((order) => order.customerId === customerId)
   })
 
   const totalUnreadMessages = computed(() =>
@@ -160,6 +158,18 @@ export function useOrderPortal() {
         if (currentCustomer.value?.id === customerId) {
           allOrders.value = res.data
           activeHydratedCustomerId = customerId
+          const nextDetails = { ...orderDetailsById.value }
+          let evicted = false
+          for (const row of res.data) {
+            const cached = nextDetails[row.id]
+            if (!cached) continue
+            const cachedUnread = cached.messages.filter((m) => m.senderRole === 'ADMIN' && !m.readByCustomer).length
+            if (Date.parse(row.updatedAt) > Date.parse(cached.updatedAt) || row.status !== cached.status || row.messages.length !== cachedUnread) {
+              delete nextDetails[row.id]
+              evicted = true
+            }
+          }
+          if (evicted) orderDetailsById.value = nextDetails
         }
         return allOrders.value
       })
