@@ -265,6 +265,8 @@ export const CancelOrderSchema = z
   .optional()
   .default({ reason: '' })
 
+export const EmptyBodySchema = z.object({}).strict().optional().default({})
+
 export type OrderItemInput = z.infer<typeof OrderItemInputSchema>
 export type PaymentSchemeInput = z.infer<typeof PaymentSchemeInputSchema>
 export type SchedulePreferenceInput = z.infer<typeof SchedulePreferenceInputSchema>

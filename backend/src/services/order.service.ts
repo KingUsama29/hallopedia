@@ -118,13 +118,19 @@ function isOrderOverdueForExpiry(order: {
   )
 }
 
-function isPrismaUniqueConflict(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: string }).code === 'P2002'
-  )
+function isOrderCodeUniqueConflict(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false
+  const prismaError = error as { code?: string; meta?: { target?: unknown } }
+  if (prismaError.code !== 'P2002') return false
+
+  const target = prismaError.meta?.target
+  if (Array.isArray(target)) {
+    return target.some((entry) => entry === 'order_code' || entry === 'orderCode')
+  }
+  if (typeof target === 'string') {
+    return target.includes('order_code') || target.includes('orderCode')
+  }
+  return false
 }
 
 export class OrderService {
@@ -270,6 +276,7 @@ export class OrderService {
       ? `Pesanan dibatalkan oleh pelanggan. Alasan: ${reason}`
       : 'Pesanan dibatalkan oleh pelanggan sebelum pembayaran dikonfirmasi.'
 
+    const now = new Date()
     await this.prisma.$transaction(async (tx) => {
       await transitionOrder(tx, {
         orderId: existing.id,
@@ -281,6 +288,9 @@ export class OrderService {
         extraWhere: {
           customerId,
           paidAmount: new Prisma.Decimal(0),
+          ...(existing.status === 'PENDING_PAYMENT' && existing.paymentScheme !== 'INVOICE'
+            ? { OR: [{ paymentExpiresAt: null }, { paymentExpiresAt: { gt: now } }] }
+            : {}),
         },
         extraData: {
           paymentExpiresAt: null,
@@ -354,26 +364,32 @@ export class OrderService {
 
     // Single batched catalog fetch (O(1) DB roundtrips), then evaluate each original line item in-memory
     const { accountsById, packagesById } = await this.pricingService.loadCatalogMaps(candidateItems)
+    const fallbackSchemes: PaymentScheme[] = (['FULL', 'DP', 'INVOICE'] as PaymentScheme[]).filter(
+      (scheme) => scheme !== existing.paymentScheme,
+    )
     const surviving: Array<{ itemInput: OrderItemInput; allowedSchemes: PaymentScheme[] }> = []
 
     for (const itemInput of candidateItems) {
-      try {
-        const quote = priceOrderFromCatalog(
-          [itemInput],
-          existing.paymentScheme,
-          accountsById,
-          packagesById,
-        )
-        surviving.push({ itemInput, allowedSchemes: quote.allowedPaymentSchemes })
-      } catch (error) {
-        if (error instanceof AppError && error.code === 'PAYMENT_SCHEME_NOT_ALLOWED') {
-          try {
-            const fallback = priceOrderFromCatalog([itemInput], 'FULL', accountsById, packagesById)
-            surviving.push({ itemInput, allowedSchemes: fallback.allowedPaymentSchemes })
-          } catch {
-            // Item tidak tersedia lagi di katalog aktif
+      let resolvedSchemes: PaymentScheme[] | null = null
+      for (const candidateScheme of [existing.paymentScheme, ...fallbackSchemes]) {
+        try {
+          const quote = priceOrderFromCatalog(
+            [itemInput],
+            candidateScheme,
+            accountsById,
+            packagesById,
+          )
+          resolvedSchemes = quote.allowedPaymentSchemes
+          break
+        } catch (error) {
+          if (error instanceof AppError && error.code === 'PAYMENT_SCHEME_NOT_ALLOWED') {
+            continue
           }
+          break
         }
+      }
+      if (resolvedSchemes) {
+        surviving.push({ itemInput, allowedSchemes: resolvedSchemes })
       }
     }
 
@@ -386,10 +402,23 @@ export class OrderService {
     }
 
     const survivingInputs = surviving.map((entry) => entry.itemInput)
-    const canKeepScheme = surviving.every((entry) =>
-      entry.allowedSchemes.includes(existing.paymentScheme),
+    const commonAllowedSchemes = surviving.reduce<PaymentScheme[]>(
+      (acc, entry) => acc.filter((scheme) => entry.allowedSchemes.includes(scheme)),
+      ['FULL', 'DP', 'INVOICE'],
     )
-    const effectiveScheme: PaymentScheme = canKeepScheme ? existing.paymentScheme : 'FULL'
+    const effectiveScheme: PaymentScheme | undefined = commonAllowedSchemes.includes(
+      existing.paymentScheme,
+    )
+      ? existing.paymentScheme
+      : commonAllowedSchemes[0]
+
+    if (!effectiveScheme) {
+      throw new AppError(
+        422,
+        'CATALOG_ITEMS_UNAVAILABLE',
+        'Kombinasi paket pada pesanan lama tidak lagi memiliki skema pembayaran yang kompatibel. Silakan pilih ulang di katalog.',
+      )
+    }
 
     const repriced = priceOrderFromCatalog(
       survivingInputs,
@@ -650,7 +679,7 @@ export class OrderService {
         })
       })
     } catch (error) {
-      if (isPrismaUniqueConflict(error) && attempt < MAX_CODE_RETRY_ATTEMPTS) {
+      if (isOrderCodeUniqueConflict(error) && attempt < MAX_CODE_RETRY_ATTEMPTS) {
         return this.persistOrderWithRetry(customerId, input, priced, attempt + 1)
       }
       throw error

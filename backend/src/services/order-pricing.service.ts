@@ -246,8 +246,19 @@ export function priceOrderFromCatalog(
         )
       }
 
+      const allowedIncludedIds = !pkg.allowCustomAccounts
+        ? new Set(pkg.includedAccounts.filter((acc) => acc.isActive).map((acc) => acc.id))
+        : null
+
       const accounts: PricedOrderItemAccount[] = []
       for (const accountId of item.accountIds) {
+        if (allowedIncludedIds && !allowedIncludedIds.has(accountId)) {
+          throw new AppError(
+            422,
+            'INVALID_ACCOUNT_SELECTION',
+            `Paket ${pkg.name} hanya mendukung akun media yang terdaftar pada paket.`,
+          )
+        }
         const account = accountsById.get(accountId)
         if (!account || !getPositiveFormatPrice(account, format)) {
           throw new AppError(

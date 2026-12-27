@@ -33,38 +33,34 @@ const formErrorRef = ref<HTMLElement | null>(null)
 const isSubmitting = ref(false)
 const serverQuote = ref<ServerOrderQuote | null>(null)
 let quoteRequestSeq = 0
+let lastQuoteKey = ''
 
 const todayIsoDate = computed(() => getLocalTodayIsoDate())
 
-const pricingSummary = computed(() => {
-  if (!orderDraft.value) return null
-  return resolveCheckoutPricing(
-    orderDraft.value,
-    accounts.value,
-    packages.value,
-    selectedScheme.value,
-  )
-})
-
+const pricingSummary = computed(() =>
+  orderDraft.value
+    ? resolveCheckoutPricing(orderDraft.value, accounts.value, packages.value, selectedScheme.value)
+    : null,
+)
 const effectiveTotalIdr = computed(() => serverQuote.value?.totalIdr ?? pricingSummary.value?.totalIdr ?? 0)
 const effectivePayNowIdr = computed(() => serverQuote.value?.payNowIdr ?? pricingSummary.value?.payNowIdr ?? 0)
-const effectiveRemainingIdr = computed(
-  () => serverQuote.value?.remainingAfterPayNowIdr ?? pricingSummary.value?.remainingIdr ?? 0,
-)
-const effectiveAllowedSchemes = computed(
-  () => serverQuote.value?.allowedPaymentSchemes ?? pricingSummary.value?.allowedSchemes ?? [],
-)
+const effectiveRemainingIdr = computed(() => serverQuote.value?.remainingAfterPayNowIdr ?? pricingSummary.value?.remainingIdr ?? 0)
+const effectiveAllowedSchemes = computed(() => serverQuote.value?.allowedPaymentSchemes ?? pricingSummary.value?.allowedSchemes ?? [])
 
 async function refreshServerQuote() {
   if (!orderDraft.value || !import.meta.client) {
     serverQuote.value = null
+    lastQuoteKey = ''
     return
   }
+  const key = JSON.stringify({ scheme: selectedScheme.value, items: orderDraft.value.items })
+  if (key === lastQuoteKey) return
+  lastQuoteKey = key
   const seq = ++quoteRequestSeq
   const quote = await fetchOrderQuote(orderDraft.value, selectedScheme.value)
-  if (seq === quoteRequestSeq && quote) {
-    serverQuote.value = quote
-  }
+  if (seq !== quoteRequestSeq) return
+  serverQuote.value = quote
+  if (!quote) lastQuoteKey = ''
 }
 
 watch(
@@ -72,18 +68,15 @@ watch(
   (draft) => {
     if (!draft) {
       serverQuote.value = null
+      lastQuoteKey = ''
       return
     }
-    const check = resolveCheckoutPricing(draft, accounts.value, packages.value, draft.paymentScheme)
-    selectedScheme.value = check.effectiveScheme
-    void refreshServerQuote()
+    selectedScheme.value = resolveCheckoutPricing(draft, accounts.value, packages.value, draft.paymentScheme).effectiveScheme
   },
   { immediate: true },
 )
 
-watch(selectedScheme, () => {
-  void refreshServerQuote()
-})
+watch([orderDraft, selectedScheme], () => void refreshServerQuote(), { immediate: true, flush: 'post' })
 
 watch(
   currentCustomer,
@@ -99,15 +92,12 @@ onMounted(async () => {
   await hydrateCatalogOverrides()
   await hydrateAuth()
   hydrateOrderDraft(accounts.value, packages.value)
-
   if (!currentCustomer.value) {
     await navigateTo({ path: '/login', query: { redirect: '/checkout' } })
     return
   }
-
   brandName.value = currentCustomer.value.brandName
   contactWhatsapp.value = currentCustomer.value.whatsappNumber
-  void refreshServerQuote()
 })
 
 function schemeSubtitle(scheme: PaymentScheme): string {

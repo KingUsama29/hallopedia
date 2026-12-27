@@ -7,6 +7,7 @@ import { UuidParamSchema } from '../validators/catalog.validator.js'
 import {
   CancelOrderSchema,
   CreateOrderSchema,
+  EmptyBodySchema,
   ListOrdersQuerySchema,
   OrderQuoteSchema,
 } from '../validators/order.validator.js'
@@ -64,7 +65,7 @@ export function createOrderRouter({
 
   customerRouter.post(
     '/:id/recreations',
-    validate({ params: UuidParamSchema }),
+    validate({ params: UuidParamSchema, body: EmptyBodySchema }),
     controller.recreateExpiredOrder,
   )
 

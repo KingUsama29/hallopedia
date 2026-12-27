@@ -115,7 +115,7 @@ describe('Stage 4 — Zero-Trust Order Engine, Quotes, State Machine & Anti-IDOR
       where: { handle: { startsWith: '@ord4test' } },
     })
 
-    // Restore @hallosamarinda official tariff in case a test modified it
+    // Restore @hallosamarinda official tariff & HLP-VS-01 allowedPaymentSchemes in case a test modified them
     await prisma.mediaAccount.updateMany({
       where: { slug: 'hallosamarinda' },
       data: {
@@ -123,6 +123,12 @@ describe('Stage 4 — Zero-Trust Order Engine, Quotes, State Machine & Anti-IDOR
         isSellable: true,
         feedReelsPriceIdr: new Prisma.Decimal('500000.00'),
         instastoryPriceIdr: new Prisma.Decimal('250000.00'),
+      },
+    })
+    await prisma.package.updateMany({
+      where: { sku: 'HLP-VS-01' },
+      data: {
+        allowedPaymentSchemes: ['FULL', 'DP', 'INVOICE'],
       },
     })
   }
@@ -809,6 +815,15 @@ describe('Stage 4 — Zero-Trust Order Engine, Quotes, State Machine & Anti-IDOR
     expect(expiredDetail.body.data.status).toBe('EXPIRED')
     expect(expiredDetail.body.data.paymentSummary.totalIdr).toBe(600_000)
 
+    // L3: POST /recreations rejects unknown fields in body with 400 VALIDATION_ERROR
+    const badRecreateBody = await request(app)
+      .post(`/api/orders/${orderId}/recreations`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({ totalAmount: 1 })
+    expect(badRecreateBody.status).toBe(400)
+    expect(badRecreateBody.body.code).toBe('VALIDATION_ERROR')
+
     // Recreating expired order computes live pricing (Rp 650.000) and drops inactive item (droppedItemsCount = 1)
     const recreated = await request(app)
       .post(`/api/orders/${orderId}/recreations`)
@@ -826,9 +841,66 @@ describe('Stage 4 — Zero-Trust Order Engine, Quotes, State Machine & Anti-IDOR
     expect(recreated.body.data.draft.items).toHaveLength(1)
     expect(recreated.body.data.draft.totalPriceIdr).toBe(650_000)
     expect(recreated.body.data.draft.payNowIdr).toBe(650_000)
+
+    // M1 + L2: Overdue PENDING_PAYMENT cancel transitions atomically to EXPIRED (never CANCELLED),
+    // and recreate falls back dynamically to DP when package no longer permits FULL
+    const visitPkgId = packageIdBySku.get('HLP-VS-01')!
+    const visitOrder = await request(app)
+      .post('/api/orders')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({
+        brandName: 'Brand Uji M1 L2',
+        contactWhatsapp: '081211110001',
+        items: [{ itemKind: 'VISIT_PACKAGE', packageId: visitPkgId }],
+        paymentScheme: { scheme: 'FULL' },
+        schedulePreference: {
+          serviceType: 'VISIT_PRODUCTION',
+          preferredDate: futureDate,
+          preferredTimeWita: '11:00',
+          meetingLocation: 'Jl. Antasari, Samarinda',
+        },
+      })
+    expect(visitOrder.status).toBe(201)
+    const visitOrderId = visitOrder.body.data.id as string
+
+    await prisma.order.update({
+      where: { id: visitOrderId },
+      data: { paymentExpiresAt: new Date(Date.now() - 5_000) },
+    })
+
+    const cancelOverdueDirect = await request(app)
+      .post(`/api/orders/${visitOrderId}/cancellation`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({})
+    expect(cancelOverdueDirect.status).toBe(409)
+    expect(cancelOverdueDirect.body.code).toBe('ORDER_ALREADY_EXPIRED')
+
+    const dbAfterOverdueCancel = await prisma.order.findUniqueOrThrow({
+      where: { id: visitOrderId },
+      select: { status: true },
+    })
+    expect(dbAfterOverdueCancel.status).toBe('EXPIRED')
+
+    // Restrict HLP-VS-01 to DP only (no FULL) -> L2 dynamic fallback must choose DP (50%)
+    await prisma.package.update({
+      where: { id: visitPkgId },
+      data: { allowedPaymentSchemes: ['DP'] },
+    })
+
+    const recreatedFallback = await request(app)
+      .post(`/api/orders/${visitOrderId}/recreations`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({})
+    expect(recreatedFallback.status).toBe(200)
+    expect(recreatedFallback.body.data.draft.paymentScheme).toBe('DP')
+    expect(recreatedFallback.body.data.draft.totalPriceIdr).toBe(2_500_000)
+    expect(recreatedFallback.body.data.draft.payNowIdr).toBe(1_250_000)
   })
 
-  it('enforces createOrder rate limiting (429 RATE_LIMIT_EXCEEDED)', async () => {
+  it('enforces per-user createOrder rate limiting (429 RATE_LIMIT_EXCEEDED) without blocking another customer on same IP', async () => {
     const strictApp = createApp(env, {
       prisma,
       rateLimitOverrides: {
@@ -877,5 +949,13 @@ describe('Stage 4 — Zero-Trust Order Engine, Quotes, State Machine & Anti-IDOR
     expect(r2.status).toBe(201)
     expect(r3.status).toBe(429)
     expect(r3.body.code).toBe('RATE_LIMIT_EXCEEDED')
+
+    // M2: Customer B on the exact same IP still has their own independent quota
+    const rCustomerB = await request(strictApp)
+      .post('/api/orders')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerBCookie)
+      .send(payload)
+    expect(rCustomerB.status).toBe(201)
   })
 })

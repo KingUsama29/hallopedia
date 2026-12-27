@@ -363,6 +363,46 @@ describe('Stage 4 — OrderPricingService Parity & OrderStateMachine Unit Tests'
         ),
       'PAYMENT_SCHEME_NOT_ALLOWED',
     )
+
+    // M3: ALL_IN_BUNDLE with allowCustomAccounts: false rejects accounts outside includedAccounts
+    const allIn1Id = pkgIdBySku.get('HLP-AIF-01')!
+    const allIn1Pkg = packagesById.get(allIn1Id)!
+    packagesById.set(allIn1Id, { ...allIn1Pkg, allowCustomAccounts: false })
+    const nonIncludedId = idBySlug.get('balikpapanmedsos')!
+    const includedIds = allIn1Pkg.includedAccounts.map((acc) => acc.id)
+
+    expectAppErrorCode(
+      () =>
+        priceOrderFromCatalog(
+          [
+            {
+              itemKind: 'ALL_IN_BUNDLE',
+              packageId: allIn1Id,
+              publicationStyle: 'SEPARATE',
+              accountIds: [includedIds[0]!, includedIds[1]!, nonIncludedId],
+            },
+          ],
+          'FULL',
+          accountsById,
+          packagesById,
+        ),
+      'INVALID_ACCOUNT_SELECTION',
+    )
+
+    const validRestrictedAllIn = priceOrderFromCatalog(
+      [
+        {
+          itemKind: 'ALL_IN_BUNDLE',
+          packageId: allIn1Id,
+          publicationStyle: 'SEPARATE',
+          accountIds: includedIds,
+        },
+      ],
+      'FULL',
+      accountsById,
+      packagesById,
+    )
+    expect(validRestrictedAllIn.totalIdr).toBe(1_000_000)
   })
 
   it('enforces canonical OrderStateMachine transitions and terminal states', () => {
