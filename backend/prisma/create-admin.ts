@@ -1,12 +1,15 @@
 import 'dotenv/config'
+import { resolve } from 'node:path'
 import readline from 'node:readline'
+import { pathToFileURL } from 'node:url'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
 
 const BCRYPT_ROUNDS = 12
+const BCRYPT_MAX_BYTES = 72
 
-const AdminCreateInputSchema = z.object({
+export const AdminCreateInputSchema = z.object({
   email: z.string().trim().toLowerCase().email('Format email tidak valid').max(160),
   fullName: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter').max(120),
   whatsappNumber: z
@@ -17,7 +20,10 @@ const AdminCreateInputSchema = z.object({
   password: z
     .string()
     .min(12, 'Password admin wajib minimal 12 karakter')
-    .max(128, 'Password maksimal 128 karakter')
+    .refine(
+      (v) => Buffer.byteLength(v, 'utf8') <= BCRYPT_MAX_BYTES,
+      'Password maksimal 72 byte UTF-8 (batas bcrypt)',
+    )
     .refine(
       (v) => /[a-z]/.test(v) && /[A-Z]/.test(v) && /[0-9]/.test(v),
       'Password wajib mengandung huruf kecil, huruf besar, dan angka',
@@ -110,8 +116,6 @@ async function main(): Promise<void> {
 
   const prisma = new PrismaClient()
   try {
-    const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_ROUNDS)
-
     const existing = await prisma.profile.findUnique({
       where: { email: parsed.data.email },
       select: { id: true, role: true },
@@ -122,6 +126,8 @@ async function main(): Promise<void> {
         `Email "${parsed.data.email}" sudah terdaftar (role: ${existing.role}). Gunakan email berbeda atau rotasi secara eksplisit.`,
       )
     }
+
+    const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_ROUNDS)
 
     const created = await prisma.profile.create({
       data: {
@@ -149,8 +155,14 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : 'Gagal membuat akun admin.')
-  process.exit(1)
-})
+const isDirectExecution =
+  process.argv[1] !== undefined &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url
+
+if (isDirectExecution) {
+  main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : 'Gagal membuat akun admin.')
+    process.exit(1)
+  })
+}
 

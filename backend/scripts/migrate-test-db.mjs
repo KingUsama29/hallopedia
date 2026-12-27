@@ -5,8 +5,9 @@ const testDatabaseUrl =
   process.env.TEST_DATABASE_URL ||
   'postgresql://hallopedia:test@localhost:5433/hallopedia_test?schema=public'
 
-if (!testDatabaseUrl.includes('_test')) {
-  console.error('Safety guard: TEST_DATABASE_URL must target a *_test database.')
+const parsedDbName = new URL(testDatabaseUrl).pathname.replace(/^\//, '')
+if (!parsedDbName.endsWith('_test')) {
+  console.error(`Safety guard: target database "${parsedDbName}" must end with "_test".`)
   process.exit(1)
 }
 

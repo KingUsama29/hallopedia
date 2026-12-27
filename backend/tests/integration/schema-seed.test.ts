@@ -1,13 +1,17 @@
 import { Prisma, PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { AdminCreateInputSchema } from '../../prisma/create-admin.js'
 import { seedCatalog } from '../../prisma/seed.js'
 
 const TEST_DB_URL =
   process.env.TEST_DATABASE_URL ??
   'postgresql://hallopedia:test@localhost:5433/hallopedia_test?schema=public'
 
-if (!TEST_DB_URL.includes('_test')) {
-  throw new Error('Safety guard: integration tests must target a *_test database only.')
+const parsedTestDbName = new URL(TEST_DB_URL).pathname.replace(/^\//, '')
+if (!parsedTestDbName.endsWith('_test')) {
+  throw new Error(
+    `Safety guard: integration tests must target a *_test database (got "${parsedTestDbName}").`,
+  )
 }
 
 describe('Stage 1 — 17-Table PostgreSQL Schema, Constraints & Official Seed', () => {
@@ -118,7 +122,37 @@ describe('Stage 1 — 17-Table PostgreSQL Schema, Constraints & Official Seed', 
     expect(adminCount).toBe(0)
   })
 
-  it('enforces PostgreSQL CHECK constraints and ON DELETE RESTRICT financial protection', async () => {
+  it('enforces Admin CLI 72-byte bcrypt password ceiling without silent truncation', () => {
+    const baseInput = {
+      email: 'admin@hallopedia.id',
+      fullName: 'Admin Operasional',
+      whatsappNumber: '081234567890',
+    }
+
+    const ok72 = AdminCreateInputSchema.safeParse({
+      ...baseInput,
+      password: `Ab1${'x'.repeat(69)}`,
+    })
+    expect(ok72.success).toBe(true)
+
+    const tooLong73 = AdminCreateInputSchema.safeParse({
+      ...baseInput,
+      password: `Ab1${'x'.repeat(70)}`,
+    })
+    expect(tooLong73.success).toBe(false)
+  })
+
+  it('enforces PostgreSQL CHECK constraints, anti-duplicate account slots, and ON DELETE RESTRICT', async () => {
+    await seedCatalog(prisma)
+
+    const hallosamarinda = await prisma.mediaAccount.findUniqueOrThrow({
+      where: { slug: 'hallosamarinda' },
+    })
+    const allInFeed3 = await prisma.package.findUniqueOrThrow({
+      where: { slug: 'pkg-allin-feed-3' },
+    })
+
+    // CHECK: negative price rejected
     await expect(
       prisma.mediaAccount.create({
         data: {
@@ -134,6 +168,24 @@ describe('Stage 1 — 17-Table PostgreSQL Schema, Constraints & Official Seed', 
       }),
     ).rejects.toThrow()
 
+    // CHECK (L4): isSellable=true with both prices NULL rejected
+    await expect(
+      prisma.mediaAccount.create({
+        data: {
+          slug: 'bad-sellable-no-price',
+          handle: '@badsellablenoprice',
+          name: 'Bad Sellable No Price',
+          profileUrl: 'https://www.instagram.com/badsellablenoprice/',
+          regionCode: 'SAMARINDA',
+          regionLabel: 'Samarinda',
+          monogram: 'BS',
+          isSellable: true,
+          feedReelsPriceIdr: null,
+          instastoryPriceIdr: null,
+        },
+      }),
+    ).rejects.toThrow()
+
     const customer = await prisma.profile.create({
       data: {
         email: `restrict-test-${Date.now()}@hallopedia.test`,
@@ -144,43 +196,100 @@ describe('Stage 1 — 17-Table PostgreSQL Schema, Constraints & Official Seed', 
       },
     })
 
-    await expect(
-      prisma.order.create({
+    let validOrderId: string | null = null
+    let orderItemId: string | null = null
+    let orderItemAccountId: string | null = null
+
+    try {
+      // CHECK: paidAmount > totalAmount rejected
+      await expect(
+        prisma.order.create({
+          data: {
+            orderCode: `HLP-BAD-${Date.now()}`,
+            customerId: customer.id,
+            brandName: 'Brand Uji',
+            contactWhatsapp: '081234567890',
+            serviceType: 'DIRECT_POST',
+            paymentScheme: 'FULL',
+            totalAmount: new Prisma.Decimal('500000.00'),
+            paidAmount: new Prisma.Decimal('600000.00'),
+            remainingAmount: new Prisma.Decimal('0.00'),
+          },
+        }),
+      ).rejects.toThrow()
+
+      const validOrder = await prisma.order.create({
         data: {
-          orderCode: `HLP-BAD-${Date.now()}`,
+          orderCode: `HLP-OK-${Date.now()}`,
           customerId: customer.id,
           brandName: 'Brand Uji',
           contactWhatsapp: '081234567890',
           serviceType: 'DIRECT_POST',
           paymentScheme: 'FULL',
-          totalAmount: new Prisma.Decimal('500000.00'),
-          paidAmount: new Prisma.Decimal('600000.00'),
-          remainingAmount: new Prisma.Decimal('0.00'),
+          totalAmount: new Prisma.Decimal('1000000.00'),
+          paidAmount: new Prisma.Decimal('0.00'),
+          remainingAmount: new Prisma.Decimal('1000000.00'),
         },
-      }),
-    ).rejects.toThrow()
+      })
+      validOrderId = validOrder.id
 
-    const validOrder = await prisma.order.create({
-      data: {
-        orderCode: `HLP-OK-${Date.now()}`,
-        customerId: customer.id,
-        brandName: 'Brand Uji',
-        contactWhatsapp: '081234567890',
-        serviceType: 'DIRECT_POST',
-        paymentScheme: 'FULL',
-        totalAmount: new Prisma.Decimal('500000.00'),
-        paidAmount: new Prisma.Decimal('0.00'),
-        remainingAmount: new Prisma.Decimal('500000.00'),
-      },
-    })
+      const orderItem = await prisma.orderItem.create({
+        data: {
+          orderId: validOrder.id,
+          packageId: allInFeed3.id,
+          itemKind: 'ALL_IN_BUNDLE',
+          contentFormat: 'FEED_REELS',
+          publicationStyle: 'SEPARATE',
+          labelSnapshot: allInFeed3.name,
+          sublabelSnapshot: '3 akun pilihan',
+          subtotalAmount: new Prisma.Decimal('1000000.00'),
+        },
+      })
+      orderItemId = orderItem.id
 
-    await expect(
-      prisma.profile.delete({ where: { id: customer.id } }),
-    ).rejects.toThrow()
+      const itemAccount = await prisma.orderItemAccount.create({
+        data: {
+          orderItemId: orderItem.id,
+          mediaAccountId: hallosamarinda.id,
+          accountNameSnapshot: hallosamarinda.name,
+          accountHandleSnapshot: hallosamarinda.handle,
+          regionLabelSnapshot: hallosamarinda.regionLabel,
+          appliedUnitPriceSnapshot: null,
+        },
+      })
+      orderItemAccountId = itemAccount.id
 
-    // Clean up test fixtures explicitly (respecting Restrict order)
-    await prisma.order.delete({ where: { id: validOrder.id } })
-    await prisma.profile.delete({ where: { id: customer.id } })
+      // UNIQUE (M2): duplicate media account inside same order item rejected
+      await expect(
+        prisma.orderItemAccount.create({
+          data: {
+            orderItemId: orderItem.id,
+            mediaAccountId: hallosamarinda.id,
+            accountNameSnapshot: hallosamarinda.name,
+            accountHandleSnapshot: hallosamarinda.handle,
+            regionLabelSnapshot: hallosamarinda.regionLabel,
+            appliedUnitPriceSnapshot: null,
+          },
+        }),
+      ).rejects.toThrow()
+
+      // ON DELETE RESTRICT (L3): Profile, Package, and MediaAccount referenced by order cannot be deleted
+      await expect(prisma.profile.delete({ where: { id: customer.id } })).rejects.toThrow()
+      await expect(prisma.package.delete({ where: { id: allInFeed3.id } })).rejects.toThrow()
+      await expect(
+        prisma.mediaAccount.delete({ where: { id: hallosamarinda.id } }),
+      ).rejects.toThrow()
+    } finally {
+      if (orderItemAccountId) {
+        await prisma.orderItemAccount.delete({ where: { id: orderItemAccountId } })
+      }
+      if (orderItemId) {
+        await prisma.orderItem.delete({ where: { id: orderItemId } })
+      }
+      if (validOrderId) {
+        await prisma.order.delete({ where: { id: validOrderId } })
+      }
+      await prisma.profile.delete({ where: { id: customer.id } })
+    }
   })
 })
-

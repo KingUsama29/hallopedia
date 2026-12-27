@@ -235,7 +235,6 @@ model PackageAccount {
   mediaAccount MediaAccount @relation(fields: [mediaAccountId], references: [id], onDelete: Restrict)
 
   @@unique([packageId, mediaAccountId])
-  @@index([packageId])
   @@index([mediaAccountId])
   @@map("package_accounts")
 }
@@ -320,7 +319,7 @@ model OrderItemAccount {
   orderItem    OrderItem    @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
   mediaAccount MediaAccount @relation(fields: [mediaAccountId], references: [id], onDelete: Restrict)
 
-  @@index([orderItemId])
+  @@unique([orderItemId, mediaAccountId])
   @@index([mediaAccountId])
   @@map("order_item_accounts")
 }

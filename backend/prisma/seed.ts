@@ -1,4 +1,6 @@
 import 'dotenv/config'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { Prisma, PrismaClient } from '@prisma/client'
 import {
   OFFICIAL_CHATBOT_FAQS,
@@ -198,7 +200,7 @@ async function runCli(): Promise<void> {
 
 const isDirectExecution =
   process.argv[1] !== undefined &&
-  import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'))
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 
 if (isDirectExecution) {
   runCli().catch((error: unknown) => {
