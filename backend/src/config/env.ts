@@ -11,6 +11,11 @@ const OptionalNonEmptyString = z.preprocess(
   z.string().min(1).optional(),
 )
 
+const OptionalUrlString = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().url().optional(),
+)
+
 export const EnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -20,10 +25,7 @@ export const EnvSchema = z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
     DATABASE_URL: z.string().url('DATABASE_URL harus berupa URL PostgreSQL yang valid'),
-    DIRECT_URL: z.preprocess(
-      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-      z.string().url().optional(),
-    ),
+    DIRECT_URL: OptionalUrlString,
     FRONTEND_ORIGIN: z
       .string()
       .url('FRONTEND_ORIGIN harus berupa URL origin yang valid')
@@ -43,16 +45,48 @@ export const EnvSchema = z
       .min(10, 'MIDTRANS_CLIENT_KEY wajib diisi (minimal 10 karakter)'),
     MIDTRANS_IS_PRODUCTION: BooleanFlagSchema,
     ORDER_PAYMENT_EXPIRY_HOURS: z.coerce.number().int().positive().max(168).default(12),
-    STORAGE_DRIVER: z.enum(['local', 'supabase']).default('local'),
+    STORAGE_DRIVER: z.enum(['b2', 'local', 'supabase']).default('local'),
     STORAGE_LOCAL_DIR: z.string().min(1).default('./storage'),
+    B2_ENDPOINT: OptionalUrlString,
+    B2_REGION: OptionalNonEmptyString,
+    B2_BUCKET: OptionalNonEmptyString,
+    B2_KEY_ID: OptionalNonEmptyString,
+    B2_APP_KEY: OptionalNonEmptyString,
     OPENAI_API_KEY: OptionalNonEmptyString,
     VAPID_PUBLIC_KEY: OptionalNonEmptyString,
     VAPID_PRIVATE_KEY: OptionalNonEmptyString,
     VAPID_SUBJECT: OptionalNonEmptyString,
   })
-  .refine((data) => data.JWT_ACCESS_SECRET !== data.JWT_REFRESH_SECRET, {
-    message: 'JWT_ACCESS_SECRET dan JWT_REFRESH_SECRET tidak boleh sama',
-    path: ['JWT_REFRESH_SECRET'],
+  .superRefine((data, ctx) => {
+    if (data.JWT_ACCESS_SECRET === data.JWT_REFRESH_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['JWT_REFRESH_SECRET'],
+        message: 'JWT_ACCESS_SECRET dan JWT_REFRESH_SECRET tidak boleh sama',
+      })
+    }
+
+    if (data.STORAGE_DRIVER === 'b2') {
+      const requiredB2Fields: ReadonlyArray<
+        readonly [keyof Pick<typeof data, 'B2_ENDPOINT' | 'B2_REGION' | 'B2_BUCKET' | 'B2_KEY_ID' | 'B2_APP_KEY'>, string]
+      > = [
+        ['B2_ENDPOINT', 'B2_ENDPOINT wajib diisi saat STORAGE_DRIVER=b2'],
+        ['B2_REGION', 'B2_REGION wajib diisi saat STORAGE_DRIVER=b2'],
+        ['B2_BUCKET', 'B2_BUCKET wajib diisi saat STORAGE_DRIVER=b2'],
+        ['B2_KEY_ID', 'B2_KEY_ID wajib diisi saat STORAGE_DRIVER=b2'],
+        ['B2_APP_KEY', 'B2_APP_KEY wajib diisi saat STORAGE_DRIVER=b2'],
+      ]
+
+      for (const [field, message] of requiredB2Fields) {
+        if (!data[field]) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message,
+          })
+        }
+      }
+    }
   })
 
 export type AppEnv = z.infer<typeof EnvSchema>
@@ -75,6 +109,11 @@ export function loadEnv(raw: Record<string, string | undefined> = process.env): 
     ORDER_PAYMENT_EXPIRY_HOURS: raw.ORDER_PAYMENT_EXPIRY_HOURS,
     STORAGE_DRIVER: raw.STORAGE_DRIVER,
     STORAGE_LOCAL_DIR: raw.STORAGE_LOCAL_DIR,
+    B2_ENDPOINT: raw.B2_ENDPOINT,
+    B2_REGION: raw.B2_REGION,
+    B2_BUCKET: raw.B2_BUCKET,
+    B2_KEY_ID: raw.B2_KEY_ID,
+    B2_APP_KEY: raw.B2_APP_KEY,
     OPENAI_API_KEY: raw.OPENAI_API_KEY,
     VAPID_PUBLIC_KEY: raw.VAPID_PUBLIC_KEY,
     VAPID_PRIVATE_KEY: raw.VAPID_PRIVATE_KEY,
@@ -102,4 +141,3 @@ export function getEnv(): AppEnv {
   }
   return cachedEnv
 }
-
