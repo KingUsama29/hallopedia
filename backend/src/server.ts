@@ -1,6 +1,7 @@
 import { createApp } from './app.js'
 import { getEnv } from './config/env.js'
 import { createLogger } from './config/logger.js'
+import { disconnectPrisma } from './config/prisma.js'
 
 const env = getEnv()
 const logger = createLogger(env)
@@ -17,14 +18,31 @@ const server = app.listen(env.PORT, () => {
   )
 })
 
+let isShuttingDown = false
+
 function shutdown(signal: string): void {
+  if (isShuttingDown) return
+  isShuttingDown = true
+
   logger.info({ signal }, 'Shutting down Hallopedia backend server')
+  const forceExitTimer = setTimeout(() => {
+    logger.error('Forced exit after shutdown timeout')
+    process.exit(1)
+  }, 10_000)
+  forceExitTimer.unref()
+
   server.close(() => {
-    logger.info('HTTP server closed cleanly')
-    process.exit(0)
+    void disconnectPrisma()
+      .catch((error: unknown) => {
+        logger.error({ err: error }, 'Error closing Prisma connection during shutdown')
+      })
+      .finally(() => {
+        clearTimeout(forceExitTimer)
+        logger.info('HTTP server and database connections closed cleanly')
+        process.exit(0)
+      })
   })
 }
 
 process.on('SIGINT', () => shutdown('SIGINT'))
 process.on('SIGTERM', () => shutdown('SIGTERM'))
-

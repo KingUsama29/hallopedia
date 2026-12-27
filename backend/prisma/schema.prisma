@@ -2,6 +2,8 @@ generator client {
   provider = "prisma-client-js"
 }
 
+// Note: directUrl is intentionally omitted during local Docker PostgreSQL dev
+// (DIRECT_URL stays optional until Stage 8B Supabase PgBouncer deployment).
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")

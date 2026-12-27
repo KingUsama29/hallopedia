@@ -3,8 +3,8 @@ import { resolve } from 'node:path'
 import readline from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import bcrypt from 'bcryptjs'
-import { PrismaClient } from '@prisma/client'
 import { z } from 'zod'
+import { disconnectPrisma, getPrismaClient } from '../src/config/prisma.js'
 
 const BCRYPT_ROUNDS = 12
 const BCRYPT_MAX_BYTES = 72
@@ -114,7 +114,7 @@ async function main(): Promise<void> {
     throw new Error(`Input tidak valid:\n${details}`)
   }
 
-  const prisma = new PrismaClient()
+  const prisma = getPrismaClient()
   try {
     const existing = await prisma.profile.findUnique({
       where: { email: parsed.data.email },
@@ -151,7 +151,7 @@ async function main(): Promise<void> {
       `Akun ADMIN berhasil dibuat: id=${created.id}, email=${created.email}, role=${created.role}`,
     )
   } finally {
-    await prisma.$disconnect()
+    await disconnectPrisma()
   }
 }
 

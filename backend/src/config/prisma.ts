@@ -2,10 +2,15 @@ import { PrismaClient } from '@prisma/client'
 
 let prismaSingleton: PrismaClient | null = null
 
-export function getPrismaClient(): PrismaClient {
+export interface PrismaClientOptions {
+  isDevelopment?: boolean
+}
+
+export function getPrismaClient(options?: PrismaClientOptions): PrismaClient {
   if (!prismaSingleton) {
+    const isDev = options?.isDevelopment ?? false
     prismaSingleton = new PrismaClient({
-      log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+      log: isDev ? ['warn', 'error'] : ['error'],
     })
   }
   return prismaSingleton
@@ -17,4 +22,3 @@ export async function disconnectPrisma(): Promise<void> {
     prismaSingleton = null
   }
 }
-
