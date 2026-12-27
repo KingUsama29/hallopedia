@@ -12,6 +12,7 @@ import type {
 } from '../validators/order.validator.js'
 import {
   FULL_ORDER_INCLUDE,
+  ORDER_LIST_INCLUDE,
   mapOrderRowToDto,
   type FullOrderRow,
   type OrderQuoteDto,
@@ -217,7 +218,7 @@ export class OrderService {
     const [rows, total] = await Promise.all([
       this.prisma.order.findMany({
         where,
-        include: FULL_ORDER_INCLUDE,
+        include: ORDER_LIST_INCLUDE,
         orderBy: { createdAt: 'desc' },
         skip: (query.page - 1) * query.limit,
         take: query.limit,

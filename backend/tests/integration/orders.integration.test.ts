@@ -555,6 +555,20 @@ describe('Stage 4 — Zero-Trust Order Engine, Quotes, State Machine & Anti-IDOR
     expect(createdA.status).toBe(201)
     const orderAId = createdA.body.data.id as string
 
+    // Attach 1 unread ADMIN message so we can verify L3b: GET /api/orders returns ONLY unread ADMIN messages (omitting read SYSTEM/statusLogs),
+    // while GET /api/orders/:id returns full conversation + statusLogs
+    const convA = await prisma.conversation.findUniqueOrThrow({ where: { orderId: orderAId } })
+    await prisma.message.create({
+      data: {
+        conversationId: convA.id,
+        senderId: null,
+        senderRole: 'ADMIN',
+        content: 'Halo Kak, jadwal sedang kami siapkan.',
+        readByCustomer: false,
+        readByAdmin: true,
+      },
+    })
+
     // Customer A can list and read their own order
     const listA = await request(app)
       .get('/api/orders?status=PENDING_PAYMENT&page=1&limit=10')
@@ -562,12 +576,17 @@ describe('Stage 4 — Zero-Trust Order Engine, Quotes, State Machine & Anti-IDOR
     expect(listA.status).toBe(200)
     expect(listA.body.data).toHaveLength(1)
     expect(listA.body.meta).toEqual({ page: 1, limit: 10, total: 1 })
+    expect(listA.body.data[0].messages).toHaveLength(1)
+    expect(listA.body.data[0].messages[0].senderRole).toBe('ADMIN')
+    expect(listA.body.data[0].statusLogs).toEqual([])
 
     const detailA = await request(app)
       .get(`/api/orders/${orderAId}`)
       .set('Cookie', customerACookie)
     expect(detailA.status).toBe(200)
     expect(detailA.body.data.id).toBe(orderAId)
+    expect(detailA.body.data.messages).toHaveLength(2)
+    expect(detailA.body.data.statusLogs).toHaveLength(1)
 
     // Customer B sees 0 orders in list and gets 404 ORDER_NOT_FOUND on every Customer A endpoint (Anti-IDOR)
     const listB = await request(app).get('/api/orders').set('Cookie', customerBCookie)

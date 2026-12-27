@@ -73,7 +73,56 @@ export const FULL_ORDER_INCLUDE = {
   },
 } satisfies Prisma.OrderInclude
 
+export const ORDER_LIST_INCLUDE = {
+  customer: {
+    select: {
+      id: true,
+      fullName: true,
+      email: true,
+    },
+  },
+  items: {
+    orderBy: { sortOrder: 'asc' as const },
+    include: {
+      package: {
+        select: { id: true, sku: true },
+      },
+      accounts: {
+        orderBy: { createdAt: 'asc' as const },
+        include: {
+          mediaAccount: {
+            select: { monogram: true, logoPath: true },
+          },
+        },
+      },
+    },
+  },
+  payments: {
+    orderBy: { createdAt: 'desc' as const },
+  },
+  brief: true,
+  conversation: {
+    include: {
+      messages: {
+        where: {
+          senderRole: 'ADMIN' as const,
+          readByCustomer: false,
+        },
+        orderBy: { createdAt: 'asc' as const },
+        take: 50,
+        include: {
+          sender: {
+            select: { fullName: true },
+          },
+        },
+      },
+    },
+  },
+} satisfies Prisma.OrderInclude
+
 export type FullOrderRow = Prisma.OrderGetPayload<{ include: typeof FULL_ORDER_INCLUDE }>
+export type ListOrderRow = Prisma.OrderGetPayload<{ include: typeof ORDER_LIST_INCLUDE }>
+export type MappableOrderRow = FullOrderRow | ListOrderRow
 
 export type OrderPaymentSummaryDto =
   | {
@@ -253,7 +302,7 @@ function findSettledPayment(
   )
 }
 
-function buildPaymentSummary(row: FullOrderRow): OrderPaymentSummaryDto {
+function buildPaymentSummary(row: MappableOrderRow): OrderPaymentSummaryDto {
   const totalIdr = toIdr(row.totalAmount)
   const paidIdr = toIdr(row.paidAmount)
   const remainingIdr = toIdr(row.remainingAmount)
@@ -327,7 +376,7 @@ function mapBrief(row: FullOrderRow['brief']): OrderBriefDto | null {
   }
 }
 
-export function mapOrderRowToDto(row: FullOrderRow): OrderRecordDto {
+export function mapOrderRowToDto(row: MappableOrderRow): OrderRecordDto {
   const itemsSnapshot: OrderLineItemSnapshotDto[] = row.items.map((item) => ({
     id: item.id,
     itemKind: item.itemKind,
@@ -423,14 +472,14 @@ export function mapOrderRowToDto(row: FullOrderRow): OrderRecordDto {
     paymentExpiresAt: row.paymentExpiresAt ? row.paymentExpiresAt.toISOString() : null,
     paymentSummary: buildPaymentSummary(row),
     brief: mapBrief(row.brief),
-    materials: row.materials.map((m) => ({
+    materials: ('materials' in row ? row.materials : []).map((m) => ({
       id: m.id,
       kind: m.kind,
       label: m.label,
       urlOrFileName: m.urlOrFileName,
       addedAt: m.createdAt.toISOString(),
     })),
-    schedules: row.publicationSchedules.map((s) => {
+    schedules: ('publicationSchedules' in row ? row.publicationSchedules : []).map((s) => {
       const dateIso = toIsoDateOnly(s.scheduledDate)
       return {
         id: s.id,
@@ -463,7 +512,7 @@ export function mapOrderRowToDto(row: FullOrderRow): OrderRecordDto {
       readByCustomer: m.readByCustomer,
       readByAdmin: m.readByAdmin,
     })),
-    statusLogs: row.statusLogs.map((l) => ({
+    statusLogs: ('statusLogs' in row ? row.statusLogs : []).map((l) => ({
       id: l.id,
       status: l.newStatus,
       note: l.note,

@@ -248,11 +248,19 @@ export function sanitizeGoogleDriveOrHttpsUrl(raw: string): string | null {
   }
 }
 
+function getWitaDateAndTime(now: Date = new Date()): { dateIso: string; timeHHmm: string } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Makassar',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(now)
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00'
+  const hour = get('hour') === '24' ? '00' : get('hour')
+  return { dateIso: `${get('year')}-${get('month')}-${get('day')}`, timeHHmm: `${hour}:${get('minute')}` }
+}
+
 export function getLocalTodayIsoDate(now: Date = new Date()): string {
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
+  return getWitaDateAndTime(now).dateIso
 }
 
 export function isValidTargetDateInput(rawDate: string, todayIso: string = getLocalTodayIsoDate()): boolean {
@@ -298,18 +306,14 @@ export function isScheduleDateTimeInFuture(
 ): boolean {
   const date = rawDate.trim()
   if (!date) return true
-  const todayIso = getLocalTodayIsoDate(now)
-  if (!isValidTargetDateInput(date, todayIso)) return false
+  const nowWita = getWitaDateAndTime(now)
+  if (!isValidTargetDateInput(date, nowWita.dateIso)) return false
 
   const time = (rawTimeWita ?? '').trim()
   if (!time) return true
   if (!isValidTimeInput(time)) return false
 
-  if (date === todayIso) {
-    const currentHHmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-    return time >= currentHHmm
-  }
-  return true
+  return date === nowWita.dateIso ? time >= nowWita.timeHHmm : true
 }
 
 export function formatIndonesianFullDateTime(
