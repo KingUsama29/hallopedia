@@ -301,7 +301,7 @@ export class AuthService {
   resolveActorFromTokens(tokens: {
     accessToken?: string | undefined
     refreshToken?: string | undefined
-  }): { id: string; role: UserRole } | null {
+  }): { id: string; role: UserRole; tokenVersion: number } | null {
     if (tokens.accessToken) {
       try {
         const decoded = jwt.verify(tokens.accessToken, this.env.JWT_ACCESS_SECRET, {
@@ -311,7 +311,7 @@ export class AuthService {
         })
         const parsed = AccessTokenPayloadSchema.safeParse(decoded)
         if (parsed.success) {
-          return { id: parsed.data.sub, role: parsed.data.role }
+          return { id: parsed.data.sub, role: parsed.data.role, tokenVersion: parsed.data.tv }
         }
       } catch {
         // Fallback to refresh token when access token is already expired
@@ -327,7 +327,7 @@ export class AuthService {
         })
         const parsed = RefreshTokenPayloadSchema.safeParse(decoded)
         if (parsed.success) {
-          return { id: parsed.data.sub, role: parsed.data.role }
+          return { id: parsed.data.sub, role: parsed.data.role, tokenVersion: parsed.data.tv }
         }
       } catch {
         return null
@@ -337,10 +337,17 @@ export class AuthService {
     return null
   }
 
-  async logout(actor: { id: string; role: UserRole }, allDevices: boolean): Promise<void> {
+  async logout(
+    actor: { id: string; role: UserRole; tokenVersion: number },
+    allDevices: boolean,
+  ): Promise<void> {
     if (!allDevices && actor.role !== 'ADMIN') return
     await this.prisma.profile.updateMany({
-      where: { id: actor.id },
+      where: {
+        id: actor.id,
+        role: actor.role,
+        tokenVersion: actor.tokenVersion,
+      },
       data: {
         tokenVersion: { increment: 1 },
       },

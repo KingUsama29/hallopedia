@@ -38,7 +38,7 @@ export function createAuthRouter({ controller, requireAuth, rateLimiters }: Auth
 
   router.post(
     '/logout',
-    rateLimiters.refresh,
+    rateLimiters.logout,
     validate({ body: LogoutSchema }),
     controller.logout,
   )

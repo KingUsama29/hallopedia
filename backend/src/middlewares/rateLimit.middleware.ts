@@ -13,6 +13,7 @@ export interface RateLimitOverrides {
   registerLimit?: number
   adminLoginLimit?: number
   refreshLimit?: number
+  logoutLimit?: number
   webhookLimit?: number
 }
 
@@ -58,6 +59,11 @@ export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
       windowMs: 15 * 60_000,
       limit: overrides?.refreshLimit ?? 30,
       message: 'Terlalu banyak permintaan pembaruan sesi. Coba lagi nanti.',
+    }),
+    logout: createRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: overrides?.logoutLimit ?? 30,
+      message: 'Terlalu banyak permintaan keluar sesi. Coba lagi nanti.',
     }),
     webhook: createRateLimiter({
       windowMs: 60_000,

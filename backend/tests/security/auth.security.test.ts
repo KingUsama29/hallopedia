@@ -88,6 +88,7 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     registerLimit?: number
     adminLoginLimit?: number
     refreshLimit?: number
+    logoutLimit?: number
   }) {
     return createApp(env, {
       prisma,
@@ -97,6 +98,7 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
         registerLimit: overrides?.registerLimit ?? 100,
         adminLoginLimit: overrides?.adminLoginLimit ?? 100,
         refreshLimit: overrides?.refreshLimit ?? 100,
+        logoutLimit: overrides?.logoutLimit ?? 100,
       },
     })
   }
@@ -388,6 +390,27 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
       .set('Cookie', adminCookies)
     expect(adminReplayRefresh.status).toBe(401)
     expect(adminReplayRefresh.body.code).toBe('SESSION_REVOKED')
+
+    // M5: Replaying revoked Session-1 cookies to /logout must NOT revoke a newer Session-2 (anti-Session DoS)
+    const adminRelogin = await request(app)
+      .post('/api/admin/auth/login')
+      .set('Origin', TEST_ORIGIN)
+      .send({ email: 'ops-admin@auth-stage2.test', password: 'AdminSuperStrong123' })
+    expect(adminRelogin.status).toBe(200)
+    const adminCookiesSession2 = toCookieHeader(adminRelogin.headers['set-cookie'])
+
+    const revokedLogoutReplay = await request(app)
+      .post('/api/auth/logout')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookies)
+      .send({ allDevices: true })
+    expect(revokedLogoutReplay.status).toBe(200)
+
+    const session2StillValid = await request(app)
+      .get('/api/admin/session')
+      .set('Cookie', adminCookiesSession2)
+    expect(session2StillValid.status).toBe(200)
+    expect(session2StillValid.body.data.email).toBe('ops-admin@auth-stage2.test')
   })
 
   it('enforces 5-strike sequential lockout (423) and brute-force IP rate limiting (429)', async () => {
@@ -510,8 +533,8 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     expect(noHeaderLogout.status).toBe(403)
     expect(noHeaderLogout.body.code).toBe('CSRF_HEADER_REQUIRED')
 
-    // L1: Dedicated rate limit on POST /api/auth/logout
-    const appLogoutRateLimited = makeApp({ refreshLimit: 2 })
+    // L1 & L4: Dedicated independent rate limit on POST /api/auth/logout (separate from /refresh)
+    const appLogoutRateLimited = makeApp({ logoutLimit: 2, refreshLimit: 10 })
     await request(appLogoutRateLimited).post('/api/auth/logout').set('Origin', TEST_ORIGIN).send({})
     await request(appLogoutRateLimited).post('/api/auth/logout').set('Origin', TEST_ORIGIN).send({})
     const thirdLogout = await request(appLogoutRateLimited)
@@ -520,6 +543,12 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
       .send({})
     expect(thirdLogout.status).toBe(429)
     expect(thirdLogout.body.code).toBe('RATE_LIMIT_EXCEEDED')
+
+    const refreshStillNotLimited = await request(appLogoutRateLimited)
+      .post('/api/auth/refresh')
+      .set('Origin', TEST_ORIGIN)
+    expect(refreshStillNotLimited.status).toBe(401)
+    expect(refreshStillNotLimited.body.code).toBe('MISSING_REFRESH_TOKEN')
   }, 15_000)
 })
 
