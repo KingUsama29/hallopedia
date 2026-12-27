@@ -4,12 +4,14 @@ import cors from 'cors'
 import express, { type Express, type Request, type Router } from 'express'
 import helmet from 'helmet'
 import type { Logger } from 'pino'
+import { HttpMidtransAdapter, type MidtransAdapter } from './adapters/midtrans.adapter.js'
 import type { AppEnv } from './config/env.js'
 import { createLogger } from './config/logger.js'
 import { getPrismaClient } from './config/prisma.js'
 import { createAuthController } from './controllers/auth.controller.js'
 import { createCatalogController } from './controllers/catalog.controller.js'
 import { createOrderController } from './controllers/order.controller.js'
+import { createPaymentController } from './controllers/payment.controller.js'
 import { createRequireAuth } from './middlewares/auth.middleware.js'
 import { createCsrfOriginGuard } from './middlewares/csrfOrigin.middleware.js'
 import { createErrorHandler, notFoundHandler } from './middlewares/errorHandler.middleware.js'
@@ -23,10 +25,12 @@ import { AuthService } from './services/auth.service.js'
 import { CatalogService } from './services/catalog.service.js'
 import { OrderPricingService } from './services/order-pricing.service.js'
 import { OrderService } from './services/order.service.js'
+import { PaymentService } from './services/payment.service.js'
 
 export interface CreateAppOptions {
   logger?: Logger
   prisma?: PrismaClient
+  midtransAdapter?: MidtransAdapter
   rateLimitOverrides?: RateLimitOverrides
   mountExtraApiRoutes?: (router: Router) => void
 }
@@ -46,6 +50,9 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   const orderPricingService = new OrderPricingService(prisma)
   const orderService = new OrderService(prisma, env, orderPricingService)
   const orderController = createOrderController(orderService)
+  const midtransAdapter = options?.midtransAdapter ?? new HttpMidtransAdapter(env)
+  const paymentService = new PaymentService(prisma, env, midtransAdapter)
+  const paymentController = createPaymentController(paymentService)
   const requireAuth = createRequireAuth(env, (user) => authService.isTokenVersionValid(user))
 
   app.disable('x-powered-by')
@@ -88,6 +95,7 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
     authController,
     catalogController,
     orderController,
+    paymentController,
     requireAuth,
     rateLimiters,
   })

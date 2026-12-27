@@ -66,5 +66,17 @@ export function createOrderController(orderService: OrderService) {
         recreated,
       )
     }),
+
+    listAdminOrders: asyncHandler(async (req, res) => {
+      const query = req.query as unknown as ListOrdersQueryInput
+      const result = await orderService.listAdminOrders(query)
+      sendSuccess(res, 200, 'Daftar pesanan operasional Admin berhasil dimuat.', result.orders, result.meta)
+    }),
+
+    getAdminOrderById: asyncHandler(async (req, res) => {
+      const { id } = req.params as UuidParamInput
+      const order = await orderService.getAdminOrderById(id)
+      sendSuccess(res, 200, 'Detail pesanan Admin berhasil dimuat.', order)
+    }),
   }
 }

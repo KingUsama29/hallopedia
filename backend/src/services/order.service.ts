@@ -236,6 +236,56 @@ export class OrderService {
     }
   }
 
+  async listAdminOrders(query: ListOrdersQueryInput): Promise<{
+    orders: OrderRecordDto[]
+    meta: { page: number; limit: number; total: number }
+  }> {
+    const where: Prisma.OrderWhereInput = {
+      ...(query.status ? { status: query.status } : {}),
+    }
+
+    const [rows, total] = await Promise.all([
+      this.prisma.order.findMany({
+        where,
+        include: FULL_ORDER_INCLUDE,
+        orderBy: { createdAt: 'desc' },
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      this.prisma.order.count({ where }),
+    ])
+
+    return {
+      orders: rows.map(mapOrderRowToDto),
+      meta: {
+        page: query.page,
+        limit: query.limit,
+        total,
+      },
+    }
+  }
+
+  async getAdminOrderById(orderId: string): Promise<OrderRecordDto> {
+    let order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: FULL_ORDER_INCLUDE,
+    })
+    if (!order) {
+      throw new AppError(404, 'ORDER_NOT_FOUND', 'Pesanan tidak ditemukan.')
+    }
+    if (isOrderOverdueForExpiry(order)) {
+      await this.expireSingleOrderSafely(order.id)
+      order = await this.prisma.order.findUnique({
+        where: { id: orderId },
+        include: FULL_ORDER_INCLUDE,
+      })
+      if (!order) {
+        throw new AppError(404, 'ORDER_NOT_FOUND', 'Pesanan tidak ditemukan.')
+      }
+    }
+    return mapOrderRowToDto(order)
+  }
+
   async getCustomerOrderById(customerId: string, orderId: string): Promise<OrderRecordDto> {
     const existing = await this.loadOwnedOrderOr404(customerId, orderId)
     if (isOrderOverdueForExpiry(existing)) {
