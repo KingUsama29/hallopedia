@@ -60,7 +60,7 @@ const accountsSubtotalIdr = computed(() => {
 })
 
 onMounted(async () => {
-  hydrateAuth()
+  await hydrateAuth()
   hydrateOrders()
   syncExpiredOrders()
   expirySyncTimer = setInterval(() => {

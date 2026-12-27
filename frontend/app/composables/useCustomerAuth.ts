@@ -1,84 +1,81 @@
-import { computed } from 'vue'
 import {
   isValidEmail,
   isValidIndonesianWhatsapp,
   normalizeWhatsappNumber,
   type CustomerProfile,
 } from '~/data/orders'
+import { ApiClientError, useApiClient } from './useApiClient'
 
-const CUSTOMERS_STORAGE_KEY = 'hallopedia:customers:v1'
-const SESSION_CUSTOMER_ID_KEY = 'hallopedia:session-customer-id:v1'
+interface ServerAuthProfile {
+  id: string
+  email: string
+  fullName: string
+  whatsappNumber: string
+  brandName: string
+  role: 'CUSTOMER' | 'ADMIN'
+  createdAt: string
+}
 
 export type AuthActionResult =
   | { ok: true; customer: CustomerProfile }
   | { ok: false; error: string }
 
-function isValidCustomerProfile(value: unknown): value is CustomerProfile {
-  if (!value || typeof value !== 'object') return false
-  const c = value as Record<string, unknown>
-  return (
-    typeof c.id === 'string' &&
-    typeof c.fullName === 'string' &&
-    typeof c.email === 'string' &&
-    typeof c.whatsappNumber === 'string' &&
-    typeof c.brandName === 'string' &&
-    typeof c.createdAt === 'string'
-  )
+let customerHydrationInFlight: Promise<CustomerProfile | null> | null = null
+
+function toCustomerProfile(dto: ServerAuthProfile): CustomerProfile {
+  return {
+    id: dto.id,
+    fullName: dto.fullName,
+    email: dto.email,
+    whatsappNumber: dto.whatsappNumber,
+    brandName: dto.brandName,
+    createdAt: dto.createdAt,
+  }
 }
 
 export function useCustomerAuth() {
-  const customers = useState<CustomerProfile[]>('hallopedia:auth:customers', () => [])
-  const currentCustomerId = useState<string | null>('hallopedia:auth:session-id', () => null)
+  const { apiFetch } = useApiClient()
+  const currentCustomer = useState<CustomerProfile | null>('hallopedia:auth:customer', () => null)
   const isAuthHydrated = useState<boolean>('hallopedia:auth:hydrated', () => false)
+  const currentAdmin = useState<unknown>('hallopedia:admin:session', () => null)
 
-  const currentCustomer = computed<CustomerProfile | null>(
-    () => customers.value.find((c) => c.id === currentCustomerId.value) ?? null,
-  )
-
-  function persistState() {
-    if (!import.meta.client) return
-    try {
-      window.localStorage.setItem(CUSTOMERS_STORAGE_KEY, JSON.stringify(customers.value))
-      if (currentCustomerId.value) {
-        window.localStorage.setItem(SESSION_CUSTOMER_ID_KEY, currentCustomerId.value)
-      } else {
-        window.localStorage.removeItem(SESSION_CUSTOMER_ID_KEY)
-      }
-    } catch {
-      // Abaikan jika browser membatasi localStorage
+  async function hydrateAuth(forceReload = false): Promise<CustomerProfile | null> {
+    if (!import.meta.client) return null
+    if (isAuthHydrated.value && !forceReload) {
+      return currentCustomer.value
     }
-  }
+    if (customerHydrationInFlight && !forceReload) {
+      return customerHydrationInFlight
+    }
 
-  function hydrateAuth() {
-    if (!import.meta.client || isAuthHydrated.value) return
-    try {
-      const rawCustomers = window.localStorage.getItem(CUSTOMERS_STORAGE_KEY)
-      if (rawCustomers) {
-        const parsed: unknown = JSON.parse(rawCustomers)
-        if (Array.isArray(parsed)) {
-          customers.value = parsed.filter(isValidCustomerProfile)
+    customerHydrationInFlight = apiFetch<ServerAuthProfile>('/auth/me')
+      .then((res) => {
+        if (res.data.role === 'CUSTOMER') {
+          currentCustomer.value = toCustomerProfile(res.data)
+        } else {
+          currentCustomer.value = null
         }
-      }
-      const savedSessionId = window.localStorage.getItem(SESSION_CUSTOMER_ID_KEY)
-      if (savedSessionId && customers.value.some((c) => c.id === savedSessionId)) {
-        currentCustomerId.value = savedSessionId
-      }
-    } catch {
-      customers.value = []
-      currentCustomerId.value = null
-    } finally {
-      isAuthHydrated.value = true
-    }
+        return currentCustomer.value
+      })
+      .catch(() => {
+        currentCustomer.value = null
+        return null
+      })
+      .finally(() => {
+        isAuthHydrated.value = true
+        customerHydrationInFlight = null
+      })
+
+    return customerHydrationInFlight
   }
 
-  function registerCustomer(payload: {
+  async function registerCustomer(payload: {
     fullName: string
     email: string
     whatsappNumber: string
     brandName: string
     secretInput: string
-  }): AuthActionResult {
-    hydrateAuth()
+  }): Promise<AuthActionResult> {
     const fullName = payload.fullName.trim()
     const email = payload.email.trim().toLowerCase()
     const brandName = payload.brandName.trim()
@@ -92,87 +89,94 @@ export function useCustomerAuth() {
     if (!isValidIndonesianWhatsapp(payload.whatsappNumber)) {
       return { ok: false, error: 'Nomor WhatsApp harus aktif di Indonesia (misal: 081234567890).' }
     }
-    if (payload.secretInput.trim().length < 6) {
-      return { ok: false, error: 'Kata sandi minimal 6 karakter.' }
+    if (payload.secretInput.length < 8) {
+      return { ok: false, error: 'Kata sandi minimal 8 karakter.' }
     }
 
-    const duplicate = customers.value.find((c) => c.email === email)
-    if (duplicate) {
-      return { ok: false, error: 'Email sudah terdaftar. Silakan masuk melalui halaman Login.' }
-    }
+    try {
+      const res = await apiFetch<ServerAuthProfile>('/auth/register', {
+        method: 'POST',
+        body: {
+          fullName,
+          email,
+          whatsappNumber: normalizeWhatsappNumber(payload.whatsappNumber),
+          brandName,
+          password: payload.secretInput,
+        },
+        retryOn401: false,
+      })
 
-    const created: CustomerProfile = {
-      id: `cust-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      fullName,
-      email,
-      whatsappNumber: normalizeWhatsappNumber(payload.whatsappNumber),
-      brandName: brandName || fullName,
-      createdAt: new Date().toISOString(),
+      const customer = toCustomerProfile(res.data)
+      currentAdmin.value = null
+      currentCustomer.value = customer
+      isAuthHydrated.value = true
+      return { ok: true, customer }
+    } catch (error) {
+      const message =
+        error instanceof ApiClientError
+          ? error.message
+          : 'Pendaftaran akun gagal. Silakan coba kembali.'
+      return { ok: false, error: message }
     }
-
-    customers.value = [created, ...customers.value]
-    currentCustomerId.value = created.id
-    persistState()
-    return { ok: true, customer: created }
   }
 
-  function loginCustomer(payload: { email: string; secretInput: string }): AuthActionResult {
-    hydrateAuth()
+  async function loginCustomer(payload: {
+    email: string
+    secretInput: string
+  }): Promise<AuthActionResult> {
     const email = payload.email.trim().toLowerCase()
     if (!isValidEmail(email)) {
       return { ok: false, error: 'Masukkan alamat email yang valid.' }
     }
-    if (payload.secretInput.trim().length < 6) {
-      return { ok: false, error: 'Kata sandi minimal 6 karakter.' }
+    if (payload.secretInput.length < 1) {
+      return { ok: false, error: 'Kata sandi wajib diisi.' }
     }
 
-    const matched = customers.value.find((c) => c.email === email)
-    if (!matched) {
-      return {
-        ok: false,
-        error: 'Akun email belum ditemukan di sesi browser ini. Silakan daftar akun baru atau pakai akun uji pratinjau.',
-      }
-    }
+    try {
+      const res = await apiFetch<ServerAuthProfile>('/auth/login', {
+        method: 'POST',
+        body: {
+          email,
+          password: payload.secretInput,
+        },
+        retryOn401: false,
+      })
 
-    currentCustomerId.value = matched.id
-    persistState()
-    return { ok: true, customer: matched }
+      const customer = toCustomerProfile(res.data)
+      currentAdmin.value = null
+      currentCustomer.value = customer
+      isAuthHydrated.value = true
+      return { ok: true, customer }
+    } catch (error) {
+      const message =
+        error instanceof ApiClientError
+          ? error.message
+          : 'Gagal masuk ke akun pelanggan. Silakan coba kembali.'
+      return { ok: false, error: message }
+    }
   }
 
-  function loginPreviewCustomer(): CustomerProfile {
-    hydrateAuth()
-    const previewEmail = 'pratinjau@borneorasa.id'
-    let matched = customers.value.find((c) => c.email === previewEmail)
-    if (!matched) {
-      matched = {
-        id: 'cust-preview-borneo',
-        fullName: 'Raka Pratama',
-        email: previewEmail,
-        whatsappNumber: '081255008899',
-        brandName: 'Borneo Rasa Culinary',
-        createdAt: new Date().toISOString(),
-      }
-      customers.value = [matched, ...customers.value]
+  async function logoutCustomer(options?: { allDevices?: boolean }): Promise<void> {
+    try {
+      await apiFetch<{ loggedOut: boolean }>('/auth/logout', {
+        method: 'POST',
+        body: { allDevices: Boolean(options?.allDevices) },
+        retryOn401: false,
+      })
+    } catch {
+      // Tetap bersihkan state lokal meskipun sesi server sudah kedaluwarsa
+    } finally {
+      currentCustomer.value = null
+      isAuthHydrated.value = true
     }
-    currentCustomerId.value = matched.id
-    persistState()
-    return matched
-  }
-
-  function logoutCustomer() {
-    currentCustomerId.value = null
-    persistState()
   }
 
   return {
-    customers,
     currentCustomer,
     isAuthHydrated,
     hydrateAuth,
     registerCustomer,
     loginCustomer,
-    loginPreviewCustomer,
     logoutCustomer,
   }
 }
-

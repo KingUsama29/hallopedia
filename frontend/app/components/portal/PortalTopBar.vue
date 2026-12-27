@@ -11,7 +11,7 @@ onMounted(() => {
 })
 
 async function handleLogout() {
-  logoutCustomer()
+  await logoutCustomer()
   if (route.path.startsWith('/checkout') || route.path.startsWith('/dashboard')) {
     await navigateTo('/login')
   }

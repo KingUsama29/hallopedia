@@ -8,7 +8,6 @@ import {
   MessageSquareMore,
   ShieldCheck,
   TrendingUp,
-  Zap,
 } from '@lucide/vue'
 import { useAdminAuth } from '~/composables/useAdminAuth'
 
@@ -22,11 +21,12 @@ useSeoMeta({
 })
 
 const route = useRoute()
-const { isAuthenticatedAdmin, hydrateAdminAuth, loginAdmin, loginPreviewAdmin } = useAdminAuth()
+const { isAuthenticatedAdmin, hydrateAdminAuth, loginAdmin } = useAdminAuth()
 
 const email = ref('')
 const secretInput = ref('')
 const errorMessage = ref('')
+const isSubmitting = ref(false)
 
 const redirectTarget = computed(() => {
   const raw = route.query.redirect
@@ -37,29 +37,29 @@ const redirectTarget = computed(() => {
 })
 
 onMounted(async () => {
-  hydrateAdminAuth()
+  await hydrateAdminAuth()
   if (isAuthenticatedAdmin.value) {
     await navigateTo(redirectTarget.value)
   }
 })
 
 async function handleSubmit() {
+  if (isSubmitting.value) return
   errorMessage.value = ''
-  const res = loginAdmin({
-    email: email.value,
-    secretInput: secretInput.value,
-  })
-  if (!res.ok) {
-    errorMessage.value = res.error
-    return
+  isSubmitting.value = true
+  try {
+    const res = await loginAdmin({
+      email: email.value,
+      secretInput: secretInput.value,
+    })
+    if (!res.ok) {
+      errorMessage.value = res.error
+      return
+    }
+    await navigateTo(redirectTarget.value)
+  } finally {
+    isSubmitting.value = false
   }
-  await navigateTo(redirectTarget.value)
-}
-
-async function handlePreviewAdminLogin() {
-  errorMessage.value = ''
-  loginPreviewAdmin()
-  await navigateTo(redirectTarget.value)
 }
 </script>
 
@@ -122,7 +122,7 @@ async function handlePreviewAdminLogin() {
                   type="email"
                   required
                   autocomplete="username"
-                  placeholder="admin@hallopedia.id"
+                  placeholder="nama@hallopedia.id"
                   class="min-h-[48px] w-full rounded-xl border border-black/15 bg-[#f4f3ef] pr-3.5 pl-10 text-[13px] text-[#0b0b0b] placeholder-[#737373] transition-colors focus:border-[#ed3541] focus:bg-white focus:outline-none max-[700px]:text-[16px]"
                 />
               </div>
@@ -143,9 +143,8 @@ async function handlePreviewAdminLogin() {
                   v-model="secretInput"
                   type="password"
                   required
-                  minlength="6"
                   autocomplete="current-password"
-                  placeholder="Minimal 6 karakter"
+                  placeholder="Masukkan kata sandi Admin"
                   class="min-h-[48px] w-full rounded-xl border border-black/15 bg-[#f4f3ef] pr-3.5 pl-10 text-[13px] text-[#0b0b0b] placeholder-[#737373] transition-colors focus:border-[#ed3541] focus:bg-white focus:outline-none max-[700px]:text-[16px]"
                 />
               </div>
@@ -153,28 +152,16 @@ async function handlePreviewAdminLogin() {
 
             <button
               type="submit"
-              class="group flex min-h-[48px] w-full cursor-pointer items-center justify-between rounded-xl bg-[#c81e2b] px-5 py-3 text-[11px] font-extrabold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
+              :disabled="isSubmitting"
+              class="group flex min-h-[48px] w-full cursor-pointer items-center justify-between rounded-xl bg-[#c81e2b] px-5 py-3 text-[11px] font-extrabold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
             >
-              <span>MASUK PORTAL ADMIN</span>
+              <span>{{ isSubmitting ? 'MEMVERIFIKASI SESI...' : 'MASUK PORTAL ADMIN' }}</span>
               <ArrowRight class="h-4 w-4 transition-transform group-hover:translate-x-1" :stroke-width="2" aria-hidden="true" />
             </button>
           </form>
 
-          <div class="mt-6 border-t border-black/10 pt-5">
-            <div class="mb-2 text-[10px] font-bold tracking-[1.4px] text-[#525252] uppercase">
-              AKSES CEPAT PRATINJAU LOKAL
-            </div>
-            <button
-              type="button"
-              class="group flex min-h-[46px] w-full cursor-pointer items-center justify-between rounded-xl border border-black/15 bg-[#f4f3ef] px-4 py-2.5 text-[11px] font-bold text-[#0b0b0b] transition-colors hover:border-[#0b0b0b] hover:bg-[#0b0b0b] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-              @click="handlePreviewAdminLogin"
-            >
-              <span class="inline-flex items-center gap-2">
-                <Zap class="h-4 w-4 text-[#c81e2b] transition-colors group-hover:text-[#ff6b74]" :stroke-width="2" aria-hidden="true" />
-                <span>Masuk Admin Uji (admin@hallopedia.id)</span>
-              </span>
-              <ArrowRight class="h-4 w-4 transition-transform group-hover:translate-x-1" :stroke-width="2" aria-hidden="true" />
-            </button>
+          <div class="mt-6 border-t border-black/10 pt-5 text-[11px] leading-[1.6] text-[#525252]">
+            Akses dilindungi verifikasi peran server, penguncian sementara otomatis setelah 5 percobaan gagal, dan sesi cookie terenkripsi.
           </div>
         </section>
 

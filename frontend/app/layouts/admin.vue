@@ -116,7 +116,7 @@ const adminInitials = computed(() => {
 onMounted(async () => {
   hydrateAdminPreferences()
   hydrateCatalogOverrides()
-  hydrateAdminAuth()
+  await hydrateAdminAuth()
   hydrateAdminOrders(true)
   syncExpiredOrders()
   syncTimer = setInterval(() => {
@@ -134,7 +134,7 @@ onBeforeUnmount(() => {
 
 async function handleLogout() {
   isMobileNavOpen.value = false
-  logoutAdmin()
+  await logoutAdmin()
   await navigateTo('/admin/login')
 }
 </script>
