@@ -38,7 +38,7 @@ const {
   toggleAdminTheme,
   toggleSidebarCollapsed,
 } = useAdminPreferences()
-const { hydrateCatalogOverrides } = useCatalogData()
+const { loadAdminCatalog } = useCatalogData()
 
 const isMobileNavOpen = ref(false)
 let syncTimer: ReturnType<typeof setInterval> | null = null
@@ -115,17 +115,18 @@ const adminInitials = computed(() => {
 
 onMounted(async () => {
   hydrateAdminPreferences()
-  hydrateCatalogOverrides()
   await hydrateAdminAuth()
+  if (!isAuthenticatedAdmin.value) {
+    await navigateTo({ path: '/admin/login', query: { redirect: route.fullPath } })
+    return
+  }
+
+  await loadAdminCatalog()
   hydrateAdminOrders(true)
   syncExpiredOrders()
   syncTimer = setInterval(() => {
     syncExpiredOrders()
   }, 60_000)
-
-  if (!isAuthenticatedAdmin.value) {
-    await navigateTo({ path: '/admin/login', query: { redirect: route.fullPath } })
-  }
 })
 
 onBeforeUnmount(() => {

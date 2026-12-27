@@ -44,6 +44,7 @@ const form = reactive({
   brandNote: '',
 })
 const errorMessage = ref('')
+const isSubmitting = ref(false)
 
 watch(
   () => [props.isOpen, props.account?.id, props.forceSellable] as const,
@@ -96,36 +97,42 @@ function parsePriceInput(raw: string | number | null | undefined): number | null
 const previewFeed = computed(() => parsePriceInput(form.feedReelsPriceStr))
 const previewStory = computed(() => parsePriceInput(form.instastoryPriceStr))
 
-function handleSubmit() {
+async function handleSubmit() {
+  if (isSubmitting.value) return
   errorMessage.value = ''
-  const regionLabel =
-    ADMIN_REGION_OPTIONS.find((r) => r.code === form.regionCode)?.label ?? form.regionCode
-  const res = saveManagedAccount(
-    {
-      name: form.name,
-      handle: form.handle,
-      profileUrl: form.profileUrl,
-      regionCode: form.regionCode,
-      regionLabel,
-      monogram: form.monogram,
-      isActive: form.isActive,
-      isSellable: form.isSellable,
-      feedReelsPriceIdr: parsePriceInput(form.feedReelsPriceStr),
-      instastoryPriceIdr: parsePriceInput(form.instastoryPriceStr),
-      brandNote: form.brandNote,
-    },
-    props.account?.id ?? null,
-  )
-  if (!res.ok) {
-    errorMessage.value = res.error
-    return
+  isSubmitting.value = true
+  try {
+    const regionLabel =
+      ADMIN_REGION_OPTIONS.find((r) => r.code === form.regionCode)?.label ?? form.regionCode
+    const res = await saveManagedAccount(
+      {
+        name: form.name,
+        handle: form.handle,
+        profileUrl: form.profileUrl,
+        regionCode: form.regionCode,
+        regionLabel,
+        monogram: form.monogram,
+        isActive: form.isActive,
+        isSellable: form.isSellable,
+        feedReelsPriceIdr: parsePriceInput(form.feedReelsPriceStr),
+        instastoryPriceIdr: parsePriceInput(form.instastoryPriceStr),
+        brandNote: form.brandNote,
+      },
+      props.account?.id ?? null,
+    )
+    if (!res.ok) {
+      errorMessage.value = res.error
+      return
+    }
+    const verb = props.forceSellable
+      ? `Akun ${res.account.handle} resmi diaktifkan ke daftar jual katalog Storefront.`
+      : props.account
+        ? `Perubahan akun ${res.account.handle} disimpan dan tersinkron ke Storefront.`
+        : `Akun baru ${res.account.handle} berhasil ditambahkan ke katalog.`
+    emit('saved', verb)
+  } finally {
+    isSubmitting.value = false
   }
-  const verb = props.forceSellable
-    ? `Akun ${res.account.handle} resmi diaktifkan ke daftar jual katalog Storefront.`
-    : props.account
-      ? `Perubahan akun ${res.account.handle} disimpan dan tersinkron ke Storefront.`
-      : `Akun baru ${res.account.handle} berhasil ditambahkan ke katalog.`
-  emit('saved', verb)
 }
 </script>
 
@@ -321,10 +328,11 @@ function handleSubmit() {
             </button>
             <button
               type="submit"
-              class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[12px] font-extrabold text-white transition-colors hover:bg-[#ed3541]"
+              :disabled="isSubmitting"
+              class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[12px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-60"
             >
               <CheckCircle2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-              <span>{{ forceSellable ? 'Aktifkan ke Katalog Jual' : 'Simpan Perubahan Akun' }}</span>
+              <span>{{ isSubmitting ? 'Menyimpan...' : forceSellable ? 'Aktifkan ke Katalog Jual' : 'Simpan Perubahan Akun' }}</span>
             </button>
           </div>
         </form>

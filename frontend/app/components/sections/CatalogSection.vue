@@ -140,8 +140,8 @@ watch([activeTab, () => catalogState.value.status], async () => {
   ScrollTrigger.refresh()
 })
 
-onMounted(() => {
-  hydrateCatalogOverrides()
+onMounted(async () => {
+  await hydrateCatalogOverrides()
   composer.hydrateOrderDraft(allAccounts.value, activePackages.value)
   const section = catalogSection.value
   if (route.query.editDraft === '1' && composer.orderDraft.value) {

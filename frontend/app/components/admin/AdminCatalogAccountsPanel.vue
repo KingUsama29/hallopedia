@@ -111,7 +111,7 @@ const safeProfileUrl = (raw: string) => sanitizeExternalProfileUrl(raw)
           <span>{{ acc.isActive ? 'Nonaktifkan' : 'Aktifkan' }}</span>
         </button>
         <button
-          v-if="!isBuiltInAccountId(acc.id)"
+          v-if="!(acc.isBuiltIn ?? isBuiltInAccountId(acc.slug ?? acc.id))"
           type="button"
           :aria-label="`Hapus akun kustom ${acc.handle}`"
           class="ml-auto inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] text-[var(--adm-accent-text)] hover:bg-[#c81e2b] hover:text-white max-lg:h-11 max-lg:w-11"

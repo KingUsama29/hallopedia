@@ -77,6 +77,16 @@ export function createErrorHandler(logger: Logger): ErrorRequestHandler {
       return
     }
 
+    if (prismaErr?.code === 'P2003') {
+      const payload: ApiErrorResponse = {
+        success: false,
+        code: 'RESOURCE_IN_USE',
+        message: 'Data masih direferensikan oleh entitas lain dan tidak dapat dihapus permanen.',
+      }
+      res.status(409).json(payload)
+      return
+    }
+
     if (prismaErr?.code === 'P2025') {
       const payload: ApiErrorResponse = {
         success: false,

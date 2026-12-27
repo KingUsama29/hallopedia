@@ -115,7 +115,7 @@ const emit = defineEmits<{
           <span>{{ pkg.isActive === false ? 'Aktifkan' : 'Arsipkan' }}</span>
         </button>
         <button
-          v-if="!isBuiltInPackageId(pkg.id)"
+          v-if="!(pkg.isBuiltIn ?? isBuiltInPackageId(pkg.slug ?? pkg.id))"
           type="button"
           :aria-label="`Hapus paket kustom ${pkg.sku}`"
           class="ml-auto inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] text-[var(--adm-accent-text)] hover:bg-[#c81e2b] hover:text-white max-lg:h-11 max-lg:w-11"

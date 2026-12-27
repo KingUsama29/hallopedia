@@ -7,7 +7,7 @@ import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
 
 const route = useRoute()
-const { accounts, packages } = useCatalogData()
+const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { orderDraft, hydrateOrderDraft } = useOrderDraft()
 const { currentCustomer, hydrateAuth, registerCustomer } = useCustomerAuth()
 
@@ -31,6 +31,7 @@ const loginLinkLocation = computed(() =>
 )
 
 onMounted(async () => {
+  await hydrateCatalogOverrides()
   await hydrateAuth()
   hydrateOrderDraft(accounts.value, packages.value)
   if (currentCustomer.value) {
