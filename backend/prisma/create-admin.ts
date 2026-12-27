@@ -30,14 +30,67 @@ export const AdminCreateInputSchema = z.object({
     ),
 })
 
-function askLine(promptText: string): Promise<string> {
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  })
+export interface PasswordKeystrokeResult {
+  nextValue: string
+  stdoutOutput: string
+  action: 'continue' | 'submit' | 'cancel'
+}
+
+export function processPasswordChunk(
+  currentValue: string,
+  rawChunk: string,
+): PasswordKeystrokeResult {
+  const cleaned = rawChunk
+    .replaceAll('\u001b[200~', '')
+    .replaceAll('\u001b[201~', '')
+
+  if (cleaned.startsWith('\u001b')) {
+    return { nextValue: currentValue, stdoutOutput: '', action: 'continue' }
+  }
+
+  const chars = Array.from(currentValue)
+  let stdoutOutput = ''
+
+  for (const ch of cleaned) {
+    if (ch === '\r' || ch === '\n') {
+      return {
+        nextValue: chars.join(''),
+        stdoutOutput: `${stdoutOutput}\n`,
+        action: 'submit',
+      }
+    }
+    if (ch === '\u0003') {
+      return {
+        nextValue: '',
+        stdoutOutput: `${stdoutOutput}\n`,
+        action: 'cancel',
+      }
+    }
+    if (ch === '\u0008' || ch === '\u007f') {
+      if (chars.length > 0) {
+        chars.pop()
+        stdoutOutput += '\b \b'
+      }
+      continue
+    }
+    const codePoint = ch.codePointAt(0) ?? 0
+    if (codePoint < 0x20) {
+      continue
+    }
+    chars.push(ch)
+    stdoutOutput += '*'
+  }
+
+  return {
+    nextValue: chars.join(''),
+    stdoutOutput,
+    action: 'continue',
+  }
+}
+
+function askQuestion(rl: readline.Interface, promptText: string): Promise<string> {
   return new Promise((resolve) => {
     rl.question(promptText, (answer) => {
-      rl.close()
       resolve(answer)
     })
   })
@@ -58,31 +111,26 @@ function askHiddenPassword(promptText: string): Promise<string> {
     stdin.setEncoding('utf8')
 
     let value = ''
+    const cleanup = () => {
+      stdin.removeListener('data', onData)
+      stdin.setRawMode(Boolean(wasRaw))
+      stdin.pause()
+    }
+
     const onData = (chunk: string) => {
-      for (const ch of chunk) {
-        if (ch === '\r' || ch === '\n') {
-          stdin.setRawMode(Boolean(wasRaw))
-          stdin.pause()
-          stdin.removeListener('data', onData)
-          process.stdout.write('\n')
-          resolve(value)
-          return
-        }
-        if (ch === '\u0003') {
-          stdin.setRawMode(Boolean(wasRaw))
-          stdin.pause()
-          stdin.removeListener('data', onData)
-          process.stdout.write('\n')
-          reject(new Error('Dibatalkan oleh pengguna.'))
-          return
-        }
-        if (ch === '\u0008' || ch === '\u007f') {
-          if (value.length > 0) {
-            value = value.slice(0, -1)
-          }
-          continue
-        }
-        value += ch
+      const result = processPasswordChunk(value, chunk)
+      value = result.nextValue
+      if (result.stdoutOutput.length > 0) {
+        process.stdout.write(result.stdoutOutput)
+      }
+      if (result.action === 'submit') {
+        cleanup()
+        resolve(value)
+        return
+      }
+      if (result.action === 'cancel') {
+        cleanup()
+        reject(new Error('Dibatalkan oleh pengguna.'))
       }
     }
 
@@ -92,9 +140,22 @@ function askHiddenPassword(promptText: string): Promise<string> {
 
 async function main(): Promise<void> {
   console.log('=== Hallopedia — Pembuatan Akun Admin Operasional ===')
-  const email = await askLine('Email Admin         : ')
-  const fullName = await askLine('Nama Lengkap Admin  : ')
-  const whatsappNumber = await askLine('Nomor WhatsApp (08..): ')
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  })
+  let email = ''
+  let fullName = ''
+  let whatsappNumber = ''
+  try {
+    email = await askQuestion(rl, 'Email Admin         : ')
+    fullName = await askQuestion(rl, 'Nama Lengkap Admin  : ')
+    whatsappNumber = await askQuestion(rl, 'Nomor WhatsApp (08..): ')
+  } finally {
+    rl.close()
+  }
+
+  console.log('(Syarat password: min. 12 karakter, wajib huruf besar + huruf kecil + angka)')
   const password = await askHiddenPassword('Password (>=12 char): ')
   const confirmPassword = await askHiddenPassword('Ulangi Password     : ')
 
@@ -111,7 +172,7 @@ async function main(): Promise<void> {
 
   if (!parsed.success) {
     const details = parsed.error.issues.map((i) => `- ${i.message}`).join('\n')
-    throw new Error(`Input tidak valid:\n${details}`)
+    throw new Error(`Input tidak valid (panjang password terbaca: ${password.length} karakter):\n${details}`)
   }
 
   const prisma = getPrismaClient()

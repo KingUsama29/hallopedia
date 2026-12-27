@@ -1,5 +1,16 @@
 import { computed } from 'vue'
 import { isValidEmail } from '~/data/orders'
+import { ApiClientError, hasSessionHintCookie, useApiClient } from './useApiClient'
+
+interface ServerAuthProfile {
+  id: string
+  email: string
+  fullName: string
+  whatsappNumber: string
+  brandName: string
+  role: 'CUSTOMER' | 'ADMIN'
+  createdAt: string
+}
 
 export interface AdminProfile {
   id: string
@@ -14,119 +25,116 @@ export type AdminAuthResult =
   | { ok: true; admin: AdminProfile }
   | { ok: false; error: string }
 
-const ADMIN_SESSION_STORAGE_KEY = 'hallopedia:admin-session:v1'
+let adminHydrationInFlight: Promise<AdminProfile | null> | null = null
 
-const DEFAULT_ADMIN_ACCOUNTS: readonly {
-  id: string
-  fullName: string
-  email: string
-  title: string
-}[] = [
-  {
-    id: 'adm-hallopedia-ops',
-    fullName: 'Tim Operasional Hallopedia',
-    email: 'admin@hallopedia.id',
+function toAdminProfile(dto: ServerAuthProfile): AdminProfile {
+  return {
+    id: dto.id,
+    role: 'ADMIN',
+    fullName: dto.fullName,
+    email: dto.email,
     title: 'Admin Operasional & Keuangan',
-  },
-]
-
-function isValidAdminProfile(value: unknown): value is AdminProfile {
-  if (!value || typeof value !== 'object') return false
-  const c = value as Record<string, unknown>
-  return (
-    typeof c.id === 'string' &&
-    c.role === 'ADMIN' &&
-    typeof c.fullName === 'string' &&
-    typeof c.email === 'string' &&
-    typeof c.title === 'string' &&
-    typeof c.loggedInAt === 'string'
-  )
+    loggedInAt: new Date().toISOString(),
+  }
 }
 
 export function useAdminAuth() {
+  const { apiFetch } = useApiClient()
   const currentAdmin = useState<AdminProfile | null>('hallopedia:admin:session', () => null)
   const isAdminAuthHydrated = useState<boolean>('hallopedia:admin:hydrated', () => false)
+  const currentCustomer = useState<unknown>('hallopedia:auth:customer', () => null)
 
   const isAuthenticatedAdmin = computed(() => currentAdmin.value?.role === 'ADMIN')
 
-  function persistSession() {
-    if (!import.meta.client) return
-    try {
-      if (currentAdmin.value) {
-        window.localStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify(currentAdmin.value))
-      } else {
-        window.localStorage.removeItem(ADMIN_SESSION_STORAGE_KEY)
-      }
-    } catch {
-      // Abaikan jika browser membatasi localStorage
+  async function hydrateAdminAuth(forceReload = false): Promise<AdminProfile | null> {
+    if (!import.meta.client) return null
+    if (isAdminAuthHydrated.value && !forceReload) {
+      return currentAdmin.value
     }
-  }
-
-  function hydrateAdminAuth() {
-    if (!import.meta.client || isAdminAuthHydrated.value) return
-    try {
-      const raw = window.localStorage.getItem(ADMIN_SESSION_STORAGE_KEY)
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw)
-        if (isValidAdminProfile(parsed)) {
-          currentAdmin.value = parsed
-        }
-      }
-    } catch {
+    if (!forceReload && !hasSessionHintCookie()) {
       currentAdmin.value = null
-    } finally {
       isAdminAuthHydrated.value = true
+      return null
     }
+    if (adminHydrationInFlight && !forceReload) {
+      return adminHydrationInFlight
+    }
+
+    adminHydrationInFlight = apiFetch<ServerAuthProfile>('/admin/session')
+      .then((res) => {
+        if (res.data.role === 'ADMIN') {
+          currentAdmin.value = toAdminProfile(res.data)
+        } else {
+          currentAdmin.value = null
+        }
+        return currentAdmin.value
+      })
+      .catch(() => {
+        currentAdmin.value = null
+        return null
+      })
+      .finally(() => {
+        isAdminAuthHydrated.value = true
+        adminHydrationInFlight = null
+      })
+
+    return adminHydrationInFlight
   }
 
-  function loginAdmin(payload: { email: string; secretInput: string }): AdminAuthResult {
-    hydrateAdminAuth()
+  async function loginAdmin(payload: {
+    email: string
+    secretInput: string
+  }): Promise<AdminAuthResult> {
     const email = payload.email.trim().toLowerCase()
     if (!isValidEmail(email)) {
       return { ok: false, error: 'Masukkan alamat email resmi Admin yang valid.' }
     }
-    if (payload.secretInput.trim().length < 6) {
-      return { ok: false, error: 'Kata sandi Admin minimal 6 karakter.' }
+    if (payload.secretInput.length < 1) {
+      return { ok: false, error: 'Kata sandi Admin wajib diisi.' }
     }
-    const matched = DEFAULT_ADMIN_ACCOUNTS.find((a) => a.email === email)
-    if (!matched) {
-      return {
-        ok: false,
-        error: 'Email tidak terdaftar sebagai akun Admin operasional (gunakan admin@hallopedia.id untuk pratinjau lokal).',
+
+    try {
+      const res = await apiFetch<ServerAuthProfile>('/admin/auth/login', {
+        method: 'POST',
+        body: {
+          email,
+          password: payload.secretInput,
+        },
+        retryOn401: false,
+      })
+
+      if (res.data.role !== 'ADMIN') {
+        currentAdmin.value = null
+        return { ok: false, error: 'Akun tidak memiliki hak akses Admin operasional.' }
       }
+
+      const admin = toAdminProfile(res.data)
+      currentCustomer.value = null
+      currentAdmin.value = admin
+      isAdminAuthHydrated.value = true
+      return { ok: true, admin }
+    } catch (error) {
+      const message =
+        error instanceof ApiClientError
+          ? error.message
+          : 'Gagal masuk ke portal Admin operasional.'
+      return { ok: false, error: message }
     }
-    const session: AdminProfile = {
-      id: matched.id,
-      role: 'ADMIN',
-      fullName: matched.fullName,
-      email: matched.email,
-      title: matched.title,
-      loggedInAt: new Date().toISOString(),
-    }
-    currentAdmin.value = session
-    persistSession()
-    return { ok: true, admin: session }
   }
 
-  function loginPreviewAdmin(): AdminProfile {
-    hydrateAdminAuth()
-    const base = DEFAULT_ADMIN_ACCOUNTS[0]!
-    const session: AdminProfile = {
-      id: base.id,
-      role: 'ADMIN',
-      fullName: base.fullName,
-      email: base.email,
-      title: base.title,
-      loggedInAt: new Date().toISOString(),
+  async function logoutAdmin(options?: { allDevices?: boolean }): Promise<void> {
+    try {
+      await apiFetch<{ loggedOut: boolean }>('/auth/logout', {
+        method: 'POST',
+        body: { allDevices: options?.allDevices ?? true },
+        retryOn401: false,
+      })
+    } catch {
+      // Tetap bersihkan state lokal meskipun sesi server sudah kedaluwarsa
+    } finally {
+      currentAdmin.value = null
+      isAdminAuthHydrated.value = true
     }
-    currentAdmin.value = session
-    persistSession()
-    return session
-  }
-
-  function logoutAdmin() {
-    currentAdmin.value = null
-    persistSession()
   }
 
   return {
@@ -135,8 +143,6 @@ export function useAdminAuth() {
     isAdminAuthHydrated,
     hydrateAdminAuth,
     loginAdmin,
-    loginPreviewAdmin,
     logoutAdmin,
   }
 }
-

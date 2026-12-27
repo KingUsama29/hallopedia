@@ -11,15 +11,14 @@ const { accounts, packages } = useCatalogData()
 const { orderDraft, hydrateOrderDraft } = useOrderDraft()
 const {
   currentCustomer,
-  isAuthHydrated,
   hydrateAuth,
   loginCustomer,
-  loginPreviewCustomer,
 } = useCustomerAuth()
 
 const email = ref('')
 const secretInput = ref('')
 const errorMessage = ref('')
+const isSubmitting = ref(false)
 
 const safeRedirectPath = computed(() => {
   const raw = route.query.redirect
@@ -33,7 +32,7 @@ const registerLinkLocation = computed(() =>
 )
 
 onMounted(async () => {
-  hydrateAuth()
+  await hydrateAuth()
   hydrateOrderDraft(accounts.value, packages.value)
   if (currentCustomer.value) {
     await navigateTo(safeRedirectPath.value)
@@ -41,22 +40,22 @@ onMounted(async () => {
 })
 
 async function handleSubmit() {
+  if (isSubmitting.value) return
   errorMessage.value = ''
-  const result = loginCustomer({
-    email: email.value,
-    secretInput: secretInput.value,
-  })
-  if (!result.ok) {
-    errorMessage.value = result.error
-    return
+  isSubmitting.value = true
+  try {
+    const result = await loginCustomer({
+      email: email.value,
+      secretInput: secretInput.value,
+    })
+    if (!result.ok) {
+      errorMessage.value = result.error
+      return
+    }
+    await navigateTo(safeRedirectPath.value)
+  } finally {
+    isSubmitting.value = false
   }
-  await navigateTo(safeRedirectPath.value)
-}
-
-async function handlePreviewQuickLogin() {
-  errorMessage.value = ''
-  loginPreviewCustomer()
-  await navigateTo(safeRedirectPath.value)
 }
 </script>
 
@@ -115,16 +114,17 @@ async function handlePreviewQuickLogin() {
                 type="password"
                 autocomplete="current-password"
                 required
-                placeholder="Minimal 6 karakter"
+                placeholder="Masukkan kata sandi akun Anda"
                 class="min-h-[46px] w-full border border-black/20 bg-white px-3.5 text-[13px] text-[#0b0b0b] placeholder-[#737373] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
               />
             </div>
 
             <button
               type="submit"
-              class="flex min-h-[48px] w-full cursor-pointer items-center justify-between bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.5px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
+              :disabled="isSubmitting"
+              class="flex min-h-[48px] w-full cursor-pointer items-center justify-between bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.5px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
             >
-              <span>MASUK &amp; LANJUTKAN</span>
+              <span>{{ isSubmitting ? 'MEMVERIFIKASI...' : 'MASUK & LANJUTKAN' }}</span>
               <span aria-hidden="true">→</span>
             </button>
           </form>
@@ -139,15 +139,6 @@ async function handlePreviewQuickLogin() {
                 Daftar Sekarang
               </NuxtLink>
             </span>
-
-            <button
-              v-if="isAuthHydrated"
-              type="button"
-              class="min-h-[40px] cursor-pointer border border-black/20 bg-[#f6f5f2] px-3 py-1.5 text-[10px] font-bold tracking-[1.1px] text-[#0b0b0b] uppercase transition-colors hover:border-[#ed3541] hover:text-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
-              @click="handlePreviewQuickLogin"
-            >
-              MASUK AKUN UJI PRATINJAU →
-            </button>
           </div>
         </div>
 

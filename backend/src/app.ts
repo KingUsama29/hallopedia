@@ -1,3 +1,4 @@
+import type { PrismaClient } from '@prisma/client'
 import cookieParser from 'cookie-parser'
 import cors from 'cors'
 import express, { type Express, type Request, type Router } from 'express'
@@ -5,19 +6,23 @@ import helmet from 'helmet'
 import type { Logger } from 'pino'
 import type { AppEnv } from './config/env.js'
 import { createLogger } from './config/logger.js'
+import { getPrismaClient } from './config/prisma.js'
+import { createAuthController } from './controllers/auth.controller.js'
+import { createRequireAuth } from './middlewares/auth.middleware.js'
 import { createCsrfOriginGuard } from './middlewares/csrfOrigin.middleware.js'
 import { createErrorHandler, notFoundHandler } from './middlewares/errorHandler.middleware.js'
-import { createDefaultRateLimiters } from './middlewares/rateLimit.middleware.js'
+import {
+  createDefaultRateLimiters,
+  type RateLimitOverrides,
+} from './middlewares/rateLimit.middleware.js'
 import { requestIdMiddleware } from './middlewares/requestId.middleware.js'
 import { createApiRouter } from './routes/index.js'
+import { AuthService } from './services/auth.service.js'
 
 export interface CreateAppOptions {
   logger?: Logger
-  rateLimitOverrides?: {
-    generalLimit?: number
-    authLimit?: number
-    webhookLimit?: number
-  }
+  prisma?: PrismaClient
+  rateLimitOverrides?: RateLimitOverrides
   mountExtraApiRoutes?: (router: Router) => void
 }
 
@@ -26,7 +31,12 @@ const WEBHOOK_RAW_BODY_PATH = '/api/payments/midtrans/notifications'
 export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   const app = express()
   const logger = options?.logger ?? createLogger(env)
+  const prisma = options?.prisma ?? getPrismaClient({ isDevelopment: env.NODE_ENV === 'development' })
   const rateLimiters = createDefaultRateLimiters(options?.rateLimitOverrides)
+
+  const authService = new AuthService(prisma, env)
+  const authController = createAuthController(authService, env)
+  const requireAuth = createRequireAuth(env, (user) => authService.isTokenVersionValid(user))
 
   app.disable('x-powered-by')
   if (env.TRUST_PROXY) {
@@ -64,7 +74,11 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   )
   app.use(createCsrfOriginGuard(env.FRONTEND_ORIGIN))
 
-  const apiRouter = createApiRouter()
+  const apiRouter = createApiRouter({
+    authController,
+    requireAuth,
+    rateLimiters,
+  })
   if (options?.mountExtraApiRoutes) {
     options.mountExtraApiRoutes(apiRouter)
   }
@@ -75,4 +89,3 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
 
   return app
 }
-

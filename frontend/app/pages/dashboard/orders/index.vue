@@ -81,7 +81,7 @@ async function handleRecreateFromCard(orderId: string) {
 }
 
 onMounted(async () => {
-  hydrateAuth()
+  await hydrateAuth()
   hydrateOrders()
   syncExpiredOrders()
   expiryTimer = setInterval(() => {

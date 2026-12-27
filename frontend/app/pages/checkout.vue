@@ -68,7 +68,7 @@ watch(
 
 onMounted(async () => {
   hydrateCatalogOverrides()
-  hydrateAuth()
+  await hydrateAuth()
   hydrateOrders()
   hydrateOrderDraft(accounts.value, packages.value)
 

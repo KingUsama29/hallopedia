@@ -17,6 +17,7 @@ const email = ref('')
 const whatsappNumber = ref('')
 const secretInput = ref('')
 const errorMessage = ref('')
+const isSubmitting = ref(false)
 
 const safeRedirectPath = computed(() => {
   const raw = route.query.redirect
@@ -30,7 +31,7 @@ const loginLinkLocation = computed(() =>
 )
 
 onMounted(async () => {
-  hydrateAuth()
+  await hydrateAuth()
   hydrateOrderDraft(accounts.value, packages.value)
   if (currentCustomer.value) {
     await navigateTo(safeRedirectPath.value)
@@ -38,19 +39,25 @@ onMounted(async () => {
 })
 
 async function handleSubmit() {
+  if (isSubmitting.value) return
   errorMessage.value = ''
-  const result = registerCustomer({
-    fullName: fullName.value,
-    brandName: brandName.value,
-    email: email.value,
-    whatsappNumber: whatsappNumber.value,
-    secretInput: secretInput.value,
-  })
-  if (!result.ok) {
-    errorMessage.value = result.error
-    return
+  isSubmitting.value = true
+  try {
+    const result = await registerCustomer({
+      fullName: fullName.value,
+      brandName: brandName.value,
+      email: email.value,
+      whatsappNumber: whatsappNumber.value,
+      secretInput: secretInput.value,
+    })
+    if (!result.ok) {
+      errorMessage.value = result.error
+      return
+    }
+    await navigateTo(safeRedirectPath.value)
+  } finally {
+    isSubmitting.value = false
   }
-  await navigateTo(safeRedirectPath.value)
 }
 </script>
 
@@ -156,16 +163,18 @@ async function handleSubmit() {
                 type="password"
                 autocomplete="new-password"
                 required
-                placeholder="Minimal 6 karakter"
+                minlength="8"
+                placeholder="Minimal 8 karakter"
                 class="min-h-[46px] w-full border border-black/20 bg-white px-3.5 text-[13px] text-[#0b0b0b] placeholder-[#737373] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
               />
             </div>
 
             <button
               type="submit"
-              class="flex min-h-[48px] w-full cursor-pointer items-center justify-between bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.5px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
+              :disabled="isSubmitting"
+              class="flex min-h-[48px] w-full cursor-pointer items-center justify-between bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.5px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
             >
-              <span>DAFTAR &amp; LANJUTKAN</span>
+              <span>{{ isSubmitting ? 'MENDAFTARKAN AKUN...' : 'DAFTAR & LANJUTKAN' }}</span>
               <span aria-hidden="true">→</span>
             </button>
           </form>

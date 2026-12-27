@@ -6,6 +6,8 @@ import { AppError } from '../domain/errors.js'
 
 export const ACCESS_COOKIE_NAME = 'hp_at'
 export const REFRESH_COOKIE_NAME = 'hp_rt'
+export const SESSION_HINT_COOKIE_NAME = 'hp_session'
+export const JWT_AUDIENCE = 'hallopedia-web'
 
 export type UserRole = 'CUSTOMER' | 'ADMIN'
 
@@ -15,12 +17,18 @@ export interface AuthUser {
   tokenVersion: number
 }
 
-const AccessTokenPayloadSchema = z.object({
+export const AccessTokenPayloadSchema = z.object({
   sub: z.string().uuid(),
   role: z.enum(['CUSTOMER', 'ADMIN']),
   tv: z.number().int().nonnegative(),
   typ: z.literal('access'),
 })
+
+export const noStoreResponse: RequestHandler = (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('Pragma', 'no-cache')
+  next()
+}
 
 function extractAccessToken(req: Request): string | null {
   const cookies = req.cookies as Record<string, unknown> | undefined
@@ -54,6 +62,7 @@ export function createRequireAuth(
       decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
         algorithms: ['HS256'],
         issuer: env.JWT_ISSUER,
+        audience: JWT_AUDIENCE,
       })
     } catch {
       next(new AppError(401, 'INVALID_TOKEN', 'Token autentikasi tidak valid atau telah kedaluwarsa.'))
