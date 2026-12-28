@@ -57,12 +57,6 @@ function buildTestApp(rateLimitGeneral = 100) {
           },
         )
 
-        router.post('/payments/midtrans/notifications', (req, res) => {
-          sendSuccess(res, 200, 'Webhook captured', {
-            hasRawBody: Buffer.isBuffer(req.rawBody) && req.rawBody.length > 0,
-          })
-        })
-
         router.get('/test/protected', requireAuth, (req, res) => {
           sendSuccess(res, 200, 'Authenticated', { user: req.user })
         })
@@ -163,9 +157,15 @@ describe('Stage 0 Foundation Security & Contracts', () => {
     const webhookPost = await request(app)
       .post('/api/payments/midtrans/notifications')
       .set('Origin', 'https://api.sandbox.midtrans.com')
-      .send({ order_id: 'HLP-TEST-1' })
-    expect(webhookPost.status).toBe(200)
-    expect(webhookPost.body.data.hasRawBody).toBe(true)
+      .send({
+        order_id: 'HLP-TEST-1',
+        status_code: '200',
+        gross_amount: '500000.00',
+        transaction_status: 'settlement',
+      })
+    // Exempt from CSRF Origin guard (never 403 CSRF_ORIGIN_REJECTED) and reaches cryptographic signature check (401)
+    expect(webhookPost.status).toBe(401)
+    expect(webhookPost.body.code).toBe('INVALID_SIGNATURE')
   })
 
   it('rejects unknown fields (.strict), invalid UUIDs, malformed JSON, and oversized payloads (>1MB)', async () => {

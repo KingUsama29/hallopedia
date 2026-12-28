@@ -45,8 +45,10 @@ watch(
   },
 )
 
+const busyOrderId = ref<string | null>(null)
+
 onMounted(() => {
-  hydrateAdminOrders()
+  void hydrateAdminOrders(true)
 })
 
 const hasActiveFilters = computed(
@@ -81,18 +83,26 @@ const canQuickApproveInvoice = (o: OrderRecord) =>
 const canQuickSettleInvoice = (o: OrderRecord) =>
   o.paymentSummary.scheme === 'INVOICE' && o.paymentSummary.approvalStatus === 'APPROVED' && o.paymentSummary.remainingIdr > 0 && o.status !== 'CANCELLED' && o.status !== 'EXPIRED'
 
-function handleQuickApprove(orderId: string, orderCode: string) {
+async function handleQuickApprove(orderId: string, orderCode: string) {
+  if (busyOrderId.value) return
   feedbackError.value = ''
-  const res = approveOrderInvoice(orderId)
-  if (!res.ok) { feedbackError.value = res.error; return }
-  feedbackMessage.value = `Invoice ${orderCode} disetujui. Pelanggan kini dapat melengkapi brief & penjadwalan.`
+  busyOrderId.value = orderId
+  try {
+    const res = await approveOrderInvoice(orderId)
+    if (!res.ok) { feedbackError.value = res.error; return }
+    feedbackMessage.value = `Invoice ${orderCode} disetujui. Pelanggan kini dapat melengkapi brief & penjadwalan.`
+  } finally { busyOrderId.value = null }
 }
 
-function handleQuickSettle(orderId: string, orderCode: string) {
+async function handleQuickSettle(orderId: string, orderCode: string) {
+  if (busyOrderId.value) return
   feedbackError.value = ''
-  const res = settleOrderInvoice(orderId)
-  if (!res.ok) { feedbackError.value = res.error; return }
-  feedbackMessage.value = `Pembayaran Invoice ${orderCode} ditandai LUNAS.`
+  busyOrderId.value = orderId
+  try {
+    const res = await settleOrderInvoice(orderId)
+    if (!res.ok) { feedbackError.value = res.error; return }
+    feedbackMessage.value = `Pembayaran Invoice ${orderCode} ditandai LUNAS.`
+  } finally { busyOrderId.value = null }
 }
 
 function paymentExpiryHint(order: OrderRecord): string | null {

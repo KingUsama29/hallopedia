@@ -1,11 +1,17 @@
 import { createApp } from './app.js'
 import { getEnv } from './config/env.js'
 import { createLogger } from './config/logger.js'
-import { disconnectPrisma } from './config/prisma.js'
+import { disconnectPrisma, getPrismaClient } from './config/prisma.js'
+import { startExpirySweeper } from './jobs/expiry-sweeper.js'
 
 const env = getEnv()
 const logger = createLogger(env)
-const app = createApp(env, { logger })
+const prisma = getPrismaClient({ isDevelopment: env.NODE_ENV === 'development' })
+const app = createApp(env, { logger, prisma })
+const sweeper = startExpirySweeper(prisma, logger, {
+  expiryHours: env.ORDER_PAYMENT_EXPIRY_HOURS,
+  graceMinutes: 10,
+})
 
 const server = app.listen(env.PORT, () => {
   logger.info(
@@ -25,6 +31,7 @@ function shutdown(signal: string): void {
   isShuttingDown = true
 
   logger.info({ signal }, 'Shutting down Hallopedia backend server')
+  sweeper.stop()
   const forceExitTimer = setTimeout(() => {
     logger.error('Forced exit after shutdown timeout')
     process.exit(1)

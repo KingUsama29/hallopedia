@@ -1,6 +1,8 @@
 import { Router, type RequestHandler } from 'express'
 import type { createAuthController } from '../controllers/auth.controller.js'
 import type { createCatalogController } from '../controllers/catalog.controller.js'
+import type { createOrderController } from '../controllers/order.controller.js'
+import type { createPaymentController } from '../controllers/payment.controller.js'
 import { noStoreResponse, requireRole } from '../middlewares/auth.middleware.js'
 import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
@@ -13,10 +15,14 @@ import {
   UpsertPackageSchema,
   UuidParamSchema,
 } from '../validators/catalog.validator.js'
+import { ListOrdersQuerySchema } from '../validators/order.validator.js'
+import { AdminInvoiceActionSchema } from '../validators/payment.validator.js'
 
 export interface AdminRouterDeps {
   authController: ReturnType<typeof createAuthController>
   catalogController: ReturnType<typeof createCatalogController>
+  orderController: ReturnType<typeof createOrderController>
+  paymentController: ReturnType<typeof createPaymentController>
   requireAuth: RequestHandler
   rateLimiters: AppRateLimiters
 }
@@ -24,6 +30,8 @@ export interface AdminRouterDeps {
 export function createAdminRouter({
   authController,
   catalogController,
+  orderController,
+  paymentController,
   requireAuth,
   rateLimiters,
 }: AdminRouterDeps): Router {
@@ -87,6 +95,23 @@ export function createAdminRouter({
     '/packages/:id',
     validate({ params: UuidParamSchema }),
     catalogController.deletePackage,
+  )
+
+  // Admin Orders & Invoice Verification
+  protectedAdminRouter.get(
+    '/orders',
+    validate({ query: ListOrdersQuerySchema }),
+    orderController.listAdminOrders,
+  )
+  protectedAdminRouter.get(
+    '/orders/:id',
+    validate({ params: UuidParamSchema }),
+    orderController.getAdminOrderById,
+  )
+  protectedAdminRouter.patch(
+    '/orders/:id/invoice',
+    validate({ params: UuidParamSchema, body: AdminInvoiceActionSchema }),
+    paymentController.handleAdminInvoiceAction,
   )
 
   router.use(protectedAdminRouter)

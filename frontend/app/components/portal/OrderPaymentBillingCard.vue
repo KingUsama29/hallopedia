@@ -3,13 +3,13 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { PAYMENT_SCHEME_LABELS, formatIdr } from '~/data/catalog'
-import { buildOrderPaymentMilestones, canCancelOrder, type InvoicePreviewAction } from '~/data/order-dashboard'
+import { buildOrderPaymentMilestones, canCancelOrder } from '~/data/order-dashboard'
 import {
   ORDER_PAYMENT_EXPIRY_HOURS,
+  formatIndonesianFullDateTime,
   formatPaymentChannelLabel,
   formatRemainingPaymentWindow,
   formatWitaExpiryTimestamp,
-  isOrderSubjectToPaymentExpiry,
   resolveEffectivePaymentExpiryIso,
   type OrderRecord,
 } from '~/data/orders'
@@ -23,12 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
-const {
-  cancelCustomerOrder,
-  triggerPreviewInvoiceUpdate,
-  triggerPreviewOrderExpiry,
-  recreateDraftFromOrder,
-} = useOrderPortal()
+const { cancelCustomerOrder, recreateDraftFromOrder } = useOrderPortal()
 
 const isCancelConfirmOpen = ref(false)
 const cancelReason = ref('')
@@ -53,7 +48,14 @@ const isClosedOrder = computed(() => props.order.status === 'CANCELLED' || props
 const expiryIso = computed(() => resolveEffectivePaymentExpiryIso(props.order))
 const expiryTimestampLabel = computed(() => formatWitaExpiryTimestamp(expiryIso.value))
 const remainingWindow = computed(() => formatRemainingPaymentWindow(expiryIso.value, nowMs.value))
-const showExpiryPreviewToggle = computed(() => isOrderSubjectToPaymentExpiry(props.order))
+const invoiceSummary = computed(() =>
+  props.order.paymentSummary.scheme === 'INVOICE' ? props.order.paymentSummary : null,
+)
+const invoiceDueDateLabel = computed(() =>
+  invoiceSummary.value?.invoiceDueAt
+    ? formatIndonesianFullDateTime(invoiceSummary.value.invoiceDueAt)
+    : null,
+)
 const canPayMidtrans = computed(
   () =>
     !isClosedOrder.value &&
@@ -80,20 +82,6 @@ function handlePrintReceipt() {
   window.print()
 }
 
-function handleInvoiceAction(action: InvoicePreviewAction) {
-  actionError.value = ''
-  actionSuccess.value = ''
-  const res = triggerPreviewInvoiceUpdate(props.order.id, action)
-  if (!res.ok) {
-    actionError.value = res.error
-    return
-  }
-  actionSuccess.value =
-    action === 'APPROVE'
-      ? 'Status Invoice diperbarui menjadi Disetujui Admin.'
-      : 'Tagihan Invoice tercatat Lunas 100%.'
-}
-
 async function handleConfirmCancel() {
   actionError.value = ''
   actionSuccess.value = ''
@@ -105,17 +93,6 @@ async function handleConfirmCancel() {
   isCancelConfirmOpen.value = false
   cancelReason.value = ''
   actionSuccess.value = 'Pesanan dibatalkan sebelum pembayaran diproses.'
-}
-
-function handlePreviewExpire() {
-  actionError.value = ''
-  actionSuccess.value = ''
-  const res = triggerPreviewOrderExpiry(props.order.id)
-  if (!res.ok) {
-    actionError.value = res.error
-    return
-  }
-  actionSuccess.value = 'Pratinjau batas bayar selesai: pesanan kini berstatus Kedaluwarsa.'
 }
 
 async function handleRecreateNota() {
@@ -292,52 +269,46 @@ async function handleRecreateNota() {
       </button>
     </div>
 
-    <!-- Kontrol Pratinjau Batas Bayar 12 Jam untuk Uji Lokal (Terlipat Default) -->
-    <details
-      v-if="showExpiryPreviewToggle"
-      class="no-print mt-4 border border-black/15 bg-[#f6f5f2] px-4 py-3 text-[11px]"
+    <!-- Panduan Pelunasan Skema Invoice Resmi B2B (Transfer Bank Langsung + Verifikasi Admin) -->
+    <div
+      v-if="invoiceSummary && !isClosedOrder && invoiceSummary.remainingIdr > 0"
+      class="no-print mt-4 border border-black/15 border-l-4 border-l-[#0b0b0b] bg-[#f6f5f2] p-4 text-[12px]"
     >
-      <summary class="cursor-pointer font-bold tracking-[1.2px] text-[#525252] uppercase hover:text-[#0b0b0b]">
-        PRATINJAU BATAS BAYAR {{ ORDER_PAYMENT_EXPIRY_HOURS }} JAM (UJI ALUR)
-      </summary>
-      <div class="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-black/10 pt-3">
-        <span class="text-[#525252]">Uji transisi otomatis ke status Kedaluwarsa &amp; tombol Buat Ulang Nota.</span>
-        <button
-          type="button"
-          class="min-h-[44px] cursor-pointer border border-[#0b0b0b] bg-[#0b0b0b] px-4 py-2 text-[10px] font-bold tracking-[1.2px] text-white uppercase transition-colors hover:bg-[#c81e2b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-          @click="handlePreviewExpire"
-        >
-          TANDAI KEDALUWARSA SEKARANG
-        </button>
-      </div>
-    </details>
+      <template v-if="invoiceSummary.approvalStatus === 'PENDING_REVIEW'">
+        <div class="text-[10px] font-extrabold tracking-[1.3px] text-[#0b0b0b] uppercase">
+          MENUNGGU VERIFIKASI INVOICE ADMIN KEUANGAN
+        </div>
+        <p class="mt-1.5 mb-0 text-[11px] leading-[1.6] text-[#404040]">
+          Pengajuan Invoice atas nama <strong class="text-[#0b0b0b]">{{ invoiceSummary.companyName }}</strong> sedang ditinjau tim PT Hallopedia. Setelah disetujui, formulir brief &amp; penjadwalan langsung terbuka dan tagihan dapat dilunasi via transfer bank sesuai termin.
+        </p>
+      </template>
 
-    <!-- Kontrol Pratinjau Verifikasi Admin untuk Skema Invoice (Terlipat Default) -->
-    <details
-      v-if="order.paymentSummary.scheme === 'INVOICE' && order.status !== 'CANCELLED' && order.paymentSummary.approvalStatus !== 'SETTLED'"
-      class="no-print mt-4 border border-black/15 bg-[#f6f5f2] px-4 py-3 text-[11px]"
-    >
-      <summary class="cursor-pointer font-bold tracking-[1.2px] text-[#525252] uppercase hover:text-[#0b0b0b]">
-        PRATINJAU VERIFIKASI ADMIN INVOICE (UJI ALUR)
-      </summary>
-      <div class="mt-3 flex flex-wrap gap-2.5 border-t border-black/10 pt-3">
-        <button
-          v-if="order.paymentSummary.approvalStatus === 'PENDING_REVIEW'"
-          type="button"
-          class="min-h-[44px] cursor-pointer border border-[#0b0b0b] bg-[#0b0b0b] px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:border-[#ed3541] hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-          @click="handleInvoiceAction('APPROVE')"
-        >
-          SETUJUI INVOICE
-        </button>
-        <button
-          type="button"
-          class="min-h-[44px] cursor-pointer border border-[#c81e2b] bg-white px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-[#b81d28] uppercase transition-colors hover:bg-[#c81e2b] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-          @click="handleInvoiceAction('SETTLE')"
-        >
-          TANDAI INVOICE LUNAS
-        </button>
-      </div>
-    </details>
+      <template v-else>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-[10px] font-extrabold tracking-[1.3px] text-[#0b0b0b] uppercase">
+            CARA PELUNASAN INVOICE RESMI (TRANSFER BANK · RP 0 BIAYA GATEWAY)
+          </span>
+          <span
+            v-if="invoiceDueDateLabel"
+            class="border border-black/20 bg-white px-2 py-0.5 text-[10px] font-bold text-[#0b0b0b]"
+          >
+            Jatuh Tempo: {{ invoiceDueDateLabel }}
+          </span>
+        </div>
+        <ol class="mt-2 mb-0 space-y-1 pl-4 text-[11px] leading-[1.6] text-[#404040]">
+          <li>
+            Klik <strong class="text-[#0b0b0b]">CETAK BUKTI PESANAN</strong> di kanan atas sebagai dokumen tagihan/PO resmi sebesar
+            <strong class="text-[#0b0b0b]">{{ formatIdr(invoiceSummary.remainingIdr) }}</strong>.
+          </li>
+          <li>
+            Lakukan transfer langsung ke rekening bank resmi PT Hallopedia sesuai termin jatuh tempo (tanpa potongan payment gateway).
+          </li>
+          <li>
+            Kirimkan bukti transfer melalui panel <strong class="text-[#0b0b0b]">Live Chat Admin</strong> di halaman ini agar Admin Keuangan segera memverifikasi dan menandai tagihan <strong class="text-[#0b0b0b]">Lunas 100%</strong>.
+          </li>
+        </ol>
+      </template>
+    </div>
 
     <!-- Pembatalan Aman Khusus Order Pending Belum Dibayar -->
     <div v-if="canCancel" class="no-print mt-4 border-t border-black/10 pt-4">

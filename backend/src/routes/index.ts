@@ -2,17 +2,20 @@ import { Router, type RequestHandler } from 'express'
 import type { createAuthController } from '../controllers/auth.controller.js'
 import type { createCatalogController } from '../controllers/catalog.controller.js'
 import type { createOrderController } from '../controllers/order.controller.js'
+import type { createPaymentController } from '../controllers/payment.controller.js'
 import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { createAdminRouter } from './admin.routes.js'
 import { createAuthRouter } from './auth.routes.js'
 import { createCatalogRouter } from './catalog.routes.js'
 import { createHealthRouter } from './health.routes.js'
 import { createOrderRouter } from './order.routes.js'
+import { createPaymentRouter } from './payment.routes.js'
 
 export interface ApiRouterDeps {
   authController: ReturnType<typeof createAuthController>
   catalogController: ReturnType<typeof createCatalogController>
   orderController: ReturnType<typeof createOrderController>
+  paymentController: ReturnType<typeof createPaymentController>
   requireAuth: RequestHandler
   rateLimiters: AppRateLimiters
 }
@@ -21,6 +24,7 @@ export function createApiRouter({
   authController,
   catalogController,
   orderController,
+  paymentController,
   requireAuth,
   rateLimiters,
 }: ApiRouterDeps): Router {
@@ -29,10 +33,21 @@ export function createApiRouter({
   router.use(createHealthRouter())
   router.use('/auth', createAuthRouter({ controller: authController, requireAuth, rateLimiters }))
   router.use('/catalog', createCatalogRouter({ controller: catalogController }))
-  router.use('/orders', createOrderRouter({ controller: orderController, requireAuth, rateLimiters }))
+  router.use(
+    '/orders',
+    createOrderRouter({ controller: orderController, paymentController, requireAuth, rateLimiters }),
+  )
+  router.use('/payments', createPaymentRouter({ controller: paymentController, rateLimiters }))
   router.use(
     '/admin',
-    createAdminRouter({ authController, catalogController, requireAuth, rateLimiters }),
+    createAdminRouter({
+      authController,
+      catalogController,
+      orderController,
+      paymentController,
+      requireAuth,
+      rateLimiters,
+    }),
   )
 
   return router
