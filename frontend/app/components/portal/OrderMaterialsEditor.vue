@@ -1,106 +1,120 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useOrderMaterials } from '~/composables/useOrderMaterials'
 import { sanitizeGoogleDriveOrHttpsUrl, type OrderMaterialItem } from '~/data/orders'
-import { createDriveMaterialItem, createLocalFileMaterialItem } from '~/data/order-workspace'
 
 const props = withDefaults(
   defineProps<{
+    orderId: string
     materials: readonly OrderMaterialItem[]
     disabled?: boolean
+    canDelete?: boolean
   }>(),
   {
     disabled: false,
+    canDelete: true,
   },
 )
 
-const emit = defineEmits<{
-  'update:materials': [value: OrderMaterialItem[]]
-}>()
+const { addDriveMaterial, uploadFileMaterials, deleteOrderMaterial, fetchMaterialDownloadUrl } =
+  useOrderMaterials()
 
 const driveLabel = ref('')
 const driveUrl = ref('')
 const materialError = ref('')
+const isBusy = ref(false)
 const driveUrlInputRef = ref<HTMLInputElement | null>(null)
 
 function handleLabelEnter() {
-  if (props.disabled) return
+  if (props.disabled || isBusy.value) return
   if (driveUrl.value.trim()) {
-    handleAddDriveLink()
+    void handleAddDriveLink()
     return
   }
   driveUrlInputRef.value?.focus()
 }
 
-function handleAddDriveLink() {
+async function handleAddDriveLink(): Promise<{ ok: true } | { ok: false; error: string }> {
   materialError.value = ''
-  if (props.disabled) return
-  const result = createDriveMaterialItem(driveLabel.value, driveUrl.value)
-  if (!result.ok) {
-    materialError.value = result.error
-    return
+  if (props.disabled || isBusy.value) return { ok: true }
+  isBusy.value = true
+  try {
+    const res = await addDriveMaterial(props.orderId, driveLabel.value, driveUrl.value)
+    if (!res.ok) {
+      materialError.value = res.error
+      return res
+    }
+    driveLabel.value = ''
+    driveUrl.value = ''
+    return { ok: true }
+  } finally {
+    isBusy.value = false
   }
-  emit('update:materials', [...props.materials, result.item])
-  driveLabel.value = ''
-  driveUrl.value = ''
 }
 
-function flushPendingDriveInput():
-  | { ok: true; nextMaterials: OrderMaterialItem[] }
-  | { ok: false; error: string } {
+async function flushPendingDriveInput(): Promise<{ ok: true } | { ok: false; error: string }> {
   materialError.value = ''
   const rawUrl = driveUrl.value.trim()
   const rawLabel = driveLabel.value.trim()
-  if (!rawUrl && !rawLabel) {
-    return { ok: true, nextMaterials: [...props.materials] }
-  }
+  if (!rawUrl && !rawLabel) return { ok: true }
   if (!rawUrl && rawLabel) {
     const error =
       'Masukkan tautan Google Drive HTTPS untuk label aset yang Anda tulis, atau hapus teks label.'
     materialError.value = error
     return { ok: false, error }
   }
-  const result = createDriveMaterialItem(driveLabel.value, driveUrl.value)
-  if (!result.ok) {
-    materialError.value = result.error
-    return result
-  }
-  const nextMaterials = [...props.materials, result.item]
-  emit('update:materials', nextMaterials)
-  driveLabel.value = ''
-  driveUrl.value = ''
-  return { ok: true, nextMaterials }
+  return handleAddDriveLink()
 }
 
 defineExpose({
   flushPendingDriveInput,
 })
 
-function handleFileSelect(event: Event) {
+async function handleFileSelect(event: Event) {
   materialError.value = ''
-  if (props.disabled) return
+  if (props.disabled || isBusy.value) return
   const input = event.target as HTMLInputElement
-  const files = input.files
-  if (!files || files.length === 0) return
+  const files = input.files ? Array.from(input.files) : []
+  if (files.length === 0) return
 
-  const nextItems = [...props.materials]
-  for (const file of Array.from(files)) {
-    const res = createLocalFileMaterialItem(file.name, file.size)
-    if (!res.ok) {
-      materialError.value = res.error
-      continue
-    }
-    nextItems.push(res.item)
+  if (files.length > 5) {
+    materialError.value = 'Maksimal 5 berkas dapat diunggah sekaligus.'
+    input.value = ''
+    return
   }
-  emit('update:materials', nextItems)
-  input.value = ''
+
+  isBusy.value = true
+  try {
+    const res = await uploadFileMaterials(props.orderId, files)
+    if (!res.ok) materialError.value = res.error
+  } finally {
+    isBusy.value = false
+    input.value = ''
+  }
 }
 
-function removeMaterial(id: string) {
-  if (props.disabled) return
-  emit(
-    'update:materials',
-    props.materials.filter((item) => item.id !== id),
-  )
+async function removeMaterial(id: string) {
+  if (props.disabled || !props.canDelete || isBusy.value) return
+  materialError.value = ''
+  isBusy.value = true
+  try {
+    const res = await deleteOrderMaterial(props.orderId, id)
+    if (!res.ok) materialError.value = res.error
+  } finally {
+    isBusy.value = false
+  }
+}
+
+async function handleDownloadMaterial(id: string) {
+  materialError.value = ''
+  const res = await fetchMaterialDownloadUrl(props.orderId, id)
+  if (!res.ok) {
+    materialError.value = res.error
+    return
+  }
+  if (import.meta.client) {
+    window.open(res.url, '_blank', 'noopener,noreferrer')
+  }
 }
 
 function resolveSafeHref(raw: string): string | null {
@@ -114,7 +128,7 @@ function resolveSafeHref(raw: string): string | null {
       <div class="text-[10px] font-bold tracking-[1.4px] text-[#0b0b0b] uppercase">
         MATERI PROMOSI &amp; TAUTAN GOOGLE DRIVE ({{ materials.length }})
       </div>
-      <span class="text-[10px] text-[#525252]">Link HTTPS / Foto / Video / PDF</span>
+      <span class="text-[10px] text-[#525252]">Google Drive · JPG / PNG / WEBP / PDF (Maks 10 MB)</span>
     </div>
 
     <p
@@ -134,7 +148,7 @@ function resolveSafeHref(raw: string): string | null {
         <input
           id="material-drive-label"
           v-model="driveLabel"
-          :disabled="disabled"
+          :disabled="disabled || isBusy"
           type="text"
           placeholder="Contoh: Folder Video HD"
           class="min-h-[44px] w-full border border-black/20 bg-white px-3 text-[13px] text-[#0b0b0b] focus:border-[#ed3541] focus:outline-none disabled:opacity-50 max-[700px]:text-[16px]"
@@ -144,13 +158,13 @@ function resolveSafeHref(raw: string): string | null {
 
       <div>
         <label for="material-drive-url" class="mb-1 block text-[10px] font-bold tracking-[1.1px] text-[#525252] uppercase">
-          TAUTAN GOOGLE DRIVE / LINK HTTPS
+          TAUTAN GOOGLE DRIVE RESMI (HTTPS)
         </label>
         <input
           id="material-drive-url"
           ref="driveUrlInputRef"
           v-model="driveUrl"
-          :disabled="disabled"
+          :disabled="disabled || isBusy"
           type="url"
           placeholder="https://drive.google.com/drive/folders/..."
           class="min-h-[44px] w-full border border-black/20 bg-white px-3 text-[13px] text-[#0b0b0b] focus:border-[#ed3541] focus:outline-none disabled:opacity-50 max-[700px]:text-[16px]"
@@ -160,12 +174,12 @@ function resolveSafeHref(raw: string): string | null {
 
       <button
         type="button"
-        :disabled="disabled || !driveUrl.trim()"
+        :disabled="disabled || isBusy || !driveUrl.trim()"
         class="min-h-[44px] cursor-pointer px-4 py-2 text-[10px] font-bold tracking-[1.2px] text-white uppercase transition-colors disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
         :class="driveUrl.trim() ? 'bg-[#ed3541] hover:bg-[#ff4754]' : 'bg-[#0b0b0b] hover:bg-[#ed3541]'"
         @click="handleAddDriveLink"
       >
-        TAMBAH LINK +
+        {{ isBusy ? 'MENYIMPAN...' : 'TAMBAH LINK +' }}
       </button>
     </div>
 
@@ -174,23 +188,23 @@ function resolveSafeHref(raw: string): string | null {
         <label
           for="material-local-files"
           class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 border border-black/25 bg-white px-3.5 py-2 text-[10px] font-bold tracking-[1.2px] text-[#0b0b0b] uppercase transition-colors hover:border-[#ed3541] hover:text-[#ed3541]"
-          :class="disabled ? 'pointer-events-none opacity-45' : ''"
+          :class="disabled || isBusy ? 'pointer-events-none opacity-45' : ''"
         >
-          <span>LAMPIRKAN FILE DARI PERANGKAT</span>
+          <span>{{ isBusy ? 'MENGUNGGAH...' : 'UNGGAH FILE (JPG/PNG/WEBP/PDF)' }}</span>
           <span aria-hidden="true">+</span>
         </label>
         <input
           id="material-local-files"
           type="file"
           multiple
-          accept="image/*,video/*,.pdf,.zip"
-          :disabled="disabled"
+          accept="image/jpeg,image/png,image/webp,application/pdf"
+          :disabled="disabled || isBusy"
           class="sr-only"
           @change="handleFileSelect"
         />
       </div>
       <span class="text-[11px] leading-[1.5] text-[#525252]">
-        Nama berkas lokal disimpan sebagai daftar referensi sementara. Untuk file foto/video HD beresolusi penuh, sertakan Tautan Google Drive di atas.
+        Unggah langsung hingga 5 file (maks 10 MB/file, tervalidasi server). Untuk video mentah berukuran besar, gunakan Tautan Google Drive di atas.
       </span>
     </div>
 
@@ -206,7 +220,7 @@ function resolveSafeHref(raw: string): string | null {
               class="px-1.5 py-0.5 text-[9px] font-bold tracking-[1px] uppercase"
               :class="item.kind === 'GOOGLE_DRIVE' ? 'bg-[#0b0b0b] text-white' : 'border border-black/25 text-[#0b0b0b]'"
             >
-              {{ item.kind === 'GOOGLE_DRIVE' ? 'GOOGLE DRIVE' : 'BERKAS LOKAL' }}
+              {{ item.kind === 'GOOGLE_DRIVE' ? 'GOOGLE DRIVE' : 'BERKAS TERUNGGAH' }}
             </span>
             <span class="font-bold text-[#0b0b0b]">{{ item.label }}</span>
           </div>
@@ -219,15 +233,24 @@ function resolveSafeHref(raw: string): string | null {
           >
             {{ item.urlOrFileName }} ↗
           </a>
-          <div v-else class="mt-1 truncate text-[11px] text-[#525252]">
-            {{ item.urlOrFileName }}
+          <div v-else class="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#525252]">
+            <span class="truncate">{{ item.urlOrFileName }}</span>
+            <button
+              v-if="item.hasDownload"
+              type="button"
+              class="cursor-pointer border-0 bg-transparent p-0 text-[10px] font-bold text-[#b81d28] uppercase hover:underline"
+              @click="handleDownloadMaterial(item.id)"
+            >
+              UNDUH ↗
+            </button>
           </div>
         </div>
 
         <button
-          v-if="!disabled"
+          v-if="!disabled && canDelete"
           type="button"
-          class="min-h-[36px] cursor-pointer border border-black/20 bg-transparent px-2.5 py-1 text-[10px] font-bold tracking-[1px] text-[#525252] uppercase transition-colors hover:border-[#ed3541] hover:text-[#ed3541] max-lg:min-h-[44px]"
+          :disabled="isBusy"
+          class="min-h-[36px] cursor-pointer border border-black/20 bg-transparent px-2.5 py-1 text-[10px] font-bold tracking-[1px] text-[#525252] uppercase transition-colors hover:border-[#ed3541] hover:text-[#ed3541] disabled:opacity-40 max-lg:min-h-[44px]"
           :aria-label="`Hapus materi ${item.label}`"
           @click="removeMaterial(item.id)"
         >

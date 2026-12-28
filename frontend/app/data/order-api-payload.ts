@@ -11,6 +11,7 @@ import {
   resolveCheckoutPricing,
   resolveCheckoutSchedulePreference,
   type CheckoutOrderInput,
+  type OrderBriefSpec,
 } from './orders'
 
 export interface ServerOrderQuote {
@@ -137,5 +138,29 @@ export function buildCreateOrderRequestBody(
       schedulePreference: scheduleRes.schedule,
       initialNotes: input.initialNotes.trim(),
     },
+  }
+}
+
+export function buildBriefApiPayload(brief: OrderBriefSpec): Record<string, unknown> {
+  if (brief.serviceType === 'DIRECT_POST') {
+    return {
+      serviceType: 'DIRECT_POST',
+      caption: brief.caption.trim(),
+      mentionHandles: brief.mentionHandles.trim(),
+      ctaLink: brief.ctaLink.trim() || null,
+      preferredPublishDate: brief.preferredPublishDate.trim() || null,
+      preferredPublishTimeWita: (brief.preferredPublishTimeWita ?? '').trim() || null,
+      notes: brief.notes.trim(),
+    }
+  }
+  return {
+    serviceType: 'VISIT_PRODUCTION',
+    locationAddress: brief.locationAddress.trim(),
+    meetingMapsUrl: (brief.meetingMapsUrl ?? '').trim() || null,
+    picName: brief.picName.trim(),
+    picPhone: brief.picPhone.trim(),
+    preferredVisitDate: brief.preferredVisitDate.trim(),
+    preferredVisitTimeWita: (brief.preferredVisitTimeWita ?? '').trim(),
+    keyHighlights: brief.keyHighlights.trim(),
   }
 }

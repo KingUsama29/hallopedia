@@ -4,7 +4,7 @@ import OrderBriefReadSummary from '~/components/portal/OrderBriefReadSummary.vue
 import OrderMaterialsEditor from '~/components/portal/OrderMaterialsEditor.vue'
 import WitaDateTimePicker from '~/components/portal/WitaDateTimePicker.vue'
 import { useOrderPortal } from '~/composables/useOrderPortal'
-import { formatIndonesianFullDateTime, getLocalTodayIsoDate, sanitizeGoogleDriveOrHttpsUrl, type OrderBriefSpec, type OrderMaterialItem, type OrderRecord } from '~/data/orders'
+import { formatIndonesianFullDateTime, getLocalTodayIsoDate, sanitizeGoogleDriveOrHttpsUrl, type OrderBriefSpec, type OrderRecord } from '~/data/orders'
 import { buildInitialBriefDraft, canSubmitOrderBrief } from '~/data/order-workspace'
 
 const props = defineProps<{
@@ -14,14 +14,15 @@ const props = defineProps<{
 const { saveOrderBrief } = useOrderPortal()
 
 const todayIsoDate = computed(() => getLocalTodayIsoDate())
-const canSubmit = computed(() => canSubmitOrderBrief(props.order))
+const canSubmit = computed(() => canSubmitOrderBrief(props.order) && props.order.status !== 'WAITING_INVOICE_APPROVAL')
+const canDeleteMaterials = computed(() => canSubmit.value && props.order.status !== 'SCHEDULED')
 const hasMixedDirectAndVisit = computed(
   () => props.order.serviceType === 'VISIT_PRODUCTION' && Boolean(props.order.itemsSnapshot?.some((i) => i.itemKind !== 'VISIT_PACKAGE')),
 )
 
 const isEditing = ref(false)
+const isSubmitting = ref(false)
 const draftBrief = ref<OrderBriefSpec>(buildInitialBriefDraft(props.order))
-const draftMaterials = ref<OrderMaterialItem[]>([...props.order.materials])
 const briefError = ref('')
 const briefSuccessNotice = ref('')
 const briefErrorRef = ref<HTMLElement | null>(null)
@@ -29,7 +30,6 @@ const materialsEditorRef = ref<InstanceType<typeof OrderMaterialsEditor> | null>
 
 function syncDraftFromOrder(editing: boolean = !props.order.brief && canSubmit.value) {
   draftBrief.value = buildInitialBriefDraft(props.order)
-  draftMaterials.value = [...props.order.materials]
   isEditing.value = editing
 }
 
@@ -51,23 +51,16 @@ watch(() => props.order.id, () => {
 
 const formattedInitialSchedule = computed(() => {
   const pref = props.order.schedulePreference
-  return formatIndonesianFullDateTime(
-    pref?.preferredDate ?? props.order.targetPublishDate,
-    pref?.preferredTimeWita ?? null,
-  )
+  return formatIndonesianFullDateTime(pref?.preferredDate ?? props.order.targetPublishDate, pref?.preferredTimeWita ?? null)
 })
-
 const initialVisitLocation = computed(() =>
-  props.order.schedulePreference?.serviceType === 'VISIT_PRODUCTION'
-    ? props.order.schedulePreference.meetingLocation.trim()
-    : '',
+  props.order.schedulePreference?.serviceType === 'VISIT_PRODUCTION' ? props.order.schedulePreference.meetingLocation.trim() : '',
 )
-
-const safeInitialVisitMaps = computed(() => {
-  if (props.order.schedulePreference?.serviceType !== 'VISIT_PRODUCTION') return null
-  const raw = props.order.schedulePreference.meetingMapsUrl
-  return raw ? sanitizeGoogleDriveOrHttpsUrl(raw) : null
-})
+const safeInitialVisitMaps = computed(() =>
+  props.order.schedulePreference?.serviceType === 'VISIT_PRODUCTION' && props.order.schedulePreference.meetingMapsUrl
+    ? sanitizeGoogleDriveOrHttpsUrl(props.order.schedulePreference.meetingMapsUrl)
+    : null,
+)
 
 async function showValidationError(message: string) {
   briefError.value = message
@@ -77,17 +70,20 @@ async function showValidationError(message: string) {
 }
 
 async function handleSubmitBrief() {
+  if (isSubmitting.value) return
   briefError.value = ''
   briefSuccessNotice.value = ''
-  const flushed = materialsEditorRef.value?.flushPendingDriveInput()
-  if (flushed && !flushed.ok) return showValidationError(flushed.error)
-  const result = saveOrderBrief(props.order.id, {
-    brief: draftBrief.value,
-    materials: flushed ? flushed.nextMaterials : draftMaterials.value,
-  })
-  if (!result.ok) return showValidationError(result.error)
-  isEditing.value = false
-  briefSuccessNotice.value = 'Brief & materi kampanye berhasil disimpan ke pesanan Anda.'
+  isSubmitting.value = true
+  try {
+    const flushed = await materialsEditorRef.value?.flushPendingDriveInput()
+    if (flushed && !flushed.ok) return showValidationError(flushed.error)
+    const result = await saveOrderBrief(props.order.id, draftBrief.value)
+    if (!result.ok) return showValidationError(result.error)
+    isEditing.value = false
+    briefSuccessNotice.value = 'Brief & materi kampanye berhasil disimpan ke pesanan Anda.'
+  } finally {
+    isSubmitting.value = false
+  }
 }
 </script>
 
@@ -175,6 +171,7 @@ async function handleSubmitBrief() {
       <!-- Mode Ringkasan Brief Tersimpan -->
       <OrderBriefReadSummary
         v-if="order.brief && !isEditing"
+        :order-id="order.id"
         :brief="order.brief"
         :materials="order.materials"
       />
@@ -185,11 +182,14 @@ async function handleSubmitBrief() {
         class="border-l-2 border-[#ed3541] bg-[#0b0b0b] p-5 text-[13px] text-white"
       >
         <div class="text-[10px] font-bold tracking-[1.4px] text-[#ed3541] uppercase">
-          {{ order.status === 'PENDING_PAYMENT' ? 'MENUNGGU KONFIRMASI PEMBAYARAN AWAL' : 'PENGIRIMAN BRIEF DITUTUP' }}
+          {{ order.status === 'PENDING_PAYMENT' ? 'MENUNGGU KONFIRMASI PEMBAYARAN AWAL' : order.status === 'WAITING_INVOICE_APPROVAL' ? 'MENUNGGU PERSETUJUAN INVOICE ADMIN' : 'PENGIRIMAN BRIEF DITUTUP' }}
         </div>
         <p class="mt-2 mb-0 leading-[1.6] text-[#ccc]">
           <template v-if="order.status === 'PENDING_PAYMENT'">
             Formulir pengiriman brief, tautan Google Drive, dan penguncian jadwal terbuka otomatis setelah pembayaran DP 50% atau Penuh diselesaikan melalui tombol <strong class="text-white">BAYAR SEKARANG</strong> di atas.
+          </template>
+          <template v-else-if="order.status === 'WAITING_INVOICE_APPROVAL'">
+            Formulir brief &amp; unggah materi terbuka otomatis segera setelah Admin Keuangan menyetujui pengajuan Invoice instansi Anda.
           </template>
           <template v-else-if="order.status === 'PUBLISHED'">
             Kampanye telah berstatus <strong class="text-white">SUDAH TAYANG</strong> sehingga formulir brief tidak lagi menerima perubahan baru.
@@ -256,17 +256,7 @@ async function handleSubmitBrief() {
             </div>
           </div>
 
-          <WitaDateTimePicker
-            date-id="brief-direct-date"
-            time-id="brief-direct-time"
-            v-model:date="draftBrief.preferredPublishDate"
-            :time-wita="draftBrief.preferredPublishTimeWita ?? ''"
-            :min-date="todayIsoDate"
-            date-label="TANGGAL TAYANG POSTINGAN"
-            time-label="JAM TAYANG (WITA)"
-            preview-label="TARGET JADWAL TAYANG KONTEN"
-            @update:time-wita="draftBrief.preferredPublishTimeWita = $event"
-          />
+          <WitaDateTimePicker date-id="brief-direct-date" time-id="brief-direct-time" v-model:date="draftBrief.preferredPublishDate" :time-wita="draftBrief.preferredPublishTimeWita ?? ''" :min-date="todayIsoDate" date-label="TANGGAL TAYANG POSTINGAN" time-label="JAM TAYANG (WITA)" preview-label="TARGET JADWAL TAYANG KONTEN" @update:time-wita="draftBrief.preferredPublishTimeWita = $event" />
 
           <div>
             <label for="brief-direct-notes" class="mb-1.5 block text-[10px] font-bold tracking-[1.3px] text-[#525252] uppercase">
@@ -344,18 +334,7 @@ async function handleSubmitBrief() {
             </div>
           </div>
 
-          <WitaDateTimePicker
-            date-id="brief-visit-date"
-            time-id="brief-visit-time"
-            required
-            v-model:date="draftBrief.preferredVisitDate"
-            :time-wita="draftBrief.preferredVisitTimeWita ?? ''"
-            :min-date="todayIsoDate"
-            date-label="TANGGAL PERTEMUAN VISIT"
-            time-label="JAM KETEMUAN (WITA)"
-            preview-label="JADWAL PERTEMUAN TIM PRODUKSI & KLIEN"
-            @update:time-wita="draftBrief.preferredVisitTimeWita = $event"
-          />
+          <WitaDateTimePicker date-id="brief-visit-date" time-id="brief-visit-time" required v-model:date="draftBrief.preferredVisitDate" :time-wita="draftBrief.preferredVisitTimeWita ?? ''" :min-date="todayIsoDate" date-label="TANGGAL PERTEMUAN VISIT" time-label="JAM KETEMUAN (WITA)" preview-label="JADWAL PERTEMUAN TIM PRODUKSI & KLIEN" @update:time-wita="draftBrief.preferredVisitTimeWita = $event" />
 
           <div>
             <label for="brief-visit-highlights" class="mb-1.5 block text-[10px] font-bold tracking-[1.3px] text-[#525252] uppercase">
@@ -371,15 +350,15 @@ async function handleSubmitBrief() {
           </div>
         </template>
 
-        <OrderMaterialsEditor ref="materialsEditorRef" v-model:materials="draftMaterials" :disabled="!canSubmit" />
+        <OrderMaterialsEditor ref="materialsEditorRef" :order-id="order.id" :materials="order.materials" :disabled="!canSubmit" :can-delete="canDeleteMaterials" />
 
         <div class="flex flex-wrap items-center gap-3">
           <button
             type="submit"
-            :disabled="!canSubmit"
+            :disabled="!canSubmit || isSubmitting"
             class="flex min-h-[48px] flex-1 cursor-pointer items-center justify-between bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b0b0b]"
           >
-            <span>{{ order.brief ? 'SIMPAN PERUBAHAN BRIEF & JADWAL' : 'KIRIM BRIEF & JADWAL SEKARANG' }}</span>
+            <span>{{ isSubmitting ? 'MENYIMPAN BRIEF...' : order.brief ? 'SIMPAN PERUBAHAN BRIEF & JADWAL' : 'KIRIM BRIEF & JADWAL SEKARANG' }}</span>
             <span aria-hidden="true">→</span>
           </button>
 
