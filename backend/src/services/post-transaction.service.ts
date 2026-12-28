@@ -425,9 +425,24 @@ export class PostTransactionService {
       throw new AppError(404, 'MATERIAL_NOT_FOUND', 'Lampiran materi tidak ditemukan pada pesanan ini.')
     }
 
-    await this.prisma.orderMaterial.delete({
-      where: { id: material.id },
+    const deleted = await this.prisma.orderMaterial.deleteMany({
+      where: {
+        id: material.id,
+        orderId: order.id,
+        order: {
+          customerId,
+          status: { in: Array.from(MATERIAL_DELETABLE_STATUSES) },
+        },
+      },
     })
+
+    if (deleted.count !== 1) {
+      throw new AppError(
+        409,
+        'MATERIAL_DELETE_LOCKED',
+        'Materi tidak dapat dihapus karena status pesanan berubah secara bersamaan.',
+      )
+    }
 
     if (material.storagePath) {
       await this.storage.deleteObject(material.storagePath)
@@ -560,3 +575,4 @@ export class PostTransactionService {
     })
   }
 }
+

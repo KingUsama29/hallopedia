@@ -83,6 +83,8 @@ export class B2S3StorageAdapter implements StorageAdapter {
       endpoint: config.endpoint,
       region: config.region,
       forcePathStyle: true,
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
       credentials: {
         accessKeyId: config.keyId,
         secretAccessKey: config.appKey,
@@ -259,3 +261,4 @@ export function createStorageAdapter(
   }
   return new LocalDiskStorageAdapter(env.STORAGE_LOCAL_DIR)
 }
+

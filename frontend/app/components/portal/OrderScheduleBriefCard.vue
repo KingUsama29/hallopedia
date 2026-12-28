@@ -40,8 +40,12 @@ function toggleEditMode(editing: boolean) {
 }
 
 watch(
-  [() => props.order.id, () => props.order.brief, () => props.order.status],
-  () => syncDraftFromOrder(),
+  [() => props.order.id, () => props.order.status, () => Boolean(props.order.brief)],
+  ([nextId, , hasBrief], [prevId]) => {
+    if (nextId !== prevId || !isEditing.value || !canSubmit.value) {
+      syncDraftFromOrder(!hasBrief && canSubmit.value)
+    }
+  },
   { immediate: true },
 )
 watch(() => props.order.id, () => {
