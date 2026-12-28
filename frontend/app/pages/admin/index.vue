@@ -2,7 +2,6 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   ArrowRight,
-  CheckCircle2,
   ExternalLink,
   Image,
   MessageSquareMore,
@@ -50,13 +49,10 @@ const {
   totalInboxAttentionCount,
   hydrateAdminOrders,
   fetchAdminAnalytics,
-  loadPreviewSeedOrders,
 } = useAdminPortal()
-const { accounts, packages } = useCatalogData()
 
 const selectedWindow = ref<AdminChartWindow>('ALL')
 const serverPeriodAnalytics = ref<AdminAnalyticsSummary | null>(null)
-const seedFeedback = ref('')
 
 async function refreshAnalytics(windowKey: AdminChartWindow) {
   const data = await fetchAdminAnalytics(windowKey)
@@ -108,14 +104,6 @@ const recentOrders = computed(() =>
     .slice(0, 4),
 )
 
-function handleLoadSeedOrders() {
-  const inserted = loadPreviewSeedOrders(accounts.value, packages.value)
-  seedFeedback.value =
-    inserted > 0
-      ? `${inserted} contoh pesanan operasional berhasil dimuat ke antrean Admin.`
-      : 'Contoh pesanan tidak dapat dimuat.'
-}
-
 function formatIcon(format: AdminFormatRevenueRow['format']) {
   if (format === 'VISIT_BUNDLE') return Video
   if (format === 'INSTASTORY') return Smartphone
@@ -163,16 +151,7 @@ function formatSegmentColor(format: AdminFormatRevenueRow['format']): string {
       </div>
     </section>
 
-    <div
-      v-if="seedFeedback"
-      role="status"
-      class="admin-card flex items-center gap-2.5 rounded-xl border-l-4 border-l-[var(--adm-success-border)] px-4 py-3 text-[13px] font-semibold text-[var(--adm-text)]"
-    >
-      <CheckCircle2 class="h-4 w-4 shrink-0 text-[var(--adm-success-text)]" :stroke-width="2" aria-hidden="true" />
-      <span>{{ seedFeedback }}</span>
-    </div>
-
-    <!-- Opt-in Seed Empty Banner (Hydration-Safe, 0 CLS) -->
+    <!-- Empty State Banner (Hydration-Safe, 0 CLS) -->
     <section
       v-if="isOrdersHydrated && allOrders.length === 0"
       class="admin-card admin-bento-enter rounded-2xl p-6"
@@ -182,25 +161,17 @@ function formatSegmentColor(format: AdminFormatRevenueRow['format']): string {
         <span>BELUM ADA DATA PESANAN</span>
       </div>
       <h2 class="mt-2.5 mb-0 text-[19px] font-extrabold text-[var(--adm-text)]">
-        Mulai Uji Operasional dengan Pesanan Nyata atau Data Contoh
+        Menunggu Pesanan Masuk dari Katalog Pelanggan
       </h2>
       <p class="mt-1.5 mb-0 max-w-[660px] text-[13px] leading-[1.6] text-[var(--adm-text-muted)]">
-        Pesanan dari halaman katalog/checkout otomatis tersinkron ke dasbor ini. Untuk menguji grafik tren, ACC Invoice, jadwal WITA, dan Live Chat secara langsung, muat 2 contoh pesanan realistis.
+        Seluruh pesanan yang dibuat pelanggan melalui halaman Katalog &amp; Checkout akan otomatis masuk ke papan operasional, analitik, dan kotak masuk Live Chat ini secara real-time.
       </p>
       <div class="mt-4 flex flex-wrap gap-2.5">
-        <button
-          type="button"
-          class="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[12px] font-bold text-white transition-colors hover:bg-[#ed3541]"
-          @click="handleLoadSeedOrders"
-        >
-          <Zap class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-          <span>Muat Contoh Pesanan Uji</span>
-        </button>
         <NuxtLink
           to="/#katalog"
           class="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-4 text-[12px] font-bold text-[var(--adm-text)] no-underline hover:bg-[var(--adm-surface-muted)]"
         >
-          <span>Buka Katalog</span>
+          <span>Buka Katalog Storefront</span>
           <ExternalLink class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
         </NuxtLink>
       </div>

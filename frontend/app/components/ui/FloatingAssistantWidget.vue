@@ -5,13 +5,11 @@ import { useAssistantWidget } from '~/composables/useAssistantWidget'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { useOrderDraft } from '~/composables/useOrderDraft'
 import {
-  ASSISTANT_TEMPLATE_CHIPS,
   formatCurrentClock,
   resolveLocalAiReply,
   type AssistantTab,
   type AssistantTemplateChip,
 } from '~/data/assistant-widget'
-import { TRANSACTION_FAQ_ITEMS } from '~/data/homepage-faq'
 
 const {
   isOpen,
@@ -19,6 +17,8 @@ const {
   aiInput,
   adminMessageInput,
   aiMessages,
+  starterPrompts,
+  faqItems,
   unreadBadgeCount,
   focusRequestCounter,
   focusRequestTarget,
@@ -87,7 +87,7 @@ function submitAiMessage() {
   if (!question) return
 
   const now = formatCurrentClock()
-  const reply = resolveLocalAiReply(question, accounts.value, packages.value, TRANSACTION_FAQ_ITEMS)
+  const reply = resolveLocalAiReply(question, accounts.value, packages.value, faqItems.value)
   aiMessages.value.push(
     { id: `user-${Date.now()}`, sender: 'USER', text: question, timeLabel: now },
     { id: `ai-${Date.now() + 1}`, sender: 'AI', text: reply.text, timeLabel: now, suggestAdminHandoff: reply.suggestAdminHandoff },
@@ -245,7 +245,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="flex flex-wrap gap-1.5">
               <button
-                v-for="chip in ASSISTANT_TEMPLATE_CHIPS"
+                v-for="chip in starterPrompts"
                 :key="chip.id"
                 type="button"
                 class="min-h-[34px] cursor-pointer border border-[#292929] bg-[#171717] px-2.5 py-1 text-[10px] font-medium text-[#e5e5e5] transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[40px]"

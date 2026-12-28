@@ -21,6 +21,8 @@ import { useAdminAuth } from '~/composables/useAdminAuth'
 import { useAdminPortal } from '~/composables/useAdminPortal'
 import { useAdminPreferences } from '~/composables/useAdminPreferences'
 import { useCatalogData } from '~/composables/useCatalogData'
+import { useRealtimeEvents } from '~/composables/useRealtimeEvents'
+import { useWebPush } from '~/composables/useWebPush'
 
 const route = useRoute()
 const { currentAdmin, isAuthenticatedAdmin, isAdminAuthHydrated, hydrateAdminAuth, logoutAdmin } = useAdminAuth()
@@ -30,7 +32,12 @@ const {
   hydrateAdminOrders,
   fetchAdminAnalytics,
   syncExpiredOrders,
+  applyAdminRealtimeChatMessage,
+  applyAdminRealtimeChatRead,
+  applyAdminRealtimeInquiry,
 } = useAdminPortal()
+const { subscribeRealtimeEvents } = useRealtimeEvents()
+const { syncWebPushSubscription } = useWebPush()
 const {
   adminTheme,
   isDark,
@@ -43,6 +50,7 @@ const { loadAdminCatalog } = useCatalogData()
 
 const isMobileNavOpen = ref(false)
 let syncTimer: ReturnType<typeof setInterval> | null = null
+let stopAdminRealtime: (() => void) | null = null
 
 const ordersQueueAttentionCount = computed(
   () => globalAnalytics.value.pendingInvoiceCount + globalAnalytics.value.needsScheduleCount,
@@ -125,6 +133,15 @@ onMounted(async () => {
   await loadAdminCatalog()
   await Promise.all([hydrateAdminOrders(true), fetchAdminAnalytics('ALL')])
   syncExpiredOrders()
+  stopAdminRealtime = subscribeRealtimeEvents({
+    onChatMessage: applyAdminRealtimeChatMessage,
+    onChatRead: applyAdminRealtimeChatRead,
+    onInquiryCreated: applyAdminRealtimeInquiry,
+    onInquiryResolved: applyAdminRealtimeInquiry,
+  })
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    void syncWebPushSubscription()
+  }
   syncTimer = setInterval(() => {
     syncExpiredOrders()
   }, 60_000)
@@ -132,6 +149,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (syncTimer) clearInterval(syncTimer)
+  stopAdminRealtime?.()
+  stopAdminRealtime = null
 })
 
 async function handleLogout() {

@@ -11,18 +11,38 @@ defineProps<{
 const { replyAndResolveInquiry } = useAdminPortal()
 const replyDrafts = reactive<Record<string, string>>({})
 const inquiryFeedback = ref('')
+const inquiryError = ref('')
+const resolvingId = ref<string | null>(null)
 
-function handleResolveInquiry(inquiryId: string) {
-  const ok = replyAndResolveInquiry(inquiryId, replyDrafts[inquiryId])
-  if (ok) {
+async function handleResolveInquiry(inquiryId: string) {
+  if (resolvingId.value) return
+  inquiryFeedback.value = ''
+  inquiryError.value = ''
+  resolvingId.value = inquiryId
+  try {
+    const res = await replyAndResolveInquiry(inquiryId, replyDrafts[inquiryId])
+    if (!res.ok) {
+      inquiryError.value = res.error
+      return
+    }
     replyDrafts[inquiryId] = ''
-    inquiryFeedback.value = 'Pertanyaan pra-transaksi ditandai sudah ditanggapi dan tersinkron ke widget pelanggan.'
+    inquiryFeedback.value = 'Pertanyaan pra-transaksi ditandai sudah ditanggapi dan tersimpan di server.'
+  } finally {
+    resolvingId.value = null
   }
 }
 </script>
 
 <template>
   <div class="space-y-4">
+    <div
+      v-if="inquiryError"
+      role="alert"
+      class="adm-badge-crimson rounded-xl border border-l-4 border-l-[#c81e2b] px-4 py-3 text-[13px] font-semibold"
+    >
+      {{ inquiryError }}
+    </div>
+
     <div
       v-if="inquiryFeedback"
       role="status"
@@ -105,10 +125,11 @@ function handleResolveInquiry(inquiryId: string) {
           />
           <button
             type="submit"
-            class="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white hover:bg-[#ed3541]"
+            :disabled="resolvingId === inq.id"
+            class="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <CheckCircle2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-            <span>Tandai Ditanggapi</span>
+            <span>{{ resolvingId === inq.id ? 'Menyimpan...' : 'Tandai Ditanggapi' }}</span>
           </button>
         </form>
       </li>

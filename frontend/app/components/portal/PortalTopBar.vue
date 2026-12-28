@@ -1,13 +1,51 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 import NotificationBell from '~/components/portal/NotificationBell.vue'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
+import { useOrderPortal } from '~/composables/useOrderPortal'
+import { useRealtimeEvents } from '~/composables/useRealtimeEvents'
+import { useWebPush } from '~/composables/useWebPush'
 
 const route = useRoute()
 const { currentCustomer, isAuthHydrated, hydrateAuth, logoutCustomer } = useCustomerAuth()
+const { applyIncomingChatMessage, applyIncomingChatRead } = useOrderPortal()
+const { subscribeRealtimeEvents } = useRealtimeEvents()
+const { syncWebPushSubscription } = useWebPush()
 
-onMounted(() => {
-  hydrateAuth()
+let stopRealtime: (() => void) | null = null
+
+function attachRealtimeIfAuthenticated() {
+  if (!currentCustomer.value) {
+    stopRealtime?.()
+    stopRealtime = null
+    return
+  }
+  if (!stopRealtime) {
+    stopRealtime = subscribeRealtimeEvents({
+      onChatMessage: applyIncomingChatMessage,
+      onChatRead: applyIncomingChatRead,
+    })
+  }
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    void syncWebPushSubscription()
+  }
+}
+
+watch(
+  () => currentCustomer.value?.id ?? null,
+  () => {
+    attachRealtimeIfAuthenticated()
+  },
+)
+
+onMounted(async () => {
+  await hydrateAuth()
+  attachRealtimeIfAuthenticated()
+})
+
+onBeforeUnmount(() => {
+  stopRealtime?.()
+  stopRealtime = null
 })
 
 async function handleLogout() {

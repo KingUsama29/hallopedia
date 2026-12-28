@@ -2,8 +2,10 @@
 import { onMounted, ref } from 'vue'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { usePwaStatus } from '~/composables/usePwaStatus'
+import { useWebPush } from '~/composables/useWebPush'
 
 const { totalUnreadMessages } = useOrderPortal()
+const { syncWebPushSubscription } = useWebPush()
 const {
   isStandalone,
   detectedPlatform,
@@ -20,18 +22,24 @@ const isWorking = ref(false)
 
 onMounted(() => {
   refreshNotificationPermission()
+  if (notificationPermission.value === 'granted') {
+    void syncWebPushSubscription()
+  }
 })
 
 async function handleEnableNotifications() {
   isWorking.value = true
   feedbackText.value = ''
   const result = await requestNotificationPermission()
-  isWorking.value = false
   if (result === 'granted') {
-    feedbackText.value = 'Notifikasi browser diaktifkan untuk pembaruan pesanan.'
+    const syncRes = await syncWebPushSubscription()
+    feedbackText.value = syncRes.ok
+      ? syncRes.message
+      : 'Notifikasi browser diaktifkan untuk pembaruan pesanan.'
   } else if (result === 'denied') {
     feedbackText.value = 'Izin notifikasi ditolak browser. Anda tetap menerima pembaruan lewat ikon lonceng.'
   }
+  isWorking.value = false
 }
 
 async function handleSendPreviewNotification() {

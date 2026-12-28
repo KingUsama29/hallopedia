@@ -2,6 +2,10 @@ import { computed, watch } from 'vue'
 import { ApiClientError, useApiClient } from '~/composables/useApiClient'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
+import type {
+  RealtimeChatMessagePayload,
+  RealtimeChatReadPayload,
+} from '~/composables/useRealtimeEvents'
 import type { CatalogPackage, MediaAccount, OrderNotaDraft, PaymentScheme } from '~/data/catalog'
 import {
   buildBriefApiPayload,
@@ -10,17 +14,13 @@ import {
   type ServerOrderQuote,
   type ServerRecreatedDraftPayload,
 } from '~/data/order-api-payload'
-import {
-  applyPreviewAdminAction,
-  appendCustomerChatMessage,
-  markAdminMessagesRead,
-  type AdminPreviewAction,
-} from '~/data/order-chat-preview'
+import { appendDedupedChatMessage, applyChatReadReceipt } from '~/data/order-chat-sync'
 import {
   applyPaymentExpiryIfDue,
   type CheckoutOrderInput,
   type CheckoutOrderResult,
   type OrderBriefSpec,
+  type OrderChatMessage,
   type OrderRecord,
   type RecreateDraftResult,
 } from '~/data/orders'
@@ -98,6 +98,19 @@ export function useOrderPortal() {
     upsertOrderInState(order)
   }
 
+  function mutateOrderMessages(orderId: string, updater: (order: OrderRecord) => OrderRecord) {
+    const cachedDetail = orderDetailsById.value[orderId]
+    if (cachedDetail) {
+      orderDetailsById.value = { ...orderDetailsById.value, [orderId]: updater(cachedDetail) }
+    }
+    const idx = allOrders.value.findIndex((item) => item.id === orderId)
+    if (idx !== -1) {
+      const nextList = [...allOrders.value]
+      nextList[idx] = updater(nextList[idx]!)
+      allOrders.value = nextList
+    }
+  }
+
   function syncExpiredOrders(): boolean {
     let changed = false
     if (allOrders.value.length > 0) {
@@ -143,13 +156,9 @@ export function useOrderPortal() {
       return customerOrders.value
     }
 
-    if (ordersHydrationInFlight && !forceReload) {
-      return ordersHydrationInFlight
-    }
+    if (ordersHydrationInFlight && !forceReload) return ordersHydrationInFlight
 
-    ordersHydrationInFlight = apiFetch<OrderRecord[]>('/orders', {
-      query: { page: 1, limit: 50 },
-    })
+    ordersHydrationInFlight = apiFetch<OrderRecord[]>('/orders', { query: { page: 1, limit: 50 } })
       .then((res) => {
         if (currentCustomer.value?.id === customerId) {
           allOrders.value = res.data
@@ -201,18 +210,12 @@ export function useOrderPortal() {
     return allOrders.value.find((order) => order.id === orderId && order.customerId === customerId) ?? null
   }
 
-  async function fetchOrderQuote(
-    draft: OrderNotaDraft,
-    paymentScheme: PaymentScheme,
-  ): Promise<ServerOrderQuote | null> {
+  async function fetchOrderQuote(draft: OrderNotaDraft, paymentScheme: PaymentScheme): Promise<ServerOrderQuote | null> {
     if (!import.meta.client || draft.items.length === 0) return null
     try {
       const res = await apiFetch<ServerOrderQuote>('/orders/quotes', {
         method: 'POST',
-        body: {
-          items: toZeroTrustOrderItems(draft.items),
-          paymentScheme,
-        },
+        body: { items: toZeroTrustOrderItems(draft.items), paymentScheme },
         retryOn401: false,
       })
       return res.data
@@ -228,38 +231,28 @@ export function useOrderPortal() {
   ): Promise<CheckoutOrderResult> {
     const built = buildCreateOrderRequestBody(input, activeAccounts, activePackages)
     if (!built.ok) return built
-
     try {
-      const res = await apiFetch<OrderRecord>('/orders', {
-        method: 'POST',
-        body: built.body,
-      })
+      const res = await apiFetch<OrderRecord>('/orders', { method: 'POST', body: built.body })
       upsertOrderDetail(res.data)
       activeHydratedCustomerId = res.data.customerId
       isOrdersHydrated.value = true
       clearOrderDraft()
       return { ok: true, order: res.data }
     } catch (error) {
-      return {
-        ok: false,
-        error: toErrorMessage(error, 'Gagal membuat pesanan. Silakan periksa data Anda dan coba lagi.'),
-      }
+      return { ok: false, error: toErrorMessage(error, 'Gagal membuat pesanan. Silakan periksa data Anda dan coba lagi.') }
     }
   }
 
-  async function cancelCustomerOrder(
-    orderId: string,
-    reason?: string,
-  ): Promise<{ ok: true; order: OrderRecord } | { ok: false; error: string }> {
+  async function cancelCustomerOrder(orderId: string, reason?: string) {
     try {
       const res = await apiFetch<OrderRecord>(`/orders/${encodeURIComponent(orderId)}/cancellation`, {
         method: 'POST',
         body: { reason: (reason ?? '').trim() },
       })
       upsertOrderDetail(res.data)
-      return { ok: true, order: res.data }
+      return { ok: true as const, order: res.data }
     } catch (error) {
-      return { ok: false, error: toErrorMessage(error, 'Gagal membatalkan pesanan saat ini.') }
+      return { ok: false as const, error: toErrorMessage(error, 'Gagal membatalkan pesanan saat ini.') }
     }
   }
 
@@ -269,16 +262,12 @@ export function useOrderPortal() {
     activePackages: readonly CatalogPackage[],
   ): Promise<RecreateDraftResult> {
     try {
-      const res = await apiFetch<ServerRecreatedDraftPayload>(
-        `/orders/${encodeURIComponent(orderId)}/recreations`,
-        { method: 'POST', body: {} },
-      )
+      const res = await apiFetch<ServerRecreatedDraftPayload>(`/orders/${encodeURIComponent(orderId)}/recreations`, {
+        method: 'POST',
+        body: {},
+      })
       const data = res.data
-      saveOrderDraft(
-        { items: data.draft.items, paymentScheme: data.draft.paymentScheme },
-        activeAccounts,
-        activePackages,
-      )
+      saveOrderDraft({ items: data.draft.items, paymentScheme: data.draft.paymentScheme }, activeAccounts, activePackages)
       setRecreateNotice({
         sourceOrderCode: data.sourceOrderCode,
         priceChanged: data.priceChanged,
@@ -294,10 +283,7 @@ export function useOrderPortal() {
         droppedItemsCount: data.droppedItemsCount,
       }
     } catch (error) {
-      return {
-        ok: false,
-        error: toErrorMessage(error, 'Gagal memuat ulang nota pesanan kedaluwarsa.'),
-      }
+      return { ok: false, error: toErrorMessage(error, 'Gagal memuat ulang nota pesanan kedaluwarsa.') }
     }
   }
 
@@ -314,30 +300,48 @@ export function useOrderPortal() {
     }
   }
 
-  // Stage 7A transitional in-memory Live Chat preview helpers
-  function applyLocalOrderResult(
-    orderId: string,
-    fn: (target: OrderRecord) => { ok: true; order: OrderRecord } | { ok: false; error: string },
-  ) {
-    const target = getCustomerOrderById(orderId)
-    if (!target) return { ok: false as const, error: 'Pesanan tidak ditemukan pada akun aktif.' }
-    const result = fn(target)
-    if (result.ok) upsertOrderDetail(result.order)
-    return result
+  async function sendOrderChatMessage(orderId: string, text: string) {
+    const content = text.trim()
+    if (!content) return { ok: false as const, error: 'Tulis isi pesan terlebih dahulu.' }
+    try {
+      const res = await apiFetch<{ conversationId: string; orderId: string; message: OrderChatMessage }>(
+        `/orders/${encodeURIComponent(orderId)}/messages`,
+        { method: 'POST', body: { content } },
+      )
+      mutateOrderMessages(orderId, (target) => appendDedupedChatMessage(target, res.data.message))
+      return { ok: true as const, message: res.data.message }
+    } catch (error) {
+      return { ok: false as const, error: toErrorMessage(error, 'Gagal mengirim pesan ke Admin.') }
+    }
   }
 
-  const sendOrderChatMessage = (orderId: string, text: string) =>
-    applyLocalOrderResult(orderId, (target) => appendCustomerChatMessage(target, text))
-
-  const triggerPreviewAdminUpdate = (orderId: string, action: AdminPreviewAction) =>
-    applyLocalOrderResult(orderId, (target) => applyPreviewAdminAction(target, action))
-
-  function markOrderMessagesAsRead(orderId: string): OrderRecord | null {
+  async function markOrderMessagesAsRead(orderId: string): Promise<void> {
     const target = getCustomerOrderById(orderId)
-    if (!target) return null
-    const nextOrder = markAdminMessagesRead(target)
-    if (nextOrder !== target) upsertOrderDetail(nextOrder)
-    return nextOrder
+    if (!target) return
+    const hasUnread = target.messages.some((m) => m.senderRole === 'ADMIN' && !m.readByCustomer)
+    if (!hasUnread) return
+    try {
+      await apiFetch(`/orders/${encodeURIComponent(orderId)}/messages/read`, {
+        method: 'PATCH',
+        body: {},
+      })
+      mutateOrderMessages(orderId, (order) => applyChatReadReceipt(order, 'CUSTOMER'))
+    } catch {
+      // Abaikan gangguan jaringan sementara pada mark-read
+    }
+  }
+
+  function applyIncomingChatMessage(payload: RealtimeChatMessagePayload) {
+    const hasOrder = Boolean(orderDetailsById.value[payload.orderId]) || allOrders.value.some((o) => o.id === payload.orderId)
+    if (!hasOrder) {
+      void hydrateOrders(true)
+      return
+    }
+    mutateOrderMessages(payload.orderId, (target) => appendDedupedChatMessage(target, payload.message))
+  }
+
+  function applyIncomingChatRead(payload: RealtimeChatReadPayload) {
+    mutateOrderMessages(payload.orderId, (order) => applyChatReadReceipt(order, payload.readerRole))
   }
 
   return {
@@ -354,7 +358,8 @@ export function useOrderPortal() {
     saveOrderBrief,
     sendOrderChatMessage,
     markOrderMessagesAsRead,
-    triggerPreviewAdminUpdate,
+    applyIncomingChatMessage,
+    applyIncomingChatRead,
     cancelCustomerOrder,
     recreateDraftFromOrder,
   }

@@ -1,22 +1,19 @@
 import { computed, watch } from 'vue'
-import { ApiClientError, useApiClient, type ApiFieldError } from '~/composables/useApiClient'
 import { useAdminAuth } from '~/composables/useAdminAuth'
+import { useAdminInquiries } from '~/composables/useAdminInquiries'
+import { ApiClientError, useApiClient, type ApiFieldError } from '~/composables/useApiClient'
+import type {
+  RealtimeChatMessagePayload,
+  RealtimeChatReadPayload,
+} from '~/composables/useRealtimeEvents'
 import {
   buildAdminConversationThreads,
-  buildPreviewSeedOrders,
   computeAdminAnalytics,
   countOrderUnreadByAdmin,
   type AdminAnalyticsSummary,
 } from '~/data/admin-analytics'
-import {
-  formatCurrentClock,
-  loadStoredAdminInquiries,
-  persistAdminInquiries,
-  type AdminInquiryItem,
-} from '~/data/assistant-widget'
-import { applyPreviewAdminAction, type AdminPreviewAction } from '~/data/order-chat-preview'
-import { applyPaymentExpiryIfDue, type OrderRecord } from '~/data/orders'
-import type { CatalogPackage, MediaAccount } from '~/data/catalog'
+import { appendDedupedChatMessage, applyChatReadReceipt } from '~/data/order-chat-sync'
+import { applyPaymentExpiryIfDue, type OrderChatMessage, type OrderRecord } from '~/data/orders'
 
 export type AdminAnalyticsRange = 'ALL' | 'TODAY' | '7D' | '30D' | '90D'
 
@@ -43,10 +40,18 @@ function clearLegacyAdminOrdersStorage() {
 export function useAdminPortal() {
   const { apiFetch } = useApiClient()
   const { currentAdmin } = useAdminAuth()
+  const {
+    preTransactionInquiries,
+    pendingInquiriesCount,
+    hydratePreTransactionInquiries,
+    replyAndResolveInquiry,
+    applyAdminRealtimeInquiry,
+    resetInquiries,
+  } = useAdminInquiries()
+
   const allOrders = useState<OrderRecord[]>('hallopedia:admin:orders:list', () => [])
   const isOrdersHydrated = useState<boolean>('hallopedia:admin:orders:hydrated', () => false)
   const serverGlobalAnalytics = useState<AdminAnalyticsSummary | null>('hallopedia:admin:analytics:all', () => null)
-  const preTransactionInquiries = useState<AdminInquiryItem[]>('hallopedia:assistant:inquiries', () => [])
 
   watch(
     () => currentAdmin.value?.id ?? null,
@@ -54,6 +59,7 @@ export function useAdminPortal() {
       if (nextAdminId !== activeAdminHydratedId) {
         allOrders.value = []
         serverGlobalAnalytics.value = null
+        resetInquiries()
         isOrdersHydrated.value = nextAdminId === null
         activeAdminHydratedId = nextAdminId
       }
@@ -62,10 +68,6 @@ export function useAdminPortal() {
 
   const totalUnreadCustomerMessages = computed(() =>
     allOrders.value.reduce((sum, order) => sum + countOrderUnreadByAdmin(order), 0),
-  )
-
-  const pendingInquiriesCount = computed(
-    () => preTransactionInquiries.value.filter((item) => item.status === 'WAITING_ADMIN').length,
   )
 
   const totalInboxAttentionCount = computed(
@@ -77,11 +79,6 @@ export function useAdminPortal() {
     () => serverGlobalAnalytics.value ?? computeAdminAnalytics(allOrders.value),
   )
 
-  function hydratePreTransactionInquiries() {
-    if (!import.meta.client) return
-    preTransactionInquiries.value = loadStoredAdminInquiries()
-  }
-
   function upsertOrder(nextOrder: OrderRecord): OrderRecord {
     const idx = allOrders.value.findIndex((o) => o.id === nextOrder.id)
     if (idx === -1) {
@@ -92,6 +89,14 @@ export function useAdminPortal() {
     nextList[idx] = nextOrder
     allOrders.value = nextList
     return nextOrder
+  }
+
+  function mutateOrderById(orderId: string, updater: (order: OrderRecord) => OrderRecord) {
+    const idx = allOrders.value.findIndex((o) => o.id === orderId)
+    if (idx === -1) return
+    const nextList = [...allOrders.value]
+    nextList[idx] = updater(nextList[idx]!)
+    allOrders.value = nextList
   }
 
   function syncExpiredOrders(): boolean {
@@ -106,14 +111,10 @@ export function useAdminPortal() {
     return changed
   }
 
-  async function fetchAdminAnalytics(
-    range: AdminAnalyticsRange = 'ALL',
-  ): Promise<AdminAnalyticsSummary | null> {
+  async function fetchAdminAnalytics(range: AdminAnalyticsRange = 'ALL'): Promise<AdminAnalyticsSummary | null> {
     if (!import.meta.client || !currentAdmin.value) return null
     try {
-      const res = await apiFetch<AdminAnalyticsSummary>('/admin/analytics', {
-        query: { range },
-      })
+      const res = await apiFetch<AdminAnalyticsSummary>('/admin/analytics', { query: { range } })
       if (range === 'ALL') serverGlobalAnalytics.value = res.data
       return res.data
     } catch {
@@ -121,19 +122,21 @@ export function useAdminPortal() {
     }
   }
 
-  async function hydrateAdminOrders(forceReload: boolean = false): Promise<OrderRecord[]> {
+  async function hydrateAdminOrders(forceReload = false): Promise<OrderRecord[]> {
     if (!import.meta.client) return []
     clearLegacyAdminOrdersStorage()
-    hydratePreTransactionInquiries()
 
     const adminId = currentAdmin.value?.id ?? null
     if (!adminId) {
       allOrders.value = []
       serverGlobalAnalytics.value = null
+      resetInquiries()
       isOrdersHydrated.value = true
       activeAdminHydratedId = null
       return []
     }
+
+    void hydratePreTransactionInquiries(forceReload)
 
     if (isOrdersHydrated.value && activeAdminHydratedId === adminId && !forceReload) {
       syncExpiredOrders()
@@ -142,9 +145,7 @@ export function useAdminPortal() {
 
     if (adminOrdersInFlight && !forceReload) return adminOrdersInFlight
 
-    adminOrdersInFlight = apiFetch<OrderRecord[]>('/admin/orders', {
-      query: { page: 1, limit: 50 },
-    })
+    adminOrdersInFlight = apiFetch<OrderRecord[]>('/admin/orders', { query: { page: 1, limit: 50 } })
       .then((res) => {
         if (currentAdmin.value?.id === adminId) {
           allOrders.value = res.data
@@ -180,12 +181,18 @@ export function useAdminPortal() {
     return allOrders.value.find((order) => order.id === orderId) ?? null
   }
 
+  async function resolveConversationIdForOrder(orderId: string): Promise<string | null> {
+    const cached = getOrderById(orderId)
+    if (cached?.conversationId) return cached.conversationId
+    const refreshed = await fetchAdminOrderById(orderId)
+    return refreshed?.conversationId ?? null
+  }
+
   async function approveOrderInvoice(orderId: string, dueDateIso?: string | null) {
     try {
-      const trimmedDue = dueDateIso?.trim() || null
       const res = await apiFetch<OrderRecord>(`/admin/orders/${encodeURIComponent(orderId)}/invoice`, {
         method: 'PATCH',
-        body: { action: 'APPROVE', dueAt: trimmedDue },
+        body: { action: 'APPROVE', dueAt: dueDateIso?.trim() || null },
       })
       upsertOrder(res.data)
       void fetchAdminAnalytics('ALL')
@@ -215,10 +222,8 @@ export function useAdminPortal() {
     if (trimmedReason.length < 10) {
       return { ok: false as const, error: 'Alasan penolakan / pembatalan Admin wajib minimal 10 karakter.' }
     }
-
     const isInvoiceReview =
       target?.paymentSummary.scheme === 'INVOICE' && target.status === 'WAITING_INVOICE_APPROVAL'
-
     try {
       const res = isInvoiceReview
         ? await apiFetch<OrderRecord>(`/admin/orders/${encodeURIComponent(orderId)}/invoice`, {
@@ -258,12 +263,7 @@ export function useAdminPortal() {
       return { ok: true, order: res.data }
     } catch (error) {
       if (error instanceof ApiClientError && error.code === 'SCHEDULE_CONFLICT') {
-        return {
-          ok: false,
-          error: error.message,
-          isConflict: true,
-          conflicts: error.errors,
-        }
+        return { ok: false, error: error.message, isConflict: true, conflicts: error.errors }
       }
       return { ok: false, error: toAdminErrorMessage(error, 'Gagal mengonfirmasi jadwal WITA.') }
     }
@@ -283,48 +283,49 @@ export function useAdminPortal() {
     }
   }
 
-  // Stage 7A transitional in-memory Live Chat / Pre-Inquiry helpers
-  function runOrderAdminAction(orderId: string, action: AdminPreviewAction) {
-    const target = getOrderById(orderId)
-    if (!target) return { ok: false as const, error: 'Pesanan tidak ditemukan.' }
-    const res = applyPreviewAdminAction(target, action)
-    if (!res.ok) return res
-    upsertOrder(res.order)
-    return res
-  }
-
-  function replyToOrderChat(orderId: string, text: string) {
-    const trimmed = text.trim()
-    if (!trimmed) return { ok: false as const, error: 'Tulis isi balasan Admin terlebih dahulu.' }
-    return runOrderAdminAction(orderId, { type: 'REPLY_CHAT', text: trimmed })
-  }
-
-  const markOrderCustomerMessagesRead = (orderId: string) =>
-    runOrderAdminAction(orderId, { type: 'MARK_CUSTOMER_MESSAGES_READ' })
-
-  function replyAndResolveInquiry(inquiryId: string, replyText?: string): boolean {
-    hydratePreTransactionInquiries()
-    const idx = preTransactionInquiries.value.findIndex((item) => item.id === inquiryId)
-    if (idx === -1) return false
-    const nextList = [...preTransactionInquiries.value]
-    const current = nextList[idx]!
-    nextList[idx] = {
-      ...current,
-      status: 'RESOLVED',
-      adminReply: replyText?.trim() || current.adminReply || 'Sudah ditindaklanjuti oleh Admin Hallopedia.',
-      resolvedAtLabel: formatCurrentClock(),
+  async function replyToOrderChat(orderId: string, text: string) {
+    const content = text.trim()
+    if (!content) return { ok: false as const, error: 'Tulis isi balasan Admin terlebih dahulu.' }
+    const conversationId = await resolveConversationIdForOrder(orderId)
+    if (!conversationId) return { ok: false as const, error: 'Utas percakapan pesanan tidak ditemukan.' }
+    try {
+      const res = await apiFetch<{ conversationId: string; orderId: string; message: OrderChatMessage }>(
+        `/admin/conversations/${encodeURIComponent(conversationId)}/messages`,
+        { method: 'POST', body: { content } },
+      )
+      mutateOrderById(orderId, (target) => appendDedupedChatMessage(target, res.data.message))
+      return { ok: true as const, message: res.data.message }
+    } catch (error) {
+      return { ok: false as const, error: toAdminErrorMessage(error, 'Gagal mengirim balasan Admin.') }
     }
-    preTransactionInquiries.value = nextList
-    persistAdminInquiries(nextList)
-    return true
   }
 
-  function loadPreviewSeedOrders(accounts: readonly MediaAccount[], packages: readonly CatalogPackage[]): number {
-    const seeded = buildPreviewSeedOrders(accounts, packages)
-    if (seeded.length === 0) return 0
-    allOrders.value = [...seeded, ...allOrders.value]
-    isOrdersHydrated.value = true
-    return seeded.length
+  async function markOrderCustomerMessagesRead(orderId: string): Promise<void> {
+    const target = getOrderById(orderId)
+    if (target && countOrderUnreadByAdmin(target) === 0) return
+    const conversationId = await resolveConversationIdForOrder(orderId)
+    if (!conversationId) return
+    try {
+      await apiFetch(`/admin/conversations/${encodeURIComponent(conversationId)}/read`, {
+        method: 'PATCH',
+        body: {},
+      })
+      mutateOrderById(orderId, (order) => applyChatReadReceipt(order, 'ADMIN'))
+    } catch {
+      // Abaikan gangguan jaringan sementara pada mark-read
+    }
+  }
+
+  function applyAdminRealtimeChatMessage(payload: RealtimeChatMessagePayload) {
+    if (!getOrderById(payload.orderId)) {
+      void fetchAdminOrderById(payload.orderId)
+      return
+    }
+    mutateOrderById(payload.orderId, (target) => appendDedupedChatMessage(target, payload.message))
+  }
+
+  function applyAdminRealtimeChatRead(payload: RealtimeChatReadPayload) {
+    mutateOrderById(payload.orderId, (order) => applyChatReadReceipt(order, payload.readerRole))
   }
 
   return {
@@ -350,6 +351,8 @@ export function useAdminPortal() {
     confirmOrderSchedule,
     markOrderPublished,
     replyAndResolveInquiry,
-    loadPreviewSeedOrders,
+    applyAdminRealtimeChatMessage,
+    applyAdminRealtimeChatRead,
+    applyAdminRealtimeInquiry,
   }
 }
