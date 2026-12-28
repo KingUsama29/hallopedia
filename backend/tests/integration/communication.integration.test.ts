@@ -757,18 +757,52 @@ describe('Stage 7A — Live Chat SSE, Tanya Admin, VAPID Web Push & DB FAQ Start
     const cappedSubs = await prisma.pushSubscription.count({ where: { userId: customerAId } })
     expect(cappedSubs).toBe(10)
 
-    // EventHub.disconnectUser closes active user streams on session revocation (DR-7A-01)
-    let closedByRevoke = false
-    eventHub.subscribe({
-      userId: customerAId,
-      role: 'CUSTOMER',
-      send: () => {},
-      close: () => {
-        closedByRevoke = true
-      },
-    })
-    expect(eventHub.disconnectUser(customerAId)).toBe(1)
-    expect(closedByRevoke).toBe(true)
+    // End-to-end HTTP POST /api/auth/logout { allDevices: true } revokes active SSE streams (DR-7A-01 / L1-S8A)
+    const revokeEmail = 'comm-sse-revoke@stage8a.test'
+    await prisma.profile.deleteMany({ where: { email: revokeEmail } })
+    try {
+      const regRes = await request(app)
+        .post('/api/auth/register')
+        .set('Origin', TEST_ORIGIN)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .send({
+          fullName: 'Pelanggan Revoke SSE',
+          email: revokeEmail,
+          whatsappNumber: '081299998888',
+          brandName: 'Brand Revoke',
+          password: TEST_PASSWORD,
+        })
+      expect(regRes.status).toBe(201)
+      const revokeUserId = regRes.body.data.id as string
+      const revokeCookie = toCookieHeader(regRes.headers['set-cookie'])
+
+      let closedByRevoke = false
+      const beforeCount = eventHub.getActiveConnectionCount()
+      eventHub.subscribe({
+        userId: revokeUserId,
+        role: 'CUSTOMER',
+        send: () => {},
+        close: () => {
+          closedByRevoke = true
+        },
+      })
+      expect(eventHub.getActiveConnectionCount()).toBe(beforeCount + 1)
+
+      const logoutRes = await request(app)
+        .post('/api/auth/logout')
+        .set('Origin', TEST_ORIGIN)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .set('Cookie', revokeCookie)
+        .send({ allDevices: true })
+      expect(logoutRes.status).toBe(200)
+      expect(closedByRevoke).toBe(true)
+      expect(eventHub.getActiveConnectionCount()).toBe(beforeCount)
+
+      const postRevokeMe = await request(app).get('/api/auth/me').set('Cookie', revokeCookie)
+      expect(postRevokeMe.status).toBe(401)
+    } finally {
+      await prisma.profile.deleteMany({ where: { email: revokeEmail } })
+    }
 
     // 5. Public DB FAQ Starter Prompts endpoint
     const faqRes = await request(app).get('/api/chatbot/starter-prompts')

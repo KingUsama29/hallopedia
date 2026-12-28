@@ -286,8 +286,13 @@ describe('Stage 0 Foundation Security & Contracts', () => {
 
     const res = await request(app).get('/api/health')
     expect(res.status).toBe(200)
-    expect(res.headers['content-security-policy']).toContain("default-src 'none'")
-    expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'")
+    const csp = res.headers['content-security-policy']
+    expect(csp).toContain("default-src 'none'")
+    expect(csp).toContain("frame-ancestors 'none'")
+    expect(csp).toContain("base-uri 'none'")
+    expect(csp).toContain("form-action 'none'")
+    expect(csp).not.toContain('unsafe-inline')
+    expect(csp).not.toContain('script-src')
     expect(res.headers['referrer-policy']).toBe('no-referrer')
     expect(res.headers['cross-origin-resource-policy']).toBe('same-site')
   })

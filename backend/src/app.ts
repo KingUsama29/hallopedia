@@ -94,6 +94,7 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   app.use(
     helmet({
       contentSecurityPolicy: {
+        useDefaults: false,
         directives: {
           defaultSrc: ["'none'"],
           frameAncestors: ["'none'"],
