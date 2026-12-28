@@ -34,6 +34,7 @@ const props = withDefaults(
 const { replyToOrderChat, markOrderCustomerMessagesRead } = useAdminPortal()
 
 const replyInput = ref('')
+const isSending = ref(false)
 const feedbackError = ref('')
 const feedbackStatus = ref('')
 const activeDrivePreview = ref<GoogleDriveLinkAttachment | null>(null)
@@ -56,7 +57,7 @@ watch(
   () => [props.order.id, unreadCount.value] as const,
   ([orderId, unread]) => {
     if (props.autoMarkReadOnMount && orderId && unread > 0 && !isOrderLocked.value) {
-      markOrderCustomerMessagesRead(orderId)
+      void markOrderCustomerMessagesRead(orderId)
     }
   },
   { immediate: true },
@@ -72,13 +73,22 @@ watch(
   },
 )
 
+watch(
+  () => props.order.messages.length,
+  (nextLen, prevLen) => {
+    if (nextLen > (prevLen ?? 0)) {
+      scrollFeedToBottom()
+    }
+  },
+)
+
 onMounted(() => {
   scrollFeedToBottom()
 })
 
 function handleMarkReadNow() {
   if (unreadCount.value === 0 || isOrderLocked.value) return
-  markOrderCustomerMessagesRead(props.order.id)
+  void markOrderCustomerMessagesRead(props.order.id)
 }
 
 function applyQuickTemplate(kind: 'BRIEF_OK' | 'SCHEDULE_NOTE' | 'DRIVE_RESULT') {
@@ -94,17 +104,23 @@ function applyQuickTemplate(kind: 'BRIEF_OK' | 'SCHEDULE_NOTE' | 'DRIVE_RESULT')
   replyInput.value = buildSampleAdminDriveReply(props.order.orderCode, props.order.serviceType)
 }
 
-function handleSendReply() {
+async function handleSendReply() {
+  if (isSending.value || isOrderLocked.value) return
   feedbackError.value = ''
   feedbackStatus.value = ''
-  const res = replyToOrderChat(props.order.id, replyInput.value)
-  if (!res.ok) {
-    feedbackError.value = res.error
-    return
+  isSending.value = true
+  try {
+    const res = await replyToOrderChat(props.order.id, replyInput.value)
+    if (!res.ok) {
+      feedbackError.value = res.error
+      return
+    }
+    replyInput.value = ''
+    feedbackStatus.value = 'Balasan Admin terkirim ke ruang pesanan pelanggan.'
+    scrollFeedToBottom()
+  } finally {
+    isSending.value = false
   }
-  replyInput.value = ''
-  feedbackStatus.value = 'Balasan Admin terkirim ke ruang pesanan pelanggan.'
-  scrollFeedToBottom()
 }
 </script>
 
@@ -308,10 +324,11 @@ function handleSendReply() {
         <div class="flex justify-end">
           <button
             type="submit"
-            class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[11px] font-extrabold text-white transition-colors hover:bg-[#ed3541]"
+            :disabled="!replyInput.trim() || isSending"
+            class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[11px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Send class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
-            <span>Kirim Balasan Admin</span>
+            <span>{{ isSending ? 'Mengirim...' : 'Kirim Balasan Admin' }}</span>
           </button>
         </div>
       </form>

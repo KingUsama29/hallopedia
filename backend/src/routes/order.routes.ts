@@ -1,4 +1,5 @@
 import { Router, type RequestHandler } from 'express'
+import type { createCommunicationController } from '../controllers/communication.controller.js'
 import type { createOrderController } from '../controllers/order.controller.js'
 import type { createPaymentController } from '../controllers/payment.controller.js'
 import type { createPostTransactionController } from '../controllers/post-transaction.controller.js'
@@ -7,6 +8,7 @@ import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { optionalMaterialUpload } from '../middlewares/upload.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
 import { UuidParamSchema } from '../validators/catalog.validator.js'
+import { SendChatMessageSchema } from '../validators/communication.validator.js'
 import {
   CancelOrderSchema,
   CreateOrderSchema,
@@ -28,6 +30,7 @@ export interface OrderRouterDeps {
   controller: ReturnType<typeof createOrderController>
   paymentController: ReturnType<typeof createPaymentController>
   postTransactionController: ReturnType<typeof createPostTransactionController>
+  communicationController: ReturnType<typeof createCommunicationController>
   requireAuth: RequestHandler
   rateLimiters: AppRateLimiters
 }
@@ -36,6 +39,7 @@ export function createOrderRouter({
   controller,
   paymentController,
   postTransactionController,
+  communicationController,
   requireAuth,
   rateLimiters,
 }: OrderRouterDeps): Router {
@@ -125,6 +129,25 @@ export function createOrderRouter({
     '/:id/materials/:materialId',
     validate({ params: OrderMaterialParamSchema }),
     postTransactionController.deleteCustomerMaterial,
+  )
+
+  customerRouter.get(
+    '/:id/conversation',
+    validate({ params: UuidParamSchema }),
+    communicationController.getCustomerConversation,
+  )
+
+  customerRouter.post(
+    '/:id/messages',
+    rateLimiters.chatMessage,
+    validate({ params: UuidParamSchema, body: SendChatMessageSchema }),
+    communicationController.sendCustomerMessage,
+  )
+
+  customerRouter.patch(
+    '/:id/messages/read',
+    validate({ params: UuidParamSchema, body: EmptyBodySchema }),
+    communicationController.markCustomerMessagesRead,
   )
 
   router.use(customerRouter)

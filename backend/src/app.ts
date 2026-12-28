@@ -6,11 +6,13 @@ import helmet from 'helmet'
 import type { Logger } from 'pino'
 import { HttpMidtransAdapter, type MidtransAdapter } from './adapters/midtrans.adapter.js'
 import { createStorageAdapter, type StorageAdapter } from './adapters/storage.adapter.js'
+import { createWebPushAdapter, type WebPushAdapter } from './adapters/web-push.adapter.js'
 import type { AppEnv } from './config/env.js'
 import { createLogger } from './config/logger.js'
 import { getPrismaClient } from './config/prisma.js'
 import { createAuthController } from './controllers/auth.controller.js'
 import { createCatalogController } from './controllers/catalog.controller.js'
+import { createCommunicationController } from './controllers/communication.controller.js'
 import { createOrderController } from './controllers/order.controller.js'
 import { createPaymentController } from './controllers/payment.controller.js'
 import { createPostTransactionController } from './controllers/post-transaction.controller.js'
@@ -26,6 +28,8 @@ import { createApiRouter } from './routes/index.js'
 import { AdminAnalyticsService } from './services/admin-analytics.service.js'
 import { AuthService } from './services/auth.service.js'
 import { CatalogService } from './services/catalog.service.js'
+import { CommunicationService } from './services/communication.service.js'
+import { EventHub } from './services/event-hub.service.js'
 import { OrderPricingService } from './services/order-pricing.service.js'
 import { OrderService } from './services/order.service.js'
 import { PaymentService } from './services/payment.service.js'
@@ -37,6 +41,8 @@ export interface CreateAppOptions {
   prisma?: PrismaClient
   midtransAdapter?: MidtransAdapter
   storageAdapter?: StorageAdapter
+  webPushAdapter?: WebPushAdapter
+  eventHub?: EventHub
   rateLimitOverrides?: RateLimitOverrides
   mountExtraApiRoutes?: (router: Router) => void
 }
@@ -67,6 +73,13 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
     postTransactionService,
     scheduleService,
     adminAnalyticsService,
+  })
+  const eventHub = options?.eventHub ?? new EventHub()
+  const webPushAdapter = options?.webPushAdapter ?? createWebPushAdapter(env)
+  const communicationService = new CommunicationService(prisma, eventHub, webPushAdapter)
+  const communicationController = createCommunicationController({
+    communicationService,
+    eventHub,
   })
   const requireAuth = createRequireAuth(env, (user) => authService.isTokenVersionValid(user))
 
@@ -112,6 +125,7 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
     orderController,
     paymentController,
     postTransactionController,
+    communicationController,
     requireAuth,
     rateLimiters,
   })

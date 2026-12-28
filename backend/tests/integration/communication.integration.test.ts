@@ -1,0 +1,742 @@
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { PrismaClient } from '@prisma/client'
+import bcrypt from 'bcryptjs'
+import request from 'supertest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { seedCatalog } from '../../prisma/seed.js'
+import { MemoryWebPushAdapter } from '../../src/adapters/web-push.adapter.js'
+import { createApp } from '../../src/app.js'
+import { loadEnv, type AppEnv } from '../../src/config/env.js'
+import { EventHub } from '../../src/services/event-hub.service.js'
+import { isAllowedPushEndpointUrl } from '../../src/validators/communication.validator.js'
+
+const TEST_DB_URL =
+  process.env.TEST_DATABASE_URL ??
+  'postgresql://hallopedia:test@localhost:5433/hallopedia_test?schema=public'
+
+const parsedTestDbName = new URL(TEST_DB_URL).pathname.replace(/^\//, '')
+if (!parsedTestDbName.endsWith('_test')) {
+  throw new Error(
+    `Safety guard: communication integration tests must target a *_test DB (got "${parsedTestDbName}").`,
+  )
+}
+
+const TEST_ORIGIN = 'http://localhost:3000'
+const CUSTOMER_A_EMAIL = 'comm-customer-a@stage7a.test'
+const CUSTOMER_B_EMAIL = 'comm-customer-b@stage7a.test'
+const ADMIN_EMAIL = 'comm-admin@stage7a.test'
+const TEST_PASSWORD = 'StrongCommPass2026!'
+
+function buildStage7ATestEnv(): AppEnv {
+  return loadEnv({
+    NODE_ENV: 'test',
+    PORT: '4000',
+    TRUST_PROXY: 'false',
+    LOG_LEVEL: 'silent',
+    DATABASE_URL: TEST_DB_URL,
+    FRONTEND_ORIGIN: TEST_ORIGIN,
+    JWT_ACCESS_SECRET: 'comm-test-access-secret-minimum-32-chars-001',
+    JWT_REFRESH_SECRET: 'comm-test-refresh-secret-minimum-32-chars-002',
+    JWT_ISSUER: 'hallopedia-api',
+    MIDTRANS_SERVER_KEY: 'test-midtrans-server-key-stage7a-fixture-012345',
+    MIDTRANS_CLIENT_KEY: 'test-midtrans-client-key-stage7a-fixture-012345',
+    MIDTRANS_IS_PRODUCTION: 'false',
+    ORDER_PAYMENT_EXPIRY_HOURS: '12',
+    STORAGE_DRIVER: 'local',
+    STORAGE_LOCAL_DIR: './storage',
+  })
+}
+
+function toCookieHeader(setCookieHeader: string | string[] | undefined): string {
+  if (!setCookieHeader) return ''
+  const arr = Array.isArray(setCookieHeader) ? setCookieHeader : [setCookieHeader]
+  return arr
+    .map((entry) => entry.split(';')[0] ?? '')
+    .filter(Boolean)
+    .join('; ')
+}
+
+interface ParsedSseEvent {
+  event: string
+  data: unknown
+}
+
+async function openSseStream(
+  baseUrl: string,
+  cookieHeader: string,
+): Promise<{
+  events: ParsedSseEvent[]
+  waitForEvent: (eventName: string, timeoutMs?: number) => Promise<ParsedSseEvent>
+  close: () => void
+}> {
+  const controller = new AbortController()
+  const res = await fetch(`${baseUrl}/api/events`, {
+    headers: {
+      Cookie: cookieHeader,
+      Accept: 'text/event-stream',
+    },
+    signal: controller.signal,
+  })
+  expect(res.status).toBe(200)
+  expect(res.headers.get('content-type')).toContain('text/event-stream')
+  expect(res.body).not.toBeNull()
+
+  const events: ParsedSseEvent[] = []
+  const waiters: Array<{ eventName: string; resolve: (ev: ParsedSseEvent) => void }> = []
+  const reader = res.body!.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  const consume = async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        let boundary = buffer.indexOf('\n\n')
+        while (boundary !== -1) {
+          const frame = buffer.slice(0, boundary)
+          buffer = buffer.slice(boundary + 2)
+          let eventName = 'message'
+          let dataRaw = ''
+          for (const line of frame.split('\n')) {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim()
+            else if (line.startsWith('data:')) dataRaw += line.slice(5).trim()
+          }
+          if (dataRaw) {
+            const parsed: ParsedSseEvent = {
+              event: eventName,
+              data: JSON.parse(dataRaw) as unknown,
+            }
+            events.push(parsed)
+            for (let i = waiters.length - 1; i >= 0; i -= 1) {
+              if (waiters[i]!.eventName === eventName) {
+                const waiter = waiters.splice(i, 1)[0]!
+                waiter.resolve(parsed)
+              }
+            }
+          }
+          boundary = buffer.indexOf('\n\n')
+        }
+      }
+    } catch {
+      // AbortError on intentional close
+    }
+  }
+
+  void consume()
+
+  const waitForEvent = (eventName: string, timeoutMs = 3000): Promise<ParsedSseEvent> => {
+    const existing = events.find((e) => e.event === eventName)
+    if (existing) return Promise.resolve(existing)
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`Timed out waiting for SSE event "${eventName}"`))
+      }, timeoutMs)
+      waiters.push({
+        eventName,
+        resolve: (ev) => {
+          clearTimeout(timer)
+          resolve(ev)
+        },
+      })
+    })
+  }
+
+  await waitForEvent('connected')
+
+  return {
+    events,
+    waitForEvent,
+    close: () => {
+      controller.abort()
+    },
+  }
+}
+
+describe('Stage 7A — Live Chat SSE, Tanya Admin, VAPID Web Push & DB FAQ Starter Prompts', () => {
+  const prisma = new PrismaClient({ datasources: { db: { url: TEST_DB_URL } } })
+  const env = buildStage7ATestEnv()
+  const eventHub = new EventHub()
+  const memoryPush = new MemoryWebPushAdapter()
+  const app = createApp(env, {
+    prisma,
+    eventHub,
+    webPushAdapter: memoryPush,
+    rateLimitOverrides: {
+      generalLimit: 500,
+      authLimit: 100,
+      adminLoginLimit: 100,
+      createOrderLimit: 100,
+      chatMessageLimit: 200,
+      inquirySubmitLimit: 100,
+      pushSubscriptionLimit: 100,
+    },
+  })
+
+  let customerAId = ''
+  let customerBId = ''
+  let adminId = ''
+  let customerACookie = ''
+  let customerBCookie = ''
+  let adminCookie = ''
+  let hallosamarindaId = ''
+
+  async function cleanupTestData() {
+    const testUserIds = [customerAId, customerBId, adminId].filter(Boolean)
+    if (testUserIds.length > 0) {
+      await prisma.pushSubscription.deleteMany({ where: { userId: { in: testUserIds } } })
+      const orders = await prisma.order.findMany({
+        where: { customerId: { in: testUserIds } },
+        select: { id: true },
+      })
+      const orderIds = orders.map((o) => o.id)
+      if (orderIds.length > 0) {
+        await prisma.message.deleteMany({ where: { conversation: { orderId: { in: orderIds } } } })
+        await prisma.conversation.deleteMany({ where: { orderId: { in: orderIds } } })
+        await prisma.publicationSchedule.deleteMany({ where: { orderId: { in: orderIds } } })
+        await prisma.orderMaterial.deleteMany({ where: { orderId: { in: orderIds } } })
+        await prisma.orderBrief.deleteMany({ where: { orderId: { in: orderIds } } })
+        await prisma.orderStatusLog.deleteMany({ where: { orderId: { in: orderIds } } })
+        await prisma.payment.deleteMany({ where: { orderId: { in: orderIds } } })
+        await prisma.orderItemAccount.deleteMany({ where: { orderItem: { orderId: { in: orderIds } } } })
+        await prisma.orderItem.deleteMany({ where: { orderId: { in: orderIds } } })
+        await prisma.order.deleteMany({ where: { id: { in: orderIds } } })
+      }
+    }
+    await prisma.preTransactionInquiry.deleteMany({
+      where: { contact: { contains: 'stage7a' } },
+    })
+  }
+
+  async function createOrderForCustomerA(): Promise<{ id: string; conversationId: string; orderCode: string }> {
+    const res = await request(app)
+      .post('/api/orders')
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({
+        brandName: 'Kopi Mahakam Stage7A',
+        contactWhatsapp: '081234567890',
+        items: [
+          {
+            itemKind: 'A_LA_CARTE',
+            contentFormat: 'FEED_REELS',
+            publicationStyle: 'SEPARATE',
+            accountIds: [hallosamarindaId],
+          },
+        ],
+        paymentScheme: { scheme: 'FULL' },
+        schedulePreference: {
+          serviceType: 'DIRECT_POST',
+          preferredDate: null,
+          preferredTimeWita: null,
+        },
+        initialNotes: 'Order uji Stage 7A',
+      })
+    expect(res.status).toBe(201)
+    expect(typeof res.body.data.conversationId).toBe('string')
+    return {
+      id: res.body.data.id as string,
+      conversationId: res.body.data.conversationId as string,
+      orderCode: res.body.data.orderCode as string,
+    }
+  }
+
+  beforeAll(async () => {
+    await seedCatalog(prisma)
+    const smd = await prisma.mediaAccount.findUniqueOrThrow({ where: { slug: 'hallosamarinda' } })
+    hallosamarindaId = smd.id
+
+    const passwordHash = await bcrypt.hash(TEST_PASSWORD, 10)
+    const [custA, custB, admin] = await Promise.all([
+      prisma.profile.upsert({
+        where: { email: CUSTOMER_A_EMAIL },
+        create: {
+          email: CUSTOMER_A_EMAIL,
+          passwordHash,
+          fullName: 'Aulia Pelanggan A',
+          whatsappNumber: '081211110001',
+          brandName: 'Kopi Mahakam',
+          role: 'CUSTOMER',
+        },
+        update: { passwordHash, failedLoginCount: 0, lockedUntil: null },
+      }),
+      prisma.profile.upsert({
+        where: { email: CUSTOMER_B_EMAIL },
+        create: {
+          email: CUSTOMER_B_EMAIL,
+          passwordHash,
+          fullName: 'Budi Pelanggan B',
+          whatsappNumber: '081211110002',
+          brandName: 'Soto Banjar',
+          role: 'CUSTOMER',
+        },
+        update: { passwordHash, failedLoginCount: 0, lockedUntil: null },
+      }),
+      prisma.profile.upsert({
+        where: { email: ADMIN_EMAIL },
+        create: {
+          email: ADMIN_EMAIL,
+          passwordHash,
+          fullName: 'Admin Operasional 7A',
+          whatsappNumber: '081211119999',
+          brandName: 'PT Hallopedia',
+          role: 'ADMIN',
+        },
+        update: { passwordHash, failedLoginCount: 0, lockedUntil: null },
+      }),
+    ])
+    customerAId = custA.id
+    customerBId = custB.id
+    adminId = admin.id
+
+    const [loginA, loginB, loginAdmin] = await Promise.all([
+      request(app)
+        .post('/api/auth/login')
+        .set('Origin', TEST_ORIGIN)
+        .send({ email: CUSTOMER_A_EMAIL, password: TEST_PASSWORD }),
+      request(app)
+        .post('/api/auth/login')
+        .set('Origin', TEST_ORIGIN)
+        .send({ email: CUSTOMER_B_EMAIL, password: TEST_PASSWORD }),
+      request(app)
+        .post('/api/admin/auth/login')
+        .set('Origin', TEST_ORIGIN)
+        .send({ email: ADMIN_EMAIL, password: TEST_PASSWORD }),
+    ])
+    expect(loginA.status).toBe(200)
+    expect(loginB.status).toBe(200)
+    expect(loginAdmin.status).toBe(200)
+
+    customerACookie = toCookieHeader(loginA.headers['set-cookie'])
+    customerBCookie = toCookieHeader(loginB.headers['set-cookie'])
+    adminCookie = toCookieHeader(loginAdmin.headers['set-cookie'])
+  })
+
+  beforeEach(async () => {
+    memoryPush.reset()
+    await cleanupTestData()
+  })
+
+  afterAll(async () => {
+    eventHub.closeAll()
+    await cleanupTestData()
+    const testUserIds = [customerAId, customerBId, adminId].filter(Boolean)
+    if (testUserIds.length > 0) {
+      await prisma.profile.deleteMany({ where: { id: { in: testUserIds } } })
+    }
+    await prisma.$disconnect()
+  })
+
+  it('enforces Live Chat CRUD, Anti-IDOR 404, closed-order 409 lock, non-PII push payloads, and 410 Gone auto-cleanup', async () => {
+    const orderA = await createOrderForCustomerA()
+
+    // Register push subscriptions for Admin + Customer A (including one 410 Gone device)
+    const adminEndpoint = 'https://fcm.googleapis.com/fcm/send/stage7a-admin-active'
+    const custActiveEndpoint = 'https://updates.push.services.mozilla.com/wpush/v2/stage7a-cust-active'
+    const custGoneEndpoint = 'https://fcm.googleapis.com/fcm/send/stage7a-cust-expired-410'
+    memoryPush.goneEndpoints.add(custGoneEndpoint)
+
+    const subAdminRes = await request(app)
+      .post('/api/push/subscriptions')
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', adminCookie)
+      .send({
+        endpoint: adminEndpoint,
+        keys: { p256dh: 'BAdminTestP256dhKeyValue0123456789', auth: 'AdminAuthSecret12' },
+      })
+    expect(subAdminRes.status).toBe(201)
+
+    for (const endpoint of [custActiveEndpoint, custGoneEndpoint]) {
+      const subRes = await request(app)
+        .post('/api/push/subscriptions')
+        .set('Origin', TEST_ORIGIN)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .set('Cookie', customerACookie)
+        .send({
+          endpoint,
+          keys: { p256dh: 'BCustTestP256dhKeyValue0123456789', auth: 'CustAuthSecret12' },
+        })
+      expect(subRes.status).toBe(201)
+    }
+
+    // Customer A sends confidential message
+    const secretCustomerText = 'Nomor rahasia PIC 081999888777 dan brief promo internal'
+    const sendCustRes = await request(app)
+      .post(`/api/orders/${orderA.id}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({ content: secretCustomerText })
+    expect(sendCustRes.status).toBe(201)
+    expect(sendCustRes.body.data.message.senderRole).toBe('CUSTOMER')
+    expect(sendCustRes.body.data.message.readByAdmin).toBe(false)
+    expect(sendCustRes.body.data.message.readByCustomer).toBe(true)
+
+    // Verify Admin push notification contains ZERO raw message content / ZERO phone PII
+    const adminPush = memoryPush.deliveries.find((d) => d.target.endpoint === adminEndpoint)
+    expect(adminPush).toBeDefined()
+    expect(JSON.stringify(adminPush!.payload)).not.toContain('081999888777')
+    expect(JSON.stringify(adminPush!.payload)).not.toContain('brief promo internal')
+    expect(adminPush!.payload.orderId).toBe(orderA.id)
+
+    // Anti-IDOR: Customer B must get 404 on Customer A's conversation/messages/read
+    const idorGet = await request(app)
+      .get(`/api/orders/${orderA.id}/conversation`)
+      .set('Cookie', customerBCookie)
+    expect(idorGet.status).toBe(404)
+
+    const idorSend = await request(app)
+      .post(`/api/orders/${orderA.id}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerBCookie)
+      .send({ content: 'Percobaan injeksi IDOR' })
+    expect(idorSend.status).toBe(404)
+
+    const idorRead = await request(app)
+      .patch(`/api/orders/${orderA.id}/messages/read`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerBCookie)
+      .send({})
+    expect(idorRead.status).toBe(404)
+
+    // Customer trying Admin conversation routes -> 403
+    const custAdminConv = await request(app)
+      .get('/api/admin/conversations')
+      .set('Cookie', customerACookie)
+    expect(custAdminConv.status).toBe(403)
+
+    // Admin lists conversations and sees 1 unread message
+    const listConvRes = await request(app)
+      .get('/api/admin/conversations')
+      .set('Cookie', adminCookie)
+    expect(listConvRes.status).toBe(200)
+    const foundThread = (listConvRes.body.data as Array<{ orderId: string; unreadByAdminCount: number }>).find(
+      (t) => t.orderId === orderA.id,
+    )
+    expect(foundThread).toBeDefined()
+    expect(foundThread!.unreadByAdminCount).toBe(1)
+
+    // Admin replies -> auto-marks customer messages read, pushes minimal non-PII payload, auto-deletes 410 Gone sub
+    memoryPush.deliveries.length = 0
+    const secretAdminReply = 'Silakan cek Google Drive https://drive.google.com/file/d/Rahasia123/view'
+    const adminReplyRes = await request(app)
+      .post(`/api/admin/conversations/${orderA.conversationId}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', adminCookie)
+      .send({ content: secretAdminReply })
+    expect(adminReplyRes.status).toBe(201)
+    expect(adminReplyRes.body.data.message.senderRole).toBe('ADMIN')
+    expect(adminReplyRes.body.data.message.readByCustomer).toBe(false)
+
+    // Customer push received ONLY on active endpoint and contains ZERO raw message text
+    expect(memoryPush.deliveries).toHaveLength(1)
+    expect(memoryPush.deliveries[0]!.target.endpoint).toBe(custActiveEndpoint)
+    expect(JSON.stringify(memoryPush.deliveries[0]!.payload)).not.toContain('Rahasia123')
+    expect(memoryPush.deliveries[0]!.payload.unreadCount).toBe(1)
+
+    // 410 Gone subscription must be auto-deleted from PostgreSQL!
+    const remainingSubs = await prisma.pushSubscription.findMany({
+      where: { userId: customerAId },
+    })
+    expect(remainingSubs).toHaveLength(1)
+    expect(remainingSubs[0]!.endpoint).toBe(custActiveEndpoint)
+
+    // Customer A fetches conversation and marks Admin reply as read
+    const convGetRes = await request(app)
+      .get(`/api/orders/${orderA.id}/conversation`)
+      .set('Cookie', customerACookie)
+    expect(convGetRes.status).toBe(200)
+    expect(convGetRes.body.data.unreadByCustomerCount).toBe(1)
+
+    const custMarkReadRes = await request(app)
+      .patch(`/api/orders/${orderA.id}/messages/read`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({})
+    expect(custMarkReadRes.status).toBe(200)
+    expect(custMarkReadRes.body.data.markedCount).toBe(1)
+
+    // Cancel order -> subsequent chat messages from Customer or Admin rejected with 409 CHAT_LOCKED
+    const cancelRes = await request(app)
+      .post(`/api/orders/${orderA.id}/cancellation`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({ reason: 'Uji kunci percakapan saat dibatalkan' })
+    expect(cancelRes.status).toBe(200)
+
+    const lockedCustMsg = await request(app)
+      .post(`/api/orders/${orderA.id}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({ content: 'Coba kirim setelah batal' })
+    expect(lockedCustMsg.status).toBe(409)
+    expect(lockedCustMsg.body.code).toBe('CHAT_LOCKED')
+
+    const lockedAdminMsg = await request(app)
+      .post(`/api/admin/conversations/${orderA.conversationId}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', adminCookie)
+      .send({ content: 'Admin coba kirim setelah batal' })
+    expect(lockedAdminMsg.status).toBe(409)
+    expect(lockedAdminMsg.body.code).toBe('CHAT_LOCKED')
+
+    // Closed Conversation on an otherwise active order must also reject Customer & Admin atomically (M3-S7A-R2)
+    const activeOrderClosedThread = await createOrderForCustomerA()
+    await prisma.conversation.update({
+      where: { id: activeOrderClosedThread.conversationId },
+      data: { status: 'CLOSED' },
+    })
+    const beforeClosedCount = await prisma.message.count({
+      where: { conversationId: activeOrderClosedThread.conversationId },
+    })
+    const closedThreadCust = await request(app)
+      .post(`/api/orders/${activeOrderClosedThread.id}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({ content: 'Coba kirim ke thread CLOSED' })
+    expect(closedThreadCust.status).toBe(409)
+    expect(closedThreadCust.body.code).toBe('CHAT_LOCKED')
+
+    const closedThreadAdmin = await request(app)
+      .post(`/api/admin/conversations/${activeOrderClosedThread.conversationId}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', adminCookie)
+      .send({ content: 'Admin coba kirim ke thread CLOSED' })
+    expect(closedThreadAdmin.status).toBe(409)
+    expect(closedThreadAdmin.body.code).toBe('CHAT_LOCKED')
+
+    const afterClosedCount = await prisma.message.count({
+      where: { conversationId: activeOrderClosedThread.conversationId },
+    })
+    expect(afterClosedCount).toBe(beforeClosedCount)
+  })
+
+  it('enforces SSE /api/events auth (401) and strict per-user/role channel isolation', async () => {
+    // Unauthenticated SSE must return 401
+    const unauthSse = await request(app).get('/api/events')
+    expect(unauthSse.status).toBe(401)
+
+    const orderA = await createOrderForCustomerA()
+
+    // Spin up ephemeral HTTP server on loopback port 0 for real streaming SSE test
+    const server = http.createServer(app)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address() as AddressInfo
+    const baseUrl = `http://127.0.0.1:${address.port}`
+
+    const streamA = await openSseStream(baseUrl, customerACookie)
+    const streamB = await openSseStream(baseUrl, customerBCookie)
+    const streamAdmin = await openSseStream(baseUrl, adminCookie)
+
+    try {
+      // Admin sends reply on Order A -> ONLY Customer A and Admin receive it; Customer B receives NOTHING
+      const waitCustA = streamA.waitForEvent('chat.message')
+      const waitAdmin = streamAdmin.waitForEvent('chat.message')
+
+      const replyRes = await request(app)
+        .post(`/api/admin/conversations/${orderA.conversationId}/messages`)
+        .set('Origin', TEST_ORIGIN)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .set('Cookie', adminCookie)
+        .send({ content: 'Halo Pelanggan A, pesan SSE terisolasi.' })
+      expect(replyRes.status).toBe(201)
+
+      const [evA, evAdmin] = await Promise.all([waitCustA, waitAdmin])
+      expect((evA.data as { orderId: string }).orderId).toBe(orderA.id)
+      expect((evAdmin.data as { orderId: string }).orderId).toBe(orderA.id)
+
+      // Public inquiry -> ONLY Admin receives inquiry.created; neither Customer A nor Customer B receives it
+      const waitAdminInquiry = streamAdmin.waitForEvent('inquiry.created')
+      const inqRes = await request(app)
+        .post('/api/inquiries')
+        .set('Origin', TEST_ORIGIN)
+        .send({
+          contact: '0812-stage7a-sse@test.id',
+          packageContext: 'All In 1 Feed/Reels',
+          message: 'Apakah bisa jadwalkan tayang Jumat malam?',
+        })
+      expect(inqRes.status).toBe(201)
+      await waitAdminInquiry
+
+      // Small grace pause to confirm leaked events never arrive on Customer B
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      const nonConnectedB = streamB.events.filter((e) => e.event !== 'connected')
+      expect(nonConnectedB).toHaveLength(0)
+
+      const inquiryEventsOnA = streamA.events.filter((e) => e.event === 'inquiry.created')
+      expect(inquiryEventsOnA).toHaveLength(0)
+    } finally {
+      streamA.close()
+      streamB.close()
+      streamAdmin.close()
+      eventHub.closeAll()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+
+    expect(eventHub.getActiveConnectionCount()).toBe(0)
+  })
+
+  it('handles Tanya Admin honeypot, rate-limit 429, RBAC, Push SSRF allowlist & DB starter prompts', async () => {
+    // 1. Honeypot filled -> silent 201, ZERO DB row created
+    const botRes = await request(app)
+      .post('/api/inquiries')
+      .set('Origin', TEST_ORIGIN)
+      .send({
+        contact: 'bot-stage7a@spam.test',
+        message: 'Beli backlink murah sekarang juga!',
+        website: 'https://spam-bot.example',
+      })
+    expect(botRes.status).toBe(201)
+    const botRows = await prisma.preTransactionInquiry.findMany({
+      where: { contact: 'bot-stage7a@spam.test' },
+    })
+    expect(botRows).toHaveLength(0)
+
+    // 2. Valid public inquiry -> persisted + Admin resolves it
+    const validInq = await request(app)
+      .post('/api/inquiries')
+      .set('Origin', TEST_ORIGIN)
+      .send({
+        contact: '081299990000-stage7a',
+        packageContext: 'Paket Visit + Talent',
+        message: 'Apakah jadwal Visit akhir pekan tersedia di Samarinda?',
+        website: '',
+      })
+    expect(validInq.status).toBe(201)
+    const inquiryId = validInq.body.data.id as string
+
+    // Customer cannot view or resolve Admin inquiries -> 403
+    const custListInq = await request(app)
+      .get('/api/admin/inquiries')
+      .set('Cookie', customerACookie)
+    expect(custListInq.status).toBe(403)
+
+    const adminListInq = await request(app)
+      .get('/api/admin/inquiries')
+      .set('Cookie', adminCookie)
+    expect(adminListInq.status).toBe(200)
+    expect(
+      (adminListInq.body.data as Array<{ id: string }>).some((item) => item.id === inquiryId),
+    ).toBe(true)
+
+    const resolveRes = await request(app)
+      .patch(`/api/admin/inquiries/${inquiryId}`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', adminCookie)
+      .send({ adminReply: 'Tersedia Kak, tim Visit siap Sabtu pagi WITA.' })
+    expect(resolveRes.status).toBe(200)
+    expect(resolveRes.body.data.status).toBe('RESOLVED')
+    expect(resolveRes.body.data.adminReply).toBe('Tersedia Kak, tim Visit siap Sabtu pagi WITA.')
+
+    // 3. Dedicated rate-limit check on /api/inquiries (5/hr default; verified here with limit=2)
+    const strictApp = createApp(env, {
+      prisma,
+      eventHub: new EventHub(),
+      webPushAdapter: memoryPush,
+      rateLimitOverrides: { inquirySubmitLimit: 2, generalLimit: 100 },
+    })
+    for (let i = 0; i < 2; i += 1) {
+      const ok = await request(strictApp)
+        .post('/api/inquiries')
+        .set('Origin', TEST_ORIGIN)
+        .send({
+          contact: `0812stage7a-rl-${i}`,
+          message: 'Pertanyaan uji batas laju pengiriman.',
+        })
+      expect(ok.status).toBe(201)
+    }
+    const blocked = await request(strictApp)
+      .post('/api/inquiries')
+      .set('Origin', TEST_ORIGIN)
+      .send({
+        contact: '0812stage7a-rl-blocked',
+        message: 'Pertanyaan ketiga yang wajib terkena rate limit.',
+      })
+    expect(blocked.status).toBe(429)
+    expect(blocked.body.code).toBe('RATE_LIMIT_EXCEEDED')
+
+    // 4. Web Push SSRF allowlist & cross-user delete protection
+    expect(isAllowedPushEndpointUrl('https://fcm.googleapis.com/fcm/send/abc')).toBe(true)
+    expect(isAllowedPushEndpointUrl('https://wns2-sg2p.notify.windows.com/w/?token=xyz')).toBe(true)
+    expect(isAllowedPushEndpointUrl('http://fcm.googleapis.com/fcm/send/abc')).toBe(false)
+    expect(isAllowedPushEndpointUrl('https://169.254.169.254/latest/meta-data')).toBe(false)
+    expect(isAllowedPushEndpointUrl('https://evil.example.com/push')).toBe(false)
+
+    const unauthKey = await request(app).get('/api/push/public-key')
+    expect(unauthKey.status).toBe(401)
+
+    const authKey = await request(app)
+      .get('/api/push/public-key')
+      .set('Cookie', customerACookie)
+    expect(authKey.status).toBe(200)
+    expect(authKey.body.data.enabled).toBe(true)
+    expect(typeof authKey.body.data.publicKey).toBe('string')
+
+    const ssrfPush = await request(app)
+      .post('/api/push/subscriptions')
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({
+        endpoint: 'https://169.254.169.254/latest/meta-data/iam',
+        keys: { p256dh: 'BTestKeyValidLength0123456789', auth: 'AuthKey12345' },
+      })
+    expect(ssrfPush.status).toBe(400)
+
+    const validEndpoint = 'https://fcm.googleapis.com/fcm/send/stage7a-owner-check'
+    await request(app)
+      .post('/api/push/subscriptions')
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({
+        endpoint: validEndpoint,
+        keys: { p256dh: 'BTestKeyValidLength0123456789', auth: 'AuthKey12345' },
+      })
+      .expect(201)
+
+    // Customer B cannot delete Customer A's push subscription
+    const crossDelete = await request(app)
+      .delete('/api/push/subscriptions')
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerBCookie)
+      .send({ endpoint: validEndpoint })
+    expect(crossDelete.status).toBe(200)
+    expect(crossDelete.body.data.deleted).toBe(false)
+
+    // Customer A deletes own push subscription
+    const ownerDelete = await request(app)
+      .delete('/api/push/subscriptions')
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({ endpoint: validEndpoint })
+    expect(ownerDelete.status).toBe(200)
+    expect(ownerDelete.body.data.deleted).toBe(true)
+
+    // 5. Public DB FAQ Starter Prompts endpoint
+    const faqRes = await request(app).get('/api/chatbot/starter-prompts')
+    expect(faqRes.status).toBe(200)
+    expect(faqRes.headers['cache-control']).toContain('max-age=300')
+    expect(faqRes.body.data.starterPrompts.length).toBeGreaterThanOrEqual(4)
+    expect(faqRes.body.data.faqs.length).toBeGreaterThanOrEqual(9)
+    expect(
+      (faqRes.body.data.faqs as Array<{ id: string }>).some((f) => f.id === 'faq-dp-invoice'),
+    ).toBe(true)
+  })
+})

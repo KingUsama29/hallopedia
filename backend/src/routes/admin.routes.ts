@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from 'express'
 import type { createAuthController } from '../controllers/auth.controller.js'
 import type { createCatalogController } from '../controllers/catalog.controller.js'
+import type { createCommunicationController } from '../controllers/communication.controller.js'
 import type { createOrderController } from '../controllers/order.controller.js'
 import type { createPaymentController } from '../controllers/payment.controller.js'
 import type { createPostTransactionController } from '../controllers/post-transaction.controller.js'
@@ -16,7 +17,13 @@ import {
   UpsertPackageSchema,
   UuidParamSchema,
 } from '../validators/catalog.validator.js'
-import { AdminListOrdersQuerySchema } from '../validators/order.validator.js'
+import {
+  AdminConversationsQuerySchema,
+  AdminInquiriesQuerySchema,
+  ResolveInquirySchema,
+  SendChatMessageSchema,
+} from '../validators/communication.validator.js'
+import { AdminListOrdersQuerySchema, EmptyBodySchema } from '../validators/order.validator.js'
 import { AdminInvoiceActionSchema } from '../validators/payment.validator.js'
 import {
   AdminAnalyticsQuerySchema,
@@ -32,6 +39,7 @@ export interface AdminRouterDeps {
   orderController: ReturnType<typeof createOrderController>
   paymentController: ReturnType<typeof createPaymentController>
   postTransactionController: ReturnType<typeof createPostTransactionController>
+  communicationController: ReturnType<typeof createCommunicationController>
   requireAuth: RequestHandler
   rateLimiters: AppRateLimiters
 }
@@ -42,6 +50,7 @@ export function createAdminRouter({
   orderController,
   paymentController,
   postTransactionController,
+  communicationController,
   requireAuth,
   rateLimiters,
 }: AdminRouterDeps): Router {
@@ -149,6 +158,34 @@ export function createAdminRouter({
     '/analytics',
     validate({ query: AdminAnalyticsQuerySchema }),
     postTransactionController.getAdminAnalytics,
+  )
+
+  // Admin Live Chat Conversations & Pre-Transaction Inquiries (Stage 7A)
+  protectedAdminRouter.get(
+    '/conversations',
+    validate({ query: AdminConversationsQuerySchema }),
+    communicationController.listAdminConversations,
+  )
+  protectedAdminRouter.post(
+    '/conversations/:id/messages',
+    rateLimiters.chatMessage,
+    validate({ params: UuidParamSchema, body: SendChatMessageSchema }),
+    communicationController.sendAdminMessage,
+  )
+  protectedAdminRouter.patch(
+    '/conversations/:id/read',
+    validate({ params: UuidParamSchema, body: EmptyBodySchema }),
+    communicationController.markAdminConversationRead,
+  )
+  protectedAdminRouter.get(
+    '/inquiries',
+    validate({ query: AdminInquiriesQuerySchema }),
+    communicationController.listAdminInquiries,
+  )
+  protectedAdminRouter.patch(
+    '/inquiries/:id',
+    validate({ params: UuidParamSchema, body: ResolveInquirySchema }),
+    communicationController.resolveAdminInquiry,
   )
 
   router.use(protectedAdminRouter)

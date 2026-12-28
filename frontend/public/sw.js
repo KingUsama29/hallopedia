@@ -1,4 +1,4 @@
-/* Hallopedia Push-Ready PWA Service Worker Shell (Stage 2C) */
+/* Hallopedia Push-Ready PWA Service Worker Shell (Stage 7A) */
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting())
@@ -8,7 +8,19 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim())
 })
 
-function resolveSafeOrderPath(rawOrderId) {
+function resolveSafeTargetPath(payload) {
+  const rawTarget = typeof payload?.targetPath === 'string' ? payload.targetPath.trim() : ''
+  if (
+    rawTarget.startsWith('/dashboard/orders') ||
+    rawTarget.startsWith('/admin/conversations') ||
+    rawTarget.startsWith('/admin/orders')
+  ) {
+    if (!rawTarget.includes('://') && !rawTarget.startsWith('//')) {
+      return rawTarget
+    }
+  }
+
+  const rawOrderId = payload?.orderId
   if (typeof rawOrderId === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(rawOrderId)) {
     return `/dashboard/orders/${rawOrderId}`
   }
@@ -24,7 +36,7 @@ function showHallopediaNotification(payload) {
     typeof payload?.body === 'string' && payload.body.trim()
       ? payload.body.trim().slice(0, 220)
       : 'Ada pesan atau pembaruan baru dari Admin Operasional Hallopedia.'
-  const targetPath = resolveSafeOrderPath(payload?.orderId)
+  const targetPath = resolveSafeTargetPath(payload)
   const tag =
     typeof payload?.tag === 'string' && payload.tag.trim()
       ? payload.tag.trim().slice(0, 64)
@@ -74,10 +86,14 @@ self.addEventListener('message', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   const rawUrl = event.notification?.data?.url
-  const targetUrl =
-    typeof rawUrl === 'string' && rawUrl.startsWith('/dashboard/orders')
-      ? rawUrl
-      : '/dashboard/orders'
+  const isAllowedUrl =
+    typeof rawUrl === 'string' &&
+    !rawUrl.includes('://') &&
+    !rawUrl.startsWith('//') &&
+    (rawUrl.startsWith('/dashboard/orders') ||
+      rawUrl.startsWith('/admin/conversations') ||
+      rawUrl.startsWith('/admin/orders'))
+  const targetUrl = isAllowedUrl ? rawUrl : '/dashboard/orders'
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
@@ -93,4 +109,3 @@ self.addEventListener('notificationclick', (event) => {
     }),
   )
 })
-

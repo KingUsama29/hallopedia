@@ -114,7 +114,7 @@ const selectedOrderWaUrl = computed(() =>
 function selectThread(orderId: string, unreadCount: number) {
   selectedOrderId.value = orderId
   if (unreadCount > 0) {
-    markOrderCustomerMessagesRead(orderId)
+    void markOrderCustomerMessagesRead(orderId)
   }
 }
 </script>
@@ -176,7 +176,7 @@ function selectThread(orderId: string, unreadCount: number) {
       <section v-if="conversationThreads.length === 0" class="admin-card rounded-2xl p-8 text-center">
         <h2 class="m-0 text-[18px] font-extrabold text-[var(--adm-text)]">Belum Ada Utas Percakapan Pesanan</h2>
         <p class="mt-2 mb-0 text-[13px] text-[var(--adm-text-muted)]">
-          Utas chat otomatis terbentuk ketika pelanggan membuat pesanan baru. Muat contoh pesanan dari halaman Ringkasan untuk mencoba fitur Inbox.
+          Utas chat otomatis terbentuk ketika pelanggan membuat pesanan baru melalui halaman Katalog &amp; Checkout.
         </p>
         <div class="mt-4">
           <NuxtLink

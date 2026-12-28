@@ -5,6 +5,8 @@ import {
   type CustomerProfile,
 } from '~/data/orders'
 import { ApiClientError, hasSessionHintCookie, useApiClient } from './useApiClient'
+import { disconnectRealtimeEvents } from './useRealtimeEvents'
+import { useWebPush } from './useWebPush'
 
 interface ServerAuthProfile {
   id: string
@@ -35,6 +37,7 @@ function toCustomerProfile(dto: ServerAuthProfile): CustomerProfile {
 
 export function useCustomerAuth() {
   const { apiFetch } = useApiClient()
+  const { unsubscribeWebPush } = useWebPush()
   const currentCustomer = useState<CustomerProfile | null>('hallopedia:auth:customer', () => null)
   const isAuthHydrated = useState<boolean>('hallopedia:auth:hydrated', () => false)
   const currentAdmin = useState<unknown>('hallopedia:admin:session', () => null)
@@ -162,6 +165,8 @@ export function useCustomerAuth() {
   }
 
   async function logoutCustomer(options?: { allDevices?: boolean }): Promise<void> {
+    disconnectRealtimeEvents()
+    await unsubscribeWebPush()
     try {
       await apiFetch<{ loggedOut: boolean }>('/auth/logout', {
         method: 'POST',

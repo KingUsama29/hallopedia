@@ -1,6 +1,8 @@
 import { computed } from 'vue'
 import { isValidEmail } from '~/data/orders'
 import { ApiClientError, hasSessionHintCookie, useApiClient } from './useApiClient'
+import { disconnectRealtimeEvents } from './useRealtimeEvents'
+import { useWebPush } from './useWebPush'
 
 interface ServerAuthProfile {
   id: string
@@ -40,6 +42,7 @@ function toAdminProfile(dto: ServerAuthProfile): AdminProfile {
 
 export function useAdminAuth() {
   const { apiFetch } = useApiClient()
+  const { unsubscribeWebPush } = useWebPush()
   const currentAdmin = useState<AdminProfile | null>('hallopedia:admin:session', () => null)
   const isAdminAuthHydrated = useState<boolean>('hallopedia:admin:hydrated', () => false)
   const currentCustomer = useState<unknown>('hallopedia:auth:customer', () => null)
@@ -123,6 +126,8 @@ export function useAdminAuth() {
   }
 
   async function logoutAdmin(options?: { allDevices?: boolean }): Promise<void> {
+    disconnectRealtimeEvents()
+    await unsubscribeWebPush()
     try {
       await apiFetch<{ loggedOut: boolean }>('/auth/logout', {
         method: 'POST',

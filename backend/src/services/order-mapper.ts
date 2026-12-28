@@ -230,6 +230,7 @@ export type OrderBriefDto =
 
 export interface OrderRecordDto {
   id: string
+  conversationId: string | null
   orderCode: string
   customerId: string
   customerName: string
@@ -464,6 +465,7 @@ export function mapOrderRowToDto(row: MappableOrderRow): OrderRecordDto {
 
   return {
     id: row.id,
+    conversationId: row.conversation?.id ?? null,
     orderCode: row.orderCode,
     customerId: row.customerId,
     customerName: row.customer.fullName,

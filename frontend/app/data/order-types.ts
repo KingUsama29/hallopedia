@@ -172,6 +172,7 @@ export type OrderSchedulePreference =
 
 export interface OrderRecord {
   id: string
+  conversationId?: string | null
   orderCode: string
   customerId: string
   customerName: string
