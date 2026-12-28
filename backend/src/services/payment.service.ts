@@ -617,17 +617,6 @@ export class PaymentService {
         )
       }
 
-      // Idempotency: replay against already-terminal payment is a safe 200 no-op
-      if (TERMINAL_PAYMENT_STATUSES.has(payment.status)) {
-        return {
-          midtransOrderId: payment.midtransOrderId,
-          paymentStatus: payment.status,
-          orderStatus: payment.order.status,
-          idempotent: true,
-          reconciliationFlag: payment.reconciliationFlag,
-        }
-      }
-
       const txStatus = verified.transactionStatus.toLowerCase()
       const fraudStatus = (verified.fraudStatus ?? '').toLowerCase()
       const detectedChannel = mapMidtransPaymentTypeToChannel(
@@ -638,6 +627,24 @@ export class PaymentService {
 
       const isSettled =
         txStatus === 'settlement' || (txStatus === 'capture' && fraudStatus === 'accept')
+
+      // Idempotency:
+      // - Already SETTLED payment is always a 200 no-op (prevents double credit or duplicate logs).
+      // - Non-settlement replay on an already-terminal payment (EXPIRED/CANCELLED/FAILED) is also a 200 no-op.
+      // - HOWEVER, if Midtrans confirms settlement on a locally EXPIRED/CANCELLED/FAILED attempt (e.g., after
+      //   expiry-sweeper ran), NEVER swallow it silently — route it into Guardrail #5 to flag reconciliation!
+      if (
+        payment.status === 'SETTLED' ||
+        (TERMINAL_PAYMENT_STATUSES.has(payment.status) && !isSettled)
+      ) {
+        return {
+          midtransOrderId: payment.midtransOrderId,
+          paymentStatus: payment.status,
+          orderStatus: payment.order.status,
+          idempotent: true,
+          reconciliationFlag: payment.reconciliationFlag,
+        }
+      }
 
       if (!isSettled) {
         let nextPayStatus: PaymentStatus | null = null
@@ -683,16 +690,21 @@ export class PaymentService {
         }
       }
 
-      // Settled path: optimistic lock on Payment(PENDING -> SETTLED)
+      // Settled path: optimistic lock on Payment(current non-SETTLED status -> SETTLED)
       const now = new Date()
+      const order = payment.order
+      const isLateOrClosedAttempt =
+        payment.status !== 'PENDING' || order.status === 'EXPIRED' || order.status === 'CANCELLED'
+
       const updatedPay = await tx.payment.updateMany({
-        where: { id: payment.id, status: 'PENDING' },
+        where: { id: payment.id, status: payment.status },
         data: {
           status: 'SETTLED',
           channel: detectedChannel,
           ...(verified.transactionId ? { midtransTransactionId: verified.transactionId } : {}),
           rawWebhookPayload: rawPayload,
           paidAt: now,
+          ...(isLateOrClosedAttempt ? { reconciliationFlag: true } : {}),
         },
       })
 
@@ -700,20 +712,14 @@ export class PaymentService {
         return {
           midtransOrderId: payment.midtransOrderId,
           paymentStatus: 'SETTLED',
-          orderStatus: payment.order.status,
+          orderStatus: order.status,
           idempotent: true,
-          reconciliationFlag: payment.reconciliationFlag,
+          reconciliationFlag: payment.reconciliationFlag || isLateOrClosedAttempt,
         }
       }
 
-      const order = payment.order
-
-      // Guardrail #5: Late settlement on EXPIRED or CANCELLED order -> flag reconciliation for Admin, never silently revive
-      if (order.status === 'EXPIRED' || order.status === 'CANCELLED') {
-        await tx.payment.update({
-          where: { id: payment.id },
-          data: { reconciliationFlag: true },
-        })
+      // Guardrail #5: Late settlement on EXPIRED/CANCELLED order or locally closed attempt -> flag reconciliation for Admin, never silently revive
+      if (isLateOrClosedAttempt) {
         const reconNote = `REKONSILIASI ADMIN: Pembayaran Midtrans (${payment.midtransOrderId}) sebesar ${formatIdrText(toIdr(payment.amount))} diterima terlambat saat pesanan berstatus ${order.status}. Status pesanan tidak diubah otomatis; harap verifikasi refund atau penerbitan ulang manual.`
         await tx.orderStatusLog.create({
           data: {

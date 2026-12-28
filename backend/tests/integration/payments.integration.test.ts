@@ -603,6 +603,10 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
       data: { paymentExpiresAt: new Date(Date.now() - 20 * 60_000) },
     })
     await prisma.order.update({
+      where: { id: lateOrder.id },
+      data: { paymentExpiresAt: new Date(Date.now() - 20 * 60_000) },
+    })
+    await prisma.order.update({
       where: { id: graceOrder.id },
       data: { paymentExpiresAt: new Date(Date.now() - 3 * 60_000) }, // inside 10m grace
     })
@@ -619,12 +623,17 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
     const sweep = await runExpirySweepOnce(prisma, { expiryHours: 12, graceMinutes: 10 })
     expect(sweep.acquired).toBe(true)
     expect(sweep.expiredOrderIds).toContain(overdueOrder.id)
+    expect(sweep.expiredOrderIds).toContain(lateOrder.id)
     expect(sweep.expiredOrderIds).not.toContain(graceOrder.id)
     expect(sweep.expiredOrderIds).not.toContain(invoiceOrder.id)
     expect(sweep.expiredOrderIds).not.toContain(dpPaidOrder.id)
 
-    // Now expire lateOrder while keeping its Payment PENDING (simulating race where Midtrans settled late)
-    await prisma.order.update({ where: { id: lateOrder.id }, data: { status: 'EXPIRED' } })
+    // Verify sweeper marked BOTH lateOrder AND its Payment as EXPIRED before the late Midtrans settlement arrives
+    const sweptLatePayment = await prisma.payment.findUniqueOrThrow({
+      where: { midtransOrderId: lateMidtransId },
+    })
+    expect(sweptLatePayment.status).toBe('EXPIRED')
+
     fakeMidtrans.statusOverrides.set(lateMidtransId, {
       orderId: lateMidtransId,
       transactionId: 'tx-late-01',
@@ -648,11 +657,32 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
     expect(lateHook.body.data).toMatchObject({
       paymentStatus: 'SETTLED',
       orderStatus: 'EXPIRED',
+      idempotent: false,
+      reconciliationFlag: true,
+    })
+
+    // Replaying the exact late settlement webhook must be an idempotent no-op with zero duplicate Admin alerts
+    const lateHookReplay = await request(app).post('/api/payments/midtrans/notifications').send({
+      order_id: lateMidtransId,
+      status_code: '200',
+      gross_amount: '500000.00',
+      transaction_status: 'settlement',
+      signature_key: signMidtrans(lateMidtransId, '200', '500000.00'),
+    })
+    expect(lateHookReplay.status).toBe(200)
+    expect(lateHookReplay.body.data).toMatchObject({
+      paymentStatus: 'SETTLED',
+      orderStatus: 'EXPIRED',
+      idempotent: true,
       reconciliationFlag: true,
     })
 
     const lateOrderAfter = await prisma.order.findUniqueOrThrow({ where: { id: lateOrder.id } })
     expect(lateOrderAfter.status).toBe('EXPIRED')
+    const reconLogs = await prisma.orderStatusLog.findMany({
+      where: { orderId: lateOrder.id, note: { contains: 'REKONSILIASI ADMIN' } },
+    })
+    expect(reconLogs).toHaveLength(1)
   })
 
   it('enforces ADMIN RBAC and handles Invoice APPROVE, non-regression SETTLE, and REJECT workflows', async () => {
