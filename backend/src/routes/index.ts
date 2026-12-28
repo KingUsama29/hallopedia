@@ -3,6 +3,7 @@ import type { createAuthController } from '../controllers/auth.controller.js'
 import type { createCatalogController } from '../controllers/catalog.controller.js'
 import type { createOrderController } from '../controllers/order.controller.js'
 import type { createPaymentController } from '../controllers/payment.controller.js'
+import type { createPostTransactionController } from '../controllers/post-transaction.controller.js'
 import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { createAdminRouter } from './admin.routes.js'
 import { createAuthRouter } from './auth.routes.js'
@@ -16,6 +17,7 @@ export interface ApiRouterDeps {
   catalogController: ReturnType<typeof createCatalogController>
   orderController: ReturnType<typeof createOrderController>
   paymentController: ReturnType<typeof createPaymentController>
+  postTransactionController: ReturnType<typeof createPostTransactionController>
   requireAuth: RequestHandler
   rateLimiters: AppRateLimiters
 }
@@ -25,6 +27,7 @@ export function createApiRouter({
   catalogController,
   orderController,
   paymentController,
+  postTransactionController,
   requireAuth,
   rateLimiters,
 }: ApiRouterDeps): Router {
@@ -35,7 +38,13 @@ export function createApiRouter({
   router.use('/catalog', createCatalogRouter({ controller: catalogController }))
   router.use(
     '/orders',
-    createOrderRouter({ controller: orderController, paymentController, requireAuth, rateLimiters }),
+    createOrderRouter({
+      controller: orderController,
+      paymentController,
+      postTransactionController,
+      requireAuth,
+      rateLimiters,
+    }),
   )
   router.use('/payments', createPaymentRouter({ controller: paymentController, rateLimiters }))
   router.use(
@@ -45,6 +54,7 @@ export function createApiRouter({
       catalogController,
       orderController,
       paymentController,
+      postTransactionController,
       requireAuth,
       rateLimiters,
     }),

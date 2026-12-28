@@ -2,6 +2,7 @@ import { AppError, asyncHandler, sendSuccess } from '../domain/errors.js'
 import type { OrderService } from '../services/order.service.js'
 import type { UuidParamInput } from '../validators/catalog.validator.js'
 import type {
+  AdminListOrdersQueryInput,
   CancelOrderInput,
   CreateOrderInput,
   ListOrdersQueryInput,
@@ -68,7 +69,7 @@ export function createOrderController(orderService: OrderService) {
     }),
 
     listAdminOrders: asyncHandler(async (req, res) => {
-      const query = req.query as unknown as ListOrdersQueryInput
+      const query = req.query as unknown as AdminListOrdersQueryInput
       const result = await orderService.listAdminOrders(query)
       sendSuccess(res, 200, 'Daftar pesanan operasional Admin berhasil dimuat.', result.orders, result.meta)
     }),

@@ -1,8 +1,10 @@
 import { Router, type RequestHandler } from 'express'
 import type { createOrderController } from '../controllers/order.controller.js'
 import type { createPaymentController } from '../controllers/payment.controller.js'
+import type { createPostTransactionController } from '../controllers/post-transaction.controller.js'
 import { noStoreResponse, requireRole } from '../middlewares/auth.middleware.js'
 import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
+import { optionalMaterialUpload } from '../middlewares/upload.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
 import { UuidParamSchema } from '../validators/catalog.validator.js'
 import {
@@ -16,10 +18,16 @@ import {
   CreateOrderPaymentSchema,
   OrderPaymentParamSchema,
 } from '../validators/payment.validator.js'
+import {
+  MaterialUrlQuerySchema,
+  OrderMaterialParamSchema,
+  SubmitOrderBriefSchema,
+} from '../validators/post-transaction.validator.js'
 
 export interface OrderRouterDeps {
   controller: ReturnType<typeof createOrderController>
   paymentController: ReturnType<typeof createPaymentController>
+  postTransactionController: ReturnType<typeof createPostTransactionController>
   requireAuth: RequestHandler
   rateLimiters: AppRateLimiters
 }
@@ -27,6 +35,7 @@ export interface OrderRouterDeps {
 export function createOrderRouter({
   controller,
   paymentController,
+  postTransactionController,
   requireAuth,
   rateLimiters,
 }: OrderRouterDeps): Router {
@@ -39,6 +48,14 @@ export function createOrderRouter({
     rateLimiters.orderQuote,
     validate({ body: OrderQuoteSchema }),
     controller.quoteOrder,
+  )
+
+  // Shared authenticated material download/presigned URL route (CUSTOMER owner OR ADMIN)
+  router.get(
+    '/:id/materials/:materialId/url',
+    requireAuth,
+    validate({ params: OrderMaterialParamSchema, query: MaterialUrlQuerySchema }),
+    postTransactionController.getMaterialUrl,
   )
 
   // Authenticated CUSTOMER routes
@@ -88,6 +105,26 @@ export function createOrderRouter({
     rateLimiters.paymentInit,
     validate({ params: OrderPaymentParamSchema, body: EmptyBodySchema }),
     paymentController.reconcileCustomerPayment,
+  )
+
+  customerRouter.put(
+    '/:id/brief',
+    validate({ params: UuidParamSchema, body: SubmitOrderBriefSchema }),
+    postTransactionController.submitCustomerBrief,
+  )
+
+  customerRouter.post(
+    '/:id/materials',
+    rateLimiters.materialUpload,
+    validate({ params: UuidParamSchema }),
+    optionalMaterialUpload,
+    postTransactionController.createCustomerMaterial,
+  )
+
+  customerRouter.delete(
+    '/:id/materials/:materialId',
+    validate({ params: OrderMaterialParamSchema }),
+    postTransactionController.deleteCustomerMaterial,
   )
 
   router.use(customerRouter)

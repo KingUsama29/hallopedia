@@ -4,6 +4,7 @@ import type { AppEnv } from '../config/env.js'
 import { AppError } from '../domain/errors.js'
 import { transitionOrder } from '../domain/order-state-machine.js'
 import type {
+  AdminListOrdersQueryInput,
   CancelOrderInput,
   CreateOrderInput,
   ListOrdersQueryInput,
@@ -236,12 +237,24 @@ export class OrderService {
     }
   }
 
-  async listAdminOrders(query: ListOrdersQueryInput): Promise<{
+  async listAdminOrders(query: AdminListOrdersQueryInput): Promise<{
     orders: OrderRecordDto[]
     meta: { page: number; limit: number; total: number }
   }> {
+    const search = query.q?.trim()
     const where: Prisma.OrderWhereInput = {
       ...(query.status ? { status: query.status } : {}),
+      ...(query.scheme ? { paymentScheme: query.scheme } : {}),
+      ...(search
+        ? {
+            OR: [
+              { orderCode: { contains: search, mode: 'insensitive' } },
+              { brandName: { contains: search, mode: 'insensitive' } },
+              { customer: { fullName: { contains: search, mode: 'insensitive' } } },
+              { customer: { email: { contains: search, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
     }
 
     const [rows, total] = await Promise.all([
