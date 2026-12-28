@@ -20,6 +20,10 @@ export interface RateLimitOverrides {
   paymentInitLimit?: number
   materialUploadLimit?: number
   webhookLimit?: number
+  inquirySubmitLimit?: number
+  chatMessageLimit?: number
+  pushSubscriptionLimit?: number
+  chatbotReadLimit?: number
 }
 
 export function createRateLimiter(profile: RateLimitProfile): RateLimitRequestHandler {
@@ -100,6 +104,28 @@ export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
       windowMs: 60_000,
       limit: overrides?.webhookLimit ?? 60,
       message: 'Batas permintaan webhook terlampaui.',
+    }),
+    inquirySubmit: createRateLimiter({
+      windowMs: 60 * 60_000,
+      limit: overrides?.inquirySubmitLimit ?? 5,
+      message: 'Batas pengiriman pertanyaan pra-transaksi (5 pesan/jam) terlampaui. Coba lagi nanti.',
+    }),
+    chatMessage: createRateLimiter({
+      windowMs: 60_000,
+      limit: overrides?.chatMessageLimit ?? 60,
+      message: 'Terlalu banyak pesan chat dalam 1 menit. Tunggu sebentar sebelum mengirim lagi.',
+      keyByUser: true,
+    }),
+    pushSubscription: createRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: overrides?.pushSubscriptionLimit ?? 30,
+      message: 'Terlalu banyak permintaan sinkronisasi notifikasi. Coba lagi nanti.',
+      keyByUser: true,
+    }),
+    chatbotRead: createRateLimiter({
+      windowMs: 60_000,
+      limit: overrides?.chatbotReadLimit ?? 60,
+      message: 'Terlalu banyak permintaan daftar FAQ. Coba lagi dalam 1 menit.',
     }),
   }
 }
