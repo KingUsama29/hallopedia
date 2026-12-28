@@ -490,6 +490,38 @@ describe('Stage 7A — Live Chat SSE, Tanya Admin, VAPID Web Push & DB FAQ Start
       .send({ content: 'Admin coba kirim setelah batal' })
     expect(lockedAdminMsg.status).toBe(409)
     expect(lockedAdminMsg.body.code).toBe('CHAT_LOCKED')
+
+    // Closed Conversation on an otherwise active order must also reject Customer & Admin atomically (M3-S7A-R2)
+    const activeOrderClosedThread = await createOrderForCustomerA()
+    await prisma.conversation.update({
+      where: { id: activeOrderClosedThread.conversationId },
+      data: { status: 'CLOSED' },
+    })
+    const beforeClosedCount = await prisma.message.count({
+      where: { conversationId: activeOrderClosedThread.conversationId },
+    })
+    const closedThreadCust = await request(app)
+      .post(`/api/orders/${activeOrderClosedThread.id}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({ content: 'Coba kirim ke thread CLOSED' })
+    expect(closedThreadCust.status).toBe(409)
+    expect(closedThreadCust.body.code).toBe('CHAT_LOCKED')
+
+    const closedThreadAdmin = await request(app)
+      .post(`/api/admin/conversations/${activeOrderClosedThread.conversationId}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', adminCookie)
+      .send({ content: 'Admin coba kirim ke thread CLOSED' })
+    expect(closedThreadAdmin.status).toBe(409)
+    expect(closedThreadAdmin.body.code).toBe('CHAT_LOCKED')
+
+    const afterClosedCount = await prisma.message.count({
+      where: { conversationId: activeOrderClosedThread.conversationId },
+    })
+    expect(afterClosedCount).toBe(beforeClosedCount)
   })
 
   it('enforces SSE /api/events auth (401) and strict per-user/role channel isolation', async () => {

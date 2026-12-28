@@ -34,6 +34,8 @@ let activeEventSource: EventSource | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let reconnectAttempts = 0
 let recoveryInFlight = false
+let connectionEpoch = 0
+let resolvedApiBase = '/api'
 const listeners = new Set<RealtimeEventHandlers>()
 
 function parseJsonSafe<T>(raw: string): T | null {
@@ -52,22 +54,24 @@ function clearReconnectTimer(): void {
 }
 
 export function disconnectRealtimeEvents(): void {
+  connectionEpoch += 1
   clearReconnectTimer()
   reconnectAttempts = 0
+  recoveryInFlight = false
   if (activeEventSource) {
     activeEventSource.close()
     activeEventSource = null
   }
 }
 
-async function tryRefreshSessionCookie(): Promise<'OK' | 'UNAUTHENTICATED' | 'NETWORK_ERROR'> {
+async function tryRefreshSessionCookie(apiBase: string): Promise<'OK' | 'UNAUTHENTICATED' | 'NETWORK_ERROR'> {
   try {
-    const res = await fetch('/api/auth/refresh', {
+    const res = await fetch(`${apiBase}/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
+        'X-Requested-With': 'HallopediaClient',
       },
       body: '{}',
     })
@@ -89,6 +93,8 @@ function scheduleReconnect(): void {
   }
 
   recoveryInFlight = true
+  const epochAtSchedule = connectionEpoch
+  const apiBaseAtSchedule = resolvedApiBase
   const delayMs = Math.min(30_000, BASE_RECONNECT_DELAY_MS * 2 ** reconnectAttempts)
   reconnectAttempts += 1
 
@@ -96,22 +102,32 @@ function scheduleReconnect(): void {
   reconnectTimer = setTimeout(async () => {
     reconnectTimer = null
     try {
-      if (listeners.size === 0 || !hasSessionHintCookie()) return
-      const refreshStatus = await tryRefreshSessionCookie()
+      if (epochAtSchedule !== connectionEpoch || listeners.size === 0 || !hasSessionHintCookie()) {
+        return
+      }
+      const refreshStatus = await tryRefreshSessionCookie(apiBaseAtSchedule)
+      if (epochAtSchedule !== connectionEpoch) {
+        return
+      }
       if (refreshStatus === 'UNAUTHENTICATED') {
         disconnectRealtimeEvents()
         return
       }
-      connectRealtimeEvents()
+      connectRealtimeEvents(apiBaseAtSchedule)
     } finally {
-      recoveryInFlight = false
+      if (epochAtSchedule === connectionEpoch) {
+        recoveryInFlight = false
+      }
     }
   }, delayMs)
 }
 
-export function connectRealtimeEvents(): void {
+export function connectRealtimeEvents(apiBaseOverride?: string): void {
   if (!import.meta.client) return
   if (typeof EventSource === 'undefined') return
+  if (apiBaseOverride) {
+    resolvedApiBase = apiBaseOverride.replace(/\/+$/, '') || '/api'
+  }
   if (!hasSessionHintCookie()) {
     disconnectRealtimeEvents()
     return
@@ -120,7 +136,7 @@ export function connectRealtimeEvents(): void {
     return
   }
 
-  const source = new EventSource('/api/events', { withCredentials: true })
+  const source = new EventSource(`${resolvedApiBase}/events`, { withCredentials: true })
 
   source.addEventListener('connected', () => {
     reconnectAttempts = 0
@@ -171,10 +187,13 @@ export function connectRealtimeEvents(): void {
 }
 
 export function useRealtimeEvents() {
+  const config = useRuntimeConfig()
+  const configuredApiBase = String(config.public.apiBase || '/api').replace(/\/+$/, '') || '/api'
+
   function subscribeRealtimeEvents(handlers: RealtimeEventHandlers): () => void {
     if (!import.meta.client) return () => {}
     listeners.add(handlers)
-    connectRealtimeEvents()
+    connectRealtimeEvents(configuredApiBase)
 
     return () => {
       listeners.delete(handlers)
@@ -185,7 +204,7 @@ export function useRealtimeEvents() {
   }
 
   return {
-    connectRealtimeEvents,
+    connectRealtimeEvents: () => connectRealtimeEvents(configuredApiBase),
     disconnectRealtimeEvents,
     subscribeRealtimeEvents,
   }

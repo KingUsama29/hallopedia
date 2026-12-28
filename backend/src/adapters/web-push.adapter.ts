@@ -37,6 +37,8 @@ interface WebPushErrorLike {
   message?: string
 }
 
+const PUSH_SOCKET_TIMEOUT_MS = 5_000
+
 export class VapidWebPushAdapter implements WebPushAdapter {
   public readonly enabled: boolean
   public readonly publicKey: string | null
@@ -74,6 +76,7 @@ export class VapidWebPushAdapter implements WebPushAdapter {
         JSON.stringify(payload),
         {
           TTL: 3600,
+          timeout: PUSH_SOCKET_TIMEOUT_MS,
           vapidDetails: {
             subject: this.subject,
             publicKey: this.publicKey,

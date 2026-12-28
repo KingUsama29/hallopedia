@@ -250,6 +250,23 @@ export class CommunicationService {
     const conversationId = order.conversation.id
 
     const createdMessage = await this.prisma.$transaction(async (tx) => {
+      // Atomic optimistic lock prevents TOCTOU race with concurrent order cancellation/expiry or thread closure
+      const unlocked = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          status: { notIn: ['CANCELLED', 'EXPIRED'] },
+          conversation: { is: { id: conversationId, status: 'OPEN' } },
+        },
+        data: { updatedAt: sentAt },
+      })
+      if (unlocked.count === 0) {
+        throw new AppError(
+          409,
+          'CHAT_LOCKED',
+          'Percakapan dikunci karena pesanan sudah dibatalkan atau kedaluwarsa.',
+        )
+      }
+
       // Sending a message also implies the customer has read prior Admin messages
       await tx.message.updateMany({
         where: {
@@ -279,11 +296,6 @@ export class CommunicationService {
       await tx.conversation.update({
         where: { id: conversationId },
         data: { lastMessageAt: sentAt },
-      })
-
-      await tx.order.update({
-        where: { id: order.id },
-        data: { updatedAt: sentAt },
       })
 
       return msg
@@ -501,6 +513,23 @@ export class CommunicationService {
 
     const sentAt = new Date()
     const createdMessage = await this.prisma.$transaction(async (tx) => {
+      // Atomic optimistic lock prevents TOCTOU race with concurrent order cancellation/expiry or thread closure
+      const unlocked = await tx.order.updateMany({
+        where: {
+          id: conversation.order.id,
+          status: { notIn: ['CANCELLED', 'EXPIRED'] },
+          conversation: { is: { id: conversationId, status: 'OPEN' } },
+        },
+        data: { updatedAt: sentAt },
+      })
+      if (unlocked.count === 0) {
+        throw new AppError(
+          409,
+          'CHAT_LOCKED',
+          'Percakapan dikunci karena pesanan sudah dibatalkan atau kedaluwarsa.',
+        )
+      }
+
       await tx.message.updateMany({
         where: {
           conversationId,
@@ -529,11 +558,6 @@ export class CommunicationService {
       await tx.conversation.update({
         where: { id: conversationId },
         data: { lastMessageAt: sentAt },
-      })
-
-      await tx.order.update({
-        where: { id: conversation.order.id },
-        data: { updatedAt: sentAt },
       })
 
       return msg
