@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   ArrowRight,
   CheckCircle2,
@@ -18,6 +18,7 @@ import {
   countOrderUnreadByAdmin,
   filterOrdersByDateRange,
   getAdminStatusBadgeClass,
+  type AdminAnalyticsSummary,
   type AdminFormatRevenueRow,
 } from '~/data/admin-analytics'
 import {
@@ -48,15 +49,27 @@ const {
   pendingInquiriesCount,
   totalInboxAttentionCount,
   hydrateAdminOrders,
+  fetchAdminAnalytics,
   loadPreviewSeedOrders,
 } = useAdminPortal()
 const { accounts, packages } = useCatalogData()
 
 const selectedWindow = ref<AdminChartWindow>('ALL')
+const serverPeriodAnalytics = ref<AdminAnalyticsSummary | null>(null)
 const seedFeedback = ref('')
 
+async function refreshAnalytics(windowKey: AdminChartWindow) {
+  const data = await fetchAdminAnalytics(windowKey)
+  if (data && selectedWindow.value === windowKey) serverPeriodAnalytics.value = data
+}
+
+watch(selectedWindow, (nextWindow) => {
+  void refreshAnalytics(nextWindow)
+})
+
 onMounted(() => {
-  hydrateAdminOrders()
+  void hydrateAdminOrders()
+  void refreshAnalytics(selectedWindow.value)
 })
 
 const greetingText = computed(() => getWitaGreeting())
@@ -82,7 +95,9 @@ const windowFilteredOrders = computed(() => {
   })
 })
 
-const periodAnalytics = computed(() => computeAdminAnalytics(windowFilteredOrders.value))
+const periodAnalytics = computed(
+  () => serverPeriodAnalytics.value ?? computeAdminAnalytics(windowFilteredOrders.value),
+)
 const actionQueue = computed(() =>
   buildAdminActionQueue(allOrders.value, preTransactionInquiries.value),
 )

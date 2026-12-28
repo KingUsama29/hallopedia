@@ -28,6 +28,9 @@ const scheduleTimeWita = ref('')
 const instagramPermalink = ref('')
 const statusFeedback = ref('')
 const errorFeedback = ref('')
+const conflictWarning = ref('')
+const forceOverrideReason = ref('')
+const isSubmitting = ref(false)
 
 const isClosedOrder = computed(
   () => props.order.status === 'CANCELLED' || props.order.status === 'EXPIRED',
@@ -55,11 +58,14 @@ watch(
       props.order.schedules.find((s) => s.publishedPermalink)?.publishedPermalink ?? ''
     statusFeedback.value = ''
     errorFeedback.value = ''
+    conflictWarning.value = ''
+    forceOverrideReason.value = ''
   },
   { immediate: true },
 )
 
-function handleConfirmSchedule() {
+async function handleConfirmSchedule(force = false) {
+  if (isSubmitting.value) return
   statusFeedback.value = ''
   errorFeedback.value = ''
   if (!scheduleDate.value.trim()) {
@@ -74,26 +80,49 @@ function handleConfirmSchedule() {
     errorFeedback.value = 'Tanggal dan jam WITA tidak boleh berada di masa lalu.'
     return
   }
-  const res = confirmOrderSchedule(props.order.id, {
-    date: scheduleDate.value,
-    timeWita: scheduleTimeWita.value,
-  })
-  if (!res.ok) {
-    errorFeedback.value = res.error
+  if (force && forceOverrideReason.value.trim().length < 5) {
+    errorFeedback.value = 'Isi alasan override bentrok minimal 5 karakter.'
     return
   }
-  statusFeedback.value = 'Jadwal resmi WITA berhasil dikonfirmasi dan dikirim ke pelanggan.'
+  isSubmitting.value = true
+  try {
+    const res = await confirmOrderSchedule(props.order.id, {
+      date: scheduleDate.value,
+      timeWita: scheduleTimeWita.value,
+      ...(force ? { force: true, forceReason: forceOverrideReason.value.trim() } : {}),
+    })
+    if (!res.ok) {
+      if (res.isConflict) {
+        conflictWarning.value = res.error
+      } else {
+        conflictWarning.value = ''
+        errorFeedback.value = res.error
+      }
+      return
+    }
+    conflictWarning.value = ''
+    forceOverrideReason.value = ''
+    statusFeedback.value = 'Jadwal resmi WITA berhasil dikonfirmasi dan dikirim ke pelanggan.'
+  } finally {
+    isSubmitting.value = false
+  }
 }
 
-function handleMarkPublished() {
+async function handleMarkPublished() {
+  if (isSubmitting.value) return
   statusFeedback.value = ''
   errorFeedback.value = ''
-  const res = markOrderPublished(props.order.id, instagramPermalink.value)
-  if (!res.ok) {
-    errorFeedback.value = res.error
-    return
+  isSubmitting.value = true
+  try {
+    const res = await markOrderPublished(props.order.id, instagramPermalink.value)
+    if (!res.ok) {
+      errorFeedback.value = res.error
+      return
+    }
+    statusFeedback.value = 'Pesanan ditandai SUDAH TAYANG beserta tautan bukti Instagram.'
+  } finally {
+    isSubmitting.value = false
   }
-  statusFeedback.value = 'Pesanan ditandai SUDAH TAYANG beserta tautan bukti Instagram.'
 }
 
 function safePermalink(url: string | null | undefined): string | null {
@@ -169,7 +198,7 @@ function scheduleStatusLabel(status: OrderRecord['schedules'][number]['status'])
         </span>
       </div>
 
-      <form novalidate class="space-y-4 rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface-muted)] p-4 text-[var(--adm-text)]" @submit.prevent="handleConfirmSchedule">
+      <form novalidate class="space-y-4 rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface-muted)] p-4 text-[var(--adm-text)]" @submit.prevent="handleConfirmSchedule(false)">
         <div class="text-[11px] font-extrabold tracking-[1.1px] text-[var(--adm-text)] uppercase">
           1. Tetapkan Jadwal Resmi (WITA)
         </div>
@@ -184,12 +213,32 @@ function scheduleStatusLabel(status: OrderRecord['schedules'][number]['status'])
           date-id="admin-schedule-date"
           time-id="admin-schedule-time"
         />
+        <div v-if="conflictWarning" class="adm-badge-amber space-y-2.5 rounded-xl border border-l-4 border-l-amber-600 p-3.5 text-[12px]">
+          <div class="font-bold">{{ conflictWarning }}</div>
+          <p class="m-0 text-[11px]">Geser jam/tanggal di atas, atau tulis alasan operasional untuk tetap mengunci jadwal bentrok:</p>
+          <input
+            v-model="forceOverrideReason"
+            type="text"
+            maxlength="240"
+            placeholder="Contoh: Tim produksi ke-2 siap meliput di jam yang sama"
+            class="min-h-[42px] w-full rounded-lg border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3 text-[12px] text-[var(--adm-text)]"
+          />
+          <button
+            type="button"
+            :disabled="isSubmitting"
+            class="min-h-[40px] cursor-pointer rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white hover:bg-[#ed3541] disabled:opacity-60"
+            @click="handleConfirmSchedule(true)"
+          >
+            {{ isSubmitting ? 'Menyimpan...' : 'Tetap Kunci Jadwal (Override Bentrok)' }}
+          </button>
+        </div>
         <button
           type="submit"
-          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--adm-pill-active-bg)] px-5 text-[11px] font-extrabold text-[var(--adm-pill-active-text)] transition-colors hover:bg-[#c81e2b] hover:text-white"
+          :disabled="isSubmitting"
+          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--adm-pill-active-bg)] px-5 text-[11px] font-extrabold text-[var(--adm-pill-active-text)] transition-colors hover:bg-[#c81e2b] hover:text-white disabled:opacity-60"
         >
           <CalendarCheck2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-          <span>Konfirmasi Jadwal Resmi WITA</span>
+          <span>{{ isSubmitting ? 'Menyimpan...' : 'Konfirmasi Jadwal Resmi WITA' }}</span>
         </button>
       </form>
 
@@ -212,10 +261,11 @@ function scheduleStatusLabel(status: OrderRecord['schedules'][number]['status'])
         </div>
         <button
           type="submit"
-          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[11px] font-extrabold text-white transition-colors hover:bg-[#ed3541]"
+          :disabled="isSubmitting"
+          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[11px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:opacity-60"
         >
           <Link2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-          <span>Tandai Sudah Tayang</span>
+          <span>{{ isSubmitting ? 'Menyimpan...' : 'Tandai Sudah Tayang' }}</span>
         </button>
       </form>
     </div>

@@ -3,6 +3,7 @@ import type { createAuthController } from '../controllers/auth.controller.js'
 import type { createCatalogController } from '../controllers/catalog.controller.js'
 import type { createOrderController } from '../controllers/order.controller.js'
 import type { createPaymentController } from '../controllers/payment.controller.js'
+import type { createPostTransactionController } from '../controllers/post-transaction.controller.js'
 import { noStoreResponse, requireRole } from '../middlewares/auth.middleware.js'
 import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
@@ -15,14 +16,22 @@ import {
   UpsertPackageSchema,
   UuidParamSchema,
 } from '../validators/catalog.validator.js'
-import { ListOrdersQuerySchema } from '../validators/order.validator.js'
+import { AdminListOrdersQuerySchema } from '../validators/order.validator.js'
 import { AdminInvoiceActionSchema } from '../validators/payment.validator.js'
+import {
+  AdminAnalyticsQuerySchema,
+  AdminCancelOrderSchema,
+  AdminConfirmScheduleSchema,
+  AdminPublishOrderSchema,
+  AdminSchedulesQuerySchema,
+} from '../validators/post-transaction.validator.js'
 
 export interface AdminRouterDeps {
   authController: ReturnType<typeof createAuthController>
   catalogController: ReturnType<typeof createCatalogController>
   orderController: ReturnType<typeof createOrderController>
   paymentController: ReturnType<typeof createPaymentController>
+  postTransactionController: ReturnType<typeof createPostTransactionController>
   requireAuth: RequestHandler
   rateLimiters: AppRateLimiters
 }
@@ -32,6 +41,7 @@ export function createAdminRouter({
   catalogController,
   orderController,
   paymentController,
+  postTransactionController,
   requireAuth,
   rateLimiters,
 }: AdminRouterDeps): Router {
@@ -97,10 +107,10 @@ export function createAdminRouter({
     catalogController.deletePackage,
   )
 
-  // Admin Orders & Invoice Verification
+  // Admin Orders, Invoice Verification & Post-Transaction Operations
   protectedAdminRouter.get(
     '/orders',
-    validate({ query: ListOrdersQuerySchema }),
+    validate({ query: AdminListOrdersQuerySchema }),
     orderController.listAdminOrders,
   )
   protectedAdminRouter.get(
@@ -112,6 +122,33 @@ export function createAdminRouter({
     '/orders/:id/invoice',
     validate({ params: UuidParamSchema, body: AdminInvoiceActionSchema }),
     paymentController.handleAdminInvoiceAction,
+  )
+  protectedAdminRouter.patch(
+    '/orders/:id/schedules',
+    validate({ params: UuidParamSchema, body: AdminConfirmScheduleSchema }),
+    postTransactionController.confirmAdminSchedule,
+  )
+  protectedAdminRouter.patch(
+    '/orders/:id/publication',
+    validate({ params: UuidParamSchema, body: AdminPublishOrderSchema }),
+    postTransactionController.publishAdminOrder,
+  )
+  protectedAdminRouter.post(
+    '/orders/:id/cancellation',
+    validate({ params: UuidParamSchema, body: AdminCancelOrderSchema }),
+    postTransactionController.cancelAdminOrder,
+  )
+
+  // Admin WITA Schedules & SQL Analytics
+  protectedAdminRouter.get(
+    '/schedules',
+    validate({ query: AdminSchedulesQuerySchema }),
+    postTransactionController.listAdminSchedules,
+  )
+  protectedAdminRouter.get(
+    '/analytics',
+    validate({ query: AdminAnalyticsQuerySchema }),
+    postTransactionController.getAdminAnalytics,
   )
 
   router.use(protectedAdminRouter)

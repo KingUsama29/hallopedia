@@ -4,6 +4,7 @@ import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
 import type { CatalogPackage, MediaAccount, OrderNotaDraft, PaymentScheme } from '~/data/catalog'
 import {
+  buildBriefApiPayload,
   buildCreateOrderRequestBody,
   toZeroTrustOrderItems,
   type ServerOrderQuote,
@@ -15,19 +16,14 @@ import {
   markAdminMessagesRead,
   type AdminPreviewAction,
 } from '~/data/order-chat-preview'
-import { applyPreviewInvoiceAction, type InvoicePreviewAction } from '~/data/order-dashboard'
 import {
   applyPaymentExpiryIfDue,
-  applySimulatedMidtransPayment,
   type CheckoutOrderInput,
   type CheckoutOrderResult,
   type OrderBriefSpec,
-  type OrderMaterialItem,
   type OrderRecord,
-  type PaymentChannel,
   type RecreateDraftResult,
 } from '~/data/orders'
-import { applyOrderBriefSubmission } from '~/data/order-workspace'
 
 export type { ServerOrderQuote }
 
@@ -305,7 +301,20 @@ export function useOrderPortal() {
     }
   }
 
-  // Stage 5-7 transitional in-memory UI preview helpers (replaced in Stages 5, 6, 7A)
+  async function saveOrderBrief(orderId: string, brief: OrderBriefSpec) {
+    try {
+      const res = await apiFetch<OrderRecord>(`/orders/${encodeURIComponent(orderId)}/brief`, {
+        method: 'PUT',
+        body: buildBriefApiPayload(brief),
+      })
+      upsertOrderDetail(res.data)
+      return { ok: true as const, order: res.data }
+    } catch (error) {
+      return { ok: false as const, error: toErrorMessage(error, 'Gagal menyimpan brief pesanan.') }
+    }
+  }
+
+  // Stage 7A transitional in-memory Live Chat preview helpers
   function applyLocalOrderResult(
     orderId: string,
     fn: (target: OrderRecord) => { ok: true; order: OrderRecord } | { ok: false; error: string },
@@ -317,28 +326,11 @@ export function useOrderPortal() {
     return result
   }
 
-  function finalizePaymentPreview(
-    orderId: string,
-    channel: Exclude<PaymentChannel, 'INVOICE'>,
-    outcome: 'SUCCESS' | 'PENDING',
-  ): OrderRecord | null {
-    const target = getCustomerOrderById(orderId)
-    if (!target) return null
-    const nextOrder = applySimulatedMidtransPayment(target, channel, outcome)
-    if (nextOrder !== target) upsertOrderDetail(nextOrder)
-    return nextOrder
-  }
+  const sendOrderChatMessage = (orderId: string, text: string) =>
+    applyLocalOrderResult(orderId, (target) => appendCustomerChatMessage(target, text))
 
-  function saveOrderBrief(
-    orderId: string,
-    payload: { brief: OrderBriefSpec; materials: readonly OrderMaterialItem[] },
-  ) {
-    return applyLocalOrderResult(orderId, (target) => applyOrderBriefSubmission(target, payload))
-  }
-
-  function sendOrderChatMessage(orderId: string, text: string) {
-    return applyLocalOrderResult(orderId, (target) => appendCustomerChatMessage(target, text))
-  }
+  const triggerPreviewAdminUpdate = (orderId: string, action: AdminPreviewAction) =>
+    applyLocalOrderResult(orderId, (target) => applyPreviewAdminAction(target, action))
 
   function markOrderMessagesAsRead(orderId: string): OrderRecord | null {
     const target = getCustomerOrderById(orderId)
@@ -346,27 +338,6 @@ export function useOrderPortal() {
     const nextOrder = markAdminMessagesRead(target)
     if (nextOrder !== target) upsertOrderDetail(nextOrder)
     return nextOrder
-  }
-
-  function triggerPreviewAdminUpdate(orderId: string, action: AdminPreviewAction) {
-    return applyLocalOrderResult(orderId, (target) => applyPreviewAdminAction(target, action))
-  }
-
-  function triggerPreviewInvoiceUpdate(orderId: string, action: InvoicePreviewAction) {
-    return applyLocalOrderResult(orderId, (target) => applyPreviewInvoiceAction(target, action))
-  }
-
-  function triggerPreviewOrderExpiry(orderId: string) {
-    return applyLocalOrderResult(orderId, (target) => {
-      const expired = applyPaymentExpiryIfDue(target, Date.now(), { force: true })
-      if (expired === target) {
-        return {
-          ok: false,
-          error: 'Hanya pesanan Midtrans yang belum dibayar yang dapat kedaluwarsa otomatis.',
-        }
-      }
-      return { ok: true, order: expired }
-    })
   }
 
   return {
@@ -380,14 +351,11 @@ export function useOrderPortal() {
     syncExpiredOrders,
     getCustomerOrderById,
     submitCheckoutOrder,
-    finalizePaymentPreview,
     saveOrderBrief,
     sendOrderChatMessage,
     markOrderMessagesAsRead,
     triggerPreviewAdminUpdate,
     cancelCustomerOrder,
-    triggerPreviewInvoiceUpdate,
-    triggerPreviewOrderExpiry,
     recreateDraftFromOrder,
   }
 }

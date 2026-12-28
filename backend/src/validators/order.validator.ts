@@ -252,6 +252,28 @@ export const ListOrdersQuerySchema = z
   })
   .strict()
 
+export const AdminListOrdersQuerySchema = z
+  .object({
+    status: z.enum(ORDER_STATUS_VALUES).optional(),
+    scheme: z.enum(['FULL', 'DP', 'INVOICE']).optional(),
+    q: z.string().trim().max(120).optional(),
+    page: z.coerce
+      .number()
+      .int('Parameter page harus bilangan bulat.')
+      .min(1, 'Parameter page minimal 1.')
+      .max(1000, 'Parameter page maksimal 1000.')
+      .optional()
+      .default(1),
+    limit: z.coerce
+      .number()
+      .int('Parameter limit harus bilangan bulat.')
+      .min(1, 'Parameter limit minimal 1.')
+      .max(50, 'Parameter limit maksimal 50.')
+      .optional()
+      .default(20),
+  })
+  .strict()
+
 export const CancelOrderSchema = z
   .object({
     reason: z
@@ -273,4 +295,5 @@ export type SchedulePreferenceInput = z.infer<typeof SchedulePreferenceInputSche
 export type OrderQuoteInput = z.infer<typeof OrderQuoteSchema>
 export type CreateOrderInput = z.infer<typeof CreateOrderSchema>
 export type ListOrdersQueryInput = z.infer<typeof ListOrdersQuerySchema>
+export type AdminListOrdersQueryInput = z.infer<typeof AdminListOrdersQuerySchema>
 export type CancelOrderInput = z.infer<typeof CancelOrderSchema>

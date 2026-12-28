@@ -18,6 +18,7 @@ export interface RateLimitOverrides {
   orderQuoteLimit?: number
   createOrderLimit?: number
   paymentInitLimit?: number
+  materialUploadLimit?: number
   webhookLimit?: number
 }
 
@@ -87,6 +88,12 @@ export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
       windowMs: 15 * 60_000,
       limit: overrides?.paymentInitLimit ?? 30,
       message: 'Terlalu banyak permintaan pembayaran. Tunggu beberapa menit sebelum mencoba lagi.',
+      keyByUser: true,
+    }),
+    materialUpload: createRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: overrides?.materialUploadLimit ?? 30,
+      message: 'Batas unggah materi terlampaui. Coba lagi dalam beberapa menit.',
       keyByUser: true,
     }),
     webhook: createRateLimiter({

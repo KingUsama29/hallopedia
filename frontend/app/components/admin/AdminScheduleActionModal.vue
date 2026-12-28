@@ -41,11 +41,16 @@ const scheduleDate = ref('')
 const scheduleTimeWita = ref('19:00')
 const instagramPermalink = ref('')
 const errorMessage = ref('')
+const conflictWarning = ref('')
+const forceOverrideReason = ref('')
+const isSubmitting = ref(false)
 
 watch(
   () => [props.entry?.orderId, props.mode] as const,
   () => {
     errorMessage.value = ''
+    conflictWarning.value = ''
+    forceOverrideReason.value = ''
     if (!props.entry) return
     scheduleDate.value = props.entry.dateIso ?? ''
     scheduleTimeWita.value = props.entry.timeWita ?? '19:00'
@@ -54,8 +59,8 @@ watch(
   { immediate: true },
 )
 
-function handleSubmitSchedule() {
-  if (!props.entry) return
+async function handleSubmitSchedule(force = false) {
+  if (!props.entry || isSubmitting.value) return
   errorMessage.value = ''
   if (!scheduleDate.value.trim()) {
     errorMessage.value = 'Pilih tanggal jadwal WITA terlebih dahulu.'
@@ -69,26 +74,46 @@ function handleSubmitSchedule() {
     errorMessage.value = 'Tanggal dan jam WITA tidak boleh berada di masa lalu.'
     return
   }
-  const res = confirmOrderSchedule(props.entry.orderId, {
-    date: scheduleDate.value,
-    timeWita: scheduleTimeWita.value,
-  })
-  if (!res.ok) {
-    errorMessage.value = res.error
+  if (force && forceOverrideReason.value.trim().length < 5) {
+    errorMessage.value = 'Isi alasan override bentrok minimal 5 karakter.'
     return
   }
-  emit('completed', `Jadwal WITA pesanan ${props.entry.orderCode} (${props.entry.brandName}) berhasil dikunci.`)
+  isSubmitting.value = true
+  try {
+    const res = await confirmOrderSchedule(props.entry.orderId, {
+      date: scheduleDate.value,
+      timeWita: scheduleTimeWita.value,
+      ...(force ? { force: true, forceReason: forceOverrideReason.value.trim() } : {}),
+    })
+    if (!res.ok) {
+      if (res.isConflict) {
+        conflictWarning.value = res.error
+      } else {
+        conflictWarning.value = ''
+        errorMessage.value = res.error
+      }
+      return
+    }
+    emit('completed', `Jadwal WITA pesanan ${props.entry.orderCode} (${props.entry.brandName}) berhasil dikunci.`)
+  } finally {
+    isSubmitting.value = false
+  }
 }
 
-function handleSubmitPublish() {
-  if (!props.entry) return
+async function handleSubmitPublish() {
+  if (!props.entry || isSubmitting.value) return
   errorMessage.value = ''
-  const res = markOrderPublished(props.entry.orderId, instagramPermalink.value)
-  if (!res.ok) {
-    errorMessage.value = res.error
-    return
+  isSubmitting.value = true
+  try {
+    const res = await markOrderPublished(props.entry.orderId, instagramPermalink.value)
+    if (!res.ok) {
+      errorMessage.value = res.error
+      return
+    }
+    emit('completed', `Pesanan ${props.entry.orderCode} (${props.entry.brandName}) ditandai SUDAH TAYANG.`)
+  } finally {
+    isSubmitting.value = false
   }
-  emit('completed', `Pesanan ${props.entry.orderCode} (${props.entry.brandName}) ditandai SUDAH TAYANG.`)
 }
 </script>
 
@@ -153,7 +178,7 @@ function handleSubmitPublish() {
           {{ errorMessage }}
         </div>
 
-        <form v-if="mode === 'SCHEDULE'" novalidate class="mt-4 space-y-4" @submit.prevent="handleSubmitSchedule">
+        <form v-if="mode === 'SCHEDULE'" novalidate class="mt-4 space-y-4" @submit.prevent="handleSubmitSchedule(false)">
           <WitaDateTimePicker
             v-model:date="scheduleDate"
             v-model:time-wita="scheduleTimeWita"
@@ -166,9 +191,29 @@ function handleSubmitPublish() {
             time-id="modal-schedule-time"
           />
 
+          <div v-if="conflictWarning" class="adm-badge-amber space-y-2.5 rounded-xl border border-l-4 border-l-amber-600 p-3.5 text-[12px]">
+            <div class="font-bold">{{ conflictWarning }}</div>
+            <input
+              v-model="forceOverrideReason"
+              type="text"
+              maxlength="240"
+              placeholder="Alasan override bentrok (min 5 karakter) bila tetap dikunci..."
+              class="min-h-[42px] w-full rounded-lg border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3 text-[12px] text-[var(--adm-text)]"
+            />
+            <button
+              type="button"
+              :disabled="isSubmitting"
+              class="min-h-[40px] cursor-pointer rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white hover:bg-[#ed3541] disabled:opacity-60"
+              @click="handleSubmitSchedule(true)"
+            >
+              {{ isSubmitting ? 'Menyimpan...' : 'Tetap Kunci Jadwal (Override)' }}
+            </button>
+          </div>
+
           <div class="flex flex-wrap justify-end gap-2 border-t border-[var(--adm-border)] pt-4">
             <button
               type="button"
+              :disabled="isSubmitting"
               class="min-h-[44px] cursor-pointer rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-4 text-[12px] font-bold text-[var(--adm-text)] hover:bg-[var(--adm-surface-muted)]"
               @click="emit('close')"
             >
@@ -176,10 +221,11 @@ function handleSubmitPublish() {
             </button>
             <button
               type="submit"
-              class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[12px] font-extrabold text-white transition-colors hover:bg-[#ed3541]"
+              :disabled="isSubmitting"
+              class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[12px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:opacity-60"
             >
               <CalendarCheck2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-              <span>Simpan &amp; Konfirmasi WITA</span>
+              <span>{{ isSubmitting ? 'Menyimpan...' : 'Simpan & Konfirmasi WITA' }}</span>
             </button>
           </div>
         </form>
@@ -201,6 +247,7 @@ function handleSubmitPublish() {
           <div class="flex flex-wrap justify-end gap-2 border-t border-[var(--adm-border)] pt-4">
             <button
               type="button"
+              :disabled="isSubmitting"
               class="min-h-[44px] cursor-pointer rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-4 text-[12px] font-bold text-[var(--adm-text)] hover:bg-[var(--adm-surface-muted)]"
               @click="emit('close')"
             >
@@ -208,10 +255,11 @@ function handleSubmitPublish() {
             </button>
             <button
               type="submit"
-              class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[12px] font-extrabold text-white transition-colors hover:bg-[#ed3541]"
+              :disabled="isSubmitting"
+              class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[12px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:opacity-60"
             >
               <Link2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-              <span>Tandai Sudah Tayang</span>
+              <span>{{ isSubmitting ? 'Menyimpan...' : 'Tandai Sudah Tayang' }}</span>
             </button>
           </div>
         </form>

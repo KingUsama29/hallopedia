@@ -258,6 +258,9 @@ export interface OrderRecordDto {
     kind: MaterialKind
     label: string
     urlOrFileName: string
+    mimeType?: string | null
+    fileSize?: number | null
+    hasDownload?: boolean
     addedAt: string
   }>
   schedules: Array<{
@@ -489,6 +492,9 @@ export function mapOrderRowToDto(row: MappableOrderRow): OrderRecordDto {
       kind: m.kind,
       label: m.label,
       urlOrFileName: m.urlOrFileName,
+      mimeType: m.mimeType,
+      fileSize: m.fileSize,
+      hasDownload: m.kind === 'UPLOADED_FILE' && Boolean(m.storagePath),
       addedAt: m.createdAt.toISOString(),
     })),
     schedules: ('publicationSchedules' in row ? row.publicationSchedules : []).map((s) => {

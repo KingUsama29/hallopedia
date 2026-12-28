@@ -275,13 +275,13 @@ async function handleRejectOrCancel() {
 
         <div v-else class="rounded-xl border border-[#c81e2b]/40 bg-[var(--adm-surface-muted)] p-4">
           <label for="admin-cancel-reason" class="block text-[10px] font-bold tracking-[1.1px] text-[var(--adm-text)] uppercase">
-            Alasan Penolakan / Pembatalan {{ invoiceSummary ? '(Minimal 10 Karakter · Tercatat di Audit)' : '(Tercatat di Log & Chat Pelanggan)' }}
+            Alasan Penolakan / Pembatalan (Minimal 10 Karakter · Tercatat di Audit &amp; Chat)
           </label>
           <input
             id="admin-cancel-reason"
             v-model="cancelReason"
             type="text"
-            :minlength="invoiceSummary ? 10 : undefined"
+            minlength="10"
             maxlength="240"
             placeholder="Contoh: Nomor PO tidak sesuai atau permintaan pembatalan dari PIC via WA"
             class="mt-2 min-h-[44px] w-full rounded-xl border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3 text-[12px] text-[var(--adm-text)] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"

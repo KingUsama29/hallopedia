@@ -28,6 +28,7 @@ const {
   totalInboxAttentionCount,
   globalAnalytics,
   hydrateAdminOrders,
+  fetchAdminAnalytics,
   syncExpiredOrders,
 } = useAdminPortal()
 const {
@@ -122,7 +123,7 @@ onMounted(async () => {
   }
 
   await loadAdminCatalog()
-  await hydrateAdminOrders(true)
+  await Promise.all([hydrateAdminOrders(true), fetchAdminAnalytics('ALL')])
   syncExpiredOrders()
   syncTimer = setInterval(() => {
     syncExpiredOrders()

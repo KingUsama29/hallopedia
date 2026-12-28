@@ -93,6 +93,9 @@ export interface OrderMaterialItem {
   kind: 'GOOGLE_DRIVE' | 'UPLOADED_FILE'
   label: string
   urlOrFileName: string
+  mimeType?: string | null
+  fileSize?: number | null
+  hasDownload?: boolean
   addedAt: string
 }
 
