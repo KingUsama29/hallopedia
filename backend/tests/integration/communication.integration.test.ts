@@ -697,6 +697,18 @@ describe('Stage 7A — Live Chat SSE, Tanya Admin, VAPID Web Push & DB FAQ Start
       })
     expect(ssrfPush.status).toBe(400)
 
+    // Non-base64url keys must be rejected with 400 (DR-7A-04)
+    const malformedPushKeys = await request(app)
+      .post('/api/push/subscriptions')
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({
+        endpoint: 'https://fcm.googleapis.com/fcm/send/stage8a-bad-keys',
+        keys: { p256dh: 'invalid key with spaces & <script>!', auth: 'AuthKey12345' },
+      })
+    expect(malformedPushKeys.status).toBe(400)
+
     const validEndpoint = 'https://fcm.googleapis.com/fcm/send/stage7a-owner-check'
     await request(app)
       .post('/api/push/subscriptions')
@@ -728,6 +740,35 @@ describe('Stage 7A — Live Chat SSE, Tanya Admin, VAPID Web Push & DB FAQ Start
       .send({ endpoint: validEndpoint })
     expect(ownerDelete.status).toBe(200)
     expect(ownerDelete.body.data.deleted).toBe(true)
+
+    // Per-user device cap prunes oldest rows beyond 10 subscriptions (DR-7A-02)
+    for (let i = 1; i <= 11; i += 1) {
+      await request(app)
+        .post('/api/push/subscriptions')
+        .set('Origin', TEST_ORIGIN)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .set('Cookie', customerACookie)
+        .send({
+          endpoint: `https://fcm.googleapis.com/fcm/send/stage8a-cap-${i}`,
+          keys: { p256dh: 'BTestKeyValidLength0123456789', auth: 'AuthKey12345' },
+        })
+        .expect(201)
+    }
+    const cappedSubs = await prisma.pushSubscription.count({ where: { userId: customerAId } })
+    expect(cappedSubs).toBe(10)
+
+    // EventHub.disconnectUser closes active user streams on session revocation (DR-7A-01)
+    let closedByRevoke = false
+    eventHub.subscribe({
+      userId: customerAId,
+      role: 'CUSTOMER',
+      send: () => {},
+      close: () => {
+        closedByRevoke = true
+      },
+    })
+    expect(eventHub.disconnectUser(customerAId)).toBe(1)
+    expect(closedByRevoke).toBe(true)
 
     // 5. Public DB FAQ Starter Prompts endpoint
     const faqRes = await request(app).get('/api/chatbot/starter-prompts')

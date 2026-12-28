@@ -193,6 +193,7 @@ export interface OrderRecord {
   targetPublishDate: string | null
   initialNotes: string
   status: OrderStatus
+  hasReconciliationFlag?: boolean
   paymentExpiresAt?: string | null
   paymentSummary: OrderPaymentSummary
   brief: OrderBriefSpec | null

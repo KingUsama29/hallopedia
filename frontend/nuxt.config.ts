@@ -7,6 +7,30 @@ export default defineNuxtConfig({
     },
   },
   nitro: {
+    routeRules: {
+      '/**': {
+        headers: {
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'SAMEORIGIN',
+          'Referrer-Policy': 'strict-origin-when-cross-origin',
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+          'Content-Security-Policy': [
+            "default-src 'self'",
+            "script-src 'self' 'unsafe-inline' https://app.sandbox.midtrans.com https://app.midtrans.com",
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+            "font-src 'self' data: https://fonts.gstatic.com",
+            "img-src 'self' data: blob: https://*.cdninstagram.com https://*.fbcdn.net https://*.backblazeb2.com",
+            "media-src 'self' blob:",
+            "connect-src 'self' ws: wss: https://app.sandbox.midtrans.com https://app.midtrans.com https://api.sandbox.midtrans.com https://api.midtrans.com https://*.backblazeb2.com",
+            "frame-src 'self' https://app.sandbox.midtrans.com https://app.midtrans.com https://drive.google.com",
+            "worker-src 'self'",
+            "object-src 'none'",
+            "base-uri 'self'",
+            "form-action 'self'",
+          ].join('; '),
+        },
+      },
+    },
     devProxy: {
       '/api': {
         target: process.env.NUXT_API_PROXY_TARGET || 'http://localhost:4000/api',

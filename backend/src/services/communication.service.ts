@@ -21,6 +21,7 @@ import type { EventHub } from './event-hub.service.js'
 
 const LOCKED_CHAT_ORDER_STATUSES = new Set<OrderStatus>(['CANCELLED', 'EXPIRED'])
 const DEFAULT_INQUIRY_REPLY = 'Sudah ditindaklanjuti oleh Admin Hallopedia.'
+const MAX_PUSH_SUBSCRIPTIONS_PER_USER = 10
 
 export interface ChatMessageDto {
   id: string
@@ -779,6 +780,19 @@ export class CommunicationService {
       },
       select: { id: true, endpoint: true },
     })
+
+    // Prune oldest excess device subscriptions beyond per-user cap (DR-7A-02)
+    const userSubs = await this.prisma.pushSubscription.findMany({
+      where: { userId },
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true },
+    })
+    if (userSubs.length > MAX_PUSH_SUBSCRIPTIONS_PER_USER) {
+      const excessIds = userSubs.slice(MAX_PUSH_SUBSCRIPTIONS_PER_USER).map((row) => row.id)
+      await this.prisma.pushSubscription.deleteMany({
+        where: { id: { in: excessIds }, userId },
+      })
+    }
 
     return {
       id: saved.id,

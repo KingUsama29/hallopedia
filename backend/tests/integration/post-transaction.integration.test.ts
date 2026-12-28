@@ -721,5 +721,12 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
       },
     ])
     expect(conflictCheck[0]?.conflicts).toHaveLength(0)
+
+    // Inverted date range on /api/admin/schedules (from > to) must be rejected with 400 (DR-6-02)
+    const badRange = await request(app)
+      .get('/api/admin/schedules?from=2027-06-20&to=2027-06-01')
+      .set('Cookie', adminCookie)
+    expect(badRange.status).toBe(400)
+    expect(badRange.body.code).toBe('VALIDATION_ERROR')
   })
 })

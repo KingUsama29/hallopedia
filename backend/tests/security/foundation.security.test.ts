@@ -280,5 +280,16 @@ describe('Stage 0 Foundation Security & Contracts', () => {
     expect(third.body.success).toBe(false)
     expect(third.body.code).toBe('RATE_LIMIT_EXCEEDED')
   })
+
+  it('sets strict Helmet API CSP (default-src none, frame-ancestors none) and no-referrer policy', async () => {
+    const { app } = buildTestApp()
+
+    const res = await request(app).get('/api/health')
+    expect(res.status).toBe(200)
+    expect(res.headers['content-security-policy']).toContain("default-src 'none'")
+    expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'")
+    expect(res.headers['referrer-policy']).toBe('no-referrer')
+    expect(res.headers['cross-origin-resource-policy']).toBe('same-site')
+  })
 })
 

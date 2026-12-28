@@ -84,6 +84,8 @@ export const ResolveInquirySchema = z
   })
   .strict()
 
+const BASE64URL_KEY_REGEX = /^[A-Za-z0-9_-]+={0,2}$/
+
 export const PushSubscriptionSchema = z
   .object({
     endpoint: PushEndpointUrlSchema,
@@ -93,12 +95,14 @@ export const PushSubscriptionSchema = z
           .string()
           .trim()
           .min(16, 'Kunci p256dh tidak valid.')
-          .max(512, 'Kunci p256dh terlalu panjang.'),
+          .max(512, 'Kunci p256dh terlalu panjang.')
+          .regex(BASE64URL_KEY_REGEX, 'Format kunci p256dh harus base64url yang valid.'),
         auth: z
           .string()
           .trim()
           .min(8, 'Kunci auth tidak valid.')
-          .max(256, 'Kunci auth terlalu panjang.'),
+          .max(256, 'Kunci auth terlalu panjang.')
+          .regex(BASE64URL_KEY_REGEX, 'Format kunci auth harus base64url yang valid.'),
       })
       .strict(),
     userAgent: z.string().trim().max(255).optional(),

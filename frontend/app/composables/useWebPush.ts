@@ -23,6 +23,15 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return output
 }
 
+function hasSameServerKey(existingKey: ArrayBuffer | null, expectedKey: Uint8Array): boolean {
+  if (!existingKey || existingKey.byteLength !== expectedKey.byteLength) return false
+  const current = new Uint8Array(existingKey)
+  for (let i = 0; i < current.length; i += 1) {
+    if (current[i] !== expectedKey[i]) return false
+  }
+  return true
+}
+
 export function useWebPush() {
   const { apiFetch } = useApiClient()
 
@@ -59,12 +68,17 @@ export function useWebPush() {
         }
       }
 
+      const expectedKey = urlBase64ToUint8Array(keyRes.data.publicKey)
       const registration = await navigator.serviceWorker.ready
       let subscription = await registration.pushManager.getSubscription()
+      if (subscription && !hasSameServerKey(subscription.options?.applicationServerKey ?? null, expectedKey)) {
+        await subscription.unsubscribe().catch(() => {})
+        subscription = null
+      }
       if (!subscription) {
         subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(keyRes.data.publicKey),
+          applicationServerKey: expectedKey,
         })
       }
 
@@ -106,7 +120,7 @@ export function useWebPush() {
   async function unsubscribeWebPush(): Promise<void> {
     if (!import.meta.client || !('serviceWorker' in navigator)) return
     try {
-      const registration = await navigator.serviceWorker.getRegistration('/sw.js')
+      const registration = await navigator.serviceWorker.getRegistration()
       const subscription = await registration?.pushManager.getSubscription()
       if (!subscription) return
       const endpoint = subscription.endpoint
