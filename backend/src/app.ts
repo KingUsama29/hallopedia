@@ -55,7 +55,10 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   const prisma = options?.prisma ?? getPrismaClient({ isDevelopment: env.NODE_ENV === 'development' })
   const rateLimiters = createDefaultRateLimiters(options?.rateLimitOverrides)
 
-  const authService = new AuthService(prisma, env)
+  const eventHub = options?.eventHub ?? new EventHub()
+  const authService = new AuthService(prisma, env, (userId) => {
+    eventHub.disconnectUser(userId)
+  })
   const authController = createAuthController(authService, env)
   const catalogService = new CatalogService(prisma)
   const catalogController = createCatalogController(catalogService)
@@ -74,7 +77,6 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
     scheduleService,
     adminAnalyticsService,
   })
-  const eventHub = options?.eventHub ?? new EventHub()
   const webPushAdapter = options?.webPushAdapter ?? createWebPushAdapter(env)
   const communicationService = new CommunicationService(prisma, eventHub, webPushAdapter)
   const communicationController = createCommunicationController({
@@ -89,7 +91,21 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   }
 
   app.use(requestIdMiddleware)
-  app.use(helmet())
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'none'"],
+          formAction: ["'none'"],
+        },
+      },
+      crossOriginResourcePolicy: { policy: 'same-site' },
+      referrerPolicy: { policy: 'no-referrer' },
+    }),
+  )
   app.use(
     cors({
       origin: (requestOrigin, callback) => {

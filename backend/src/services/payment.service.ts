@@ -72,6 +72,17 @@ function toIdr(value: Prisma.Decimal): number {
   return Math.round(value.toNumber())
 }
 
+function formatIndonesianDateOnly(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number)
+  if (!y || !m || !d) return isoDate
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(y, m - 1, d, 12, 0, 0)))
+}
+
 function toUtcDateOrNull(isoDate: string | null | undefined): Date | null {
   if (!isoDate) return null
   return new Date(`${isoDate}T00:00:00.000Z`)
@@ -424,7 +435,7 @@ export class PaymentService {
 
       const dueDate = toUtcDateOrNull(input.dueAt)
       const note = input.dueAt
-        ? `Invoice instansi disetujui Admin dengan jatuh tempo ${input.dueAt}. Formulir brief dan penjadwalan telah dibuka.`
+        ? `Invoice instansi disetujui Admin dengan jatuh tempo ${formatIndonesianDateOnly(input.dueAt)}. Formulir brief dan penjadwalan telah dibuka.`
         : 'Invoice instansi disetujui Admin. Formulir brief dan penjadwalan telah dibuka.'
 
       await this.prisma.$transaction(async (tx) => {

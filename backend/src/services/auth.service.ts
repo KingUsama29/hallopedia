@@ -92,6 +92,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly env: Pick<AppEnv, 'JWT_ACCESS_SECRET' | 'JWT_REFRESH_SECRET' | 'JWT_ISSUER'>,
+    private readonly onSessionsRevoked?: (userId: string) => void,
   ) {}
 
   private signTokenPair(user: { id: string; role: UserRole; tokenVersion: number }): AuthTokenPair {
@@ -342,7 +343,7 @@ export class AuthService {
     allDevices: boolean,
   ): Promise<void> {
     if (!allDevices && actor.role !== 'ADMIN') return
-    await this.prisma.profile.updateMany({
+    const updated = await this.prisma.profile.updateMany({
       where: {
         id: actor.id,
         role: actor.role,
@@ -352,6 +353,9 @@ export class AuthService {
         tokenVersion: { increment: 1 },
       },
     })
+    if (updated.count > 0) {
+      this.onSessionsRevoked?.(actor.id)
+    }
   }
 
   async getMe(userId: string): Promise<AuthProfileDto> {

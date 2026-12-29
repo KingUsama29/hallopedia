@@ -17,6 +17,7 @@ export interface RealtimeSubscriber {
 }
 
 const MAX_CONNECTIONS_PER_USER = 8
+const MAX_GLOBAL_CONNECTIONS = 1000
 
 export class EventHub {
   private readonly subscribers = new Map<string, RealtimeSubscriber>()
@@ -47,6 +48,19 @@ export class EventHub {
       }
     }
 
+    // Enforce global connection cap to prevent multi-account FD exhaustion
+    if (this.subscribers.size >= MAX_GLOBAL_CONNECTIONS) {
+      const oldestGlobal = this.subscribers.values().next().value
+      if (oldestGlobal) {
+        this.subscribers.delete(oldestGlobal.id)
+        try {
+          oldestGlobal.close()
+        } catch {
+          // Ignore already-closed transport during eviction
+        }
+      }
+    }
+
     this.subscribers.set(id, {
       id,
       userId: params.userId,
@@ -60,6 +74,21 @@ export class EventHub {
 
   unsubscribe(subscriberId: string): void {
     this.subscribers.delete(subscriberId)
+  }
+
+  disconnectUser(userId: string): number {
+    let closed = 0
+    for (const sub of [...this.subscribers.values()]) {
+      if (sub.userId !== userId) continue
+      this.subscribers.delete(sub.id)
+      closed += 1
+      try {
+        sub.close()
+      } catch {
+        // Ignore already-closed transport during forced revocation
+      }
+    }
+    return closed
   }
 
   publishToUser(userId: string, event: RealtimeEventName, payload: unknown): number {

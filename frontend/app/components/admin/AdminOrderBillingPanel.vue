@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
+  AlertTriangle,
   Ban,
   Building2,
   CalendarClock,
@@ -156,6 +157,20 @@ async function handleRejectOrCancel() {
         </span>
       </span>
     </header>
+
+    <div
+      v-if="order.hasReconciliationFlag"
+      role="alert"
+      class="mt-3 flex items-start gap-2.5 rounded-xl border border-amber-500/45 border-l-4 border-l-amber-600 bg-amber-500/10 px-3.5 py-3 text-[12px] text-[var(--adm-text)]"
+    >
+      <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" :stroke-width="2.1" aria-hidden="true" />
+      <div>
+        <div class="font-extrabold uppercase">Perhatian Rekonsiliasi Keuangan (Midtrans Terlambat)</div>
+        <p class="mt-0.5 mb-0 text-[11px] leading-[1.5] text-[var(--adm-text-muted)]">
+          Pembayaran Midtrans tercatat masuk setelah pesanan berstatus {{ order.status === 'EXPIRED' ? 'Kedaluwarsa' : 'Dibatalkan' }}. Status pesanan tidak diubah otomatis — harap koordinasikan pengembalian dana atau pembuatan ulang nota dengan pelanggan.
+        </p>
+      </div>
+    </div>
 
     <div v-if="invoiceSummary" class="mt-3 flex flex-wrap gap-x-6 gap-y-2 border-b border-[var(--adm-border)] pb-3 text-[12px] text-[var(--adm-text-muted)]">
       <div>Instansi: <strong class="text-[var(--adm-text)]">{{ invoiceSummary.companyName || order.brandName }}</strong></div>

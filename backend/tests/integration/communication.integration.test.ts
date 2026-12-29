@@ -697,6 +697,18 @@ describe('Stage 7A — Live Chat SSE, Tanya Admin, VAPID Web Push & DB FAQ Start
       })
     expect(ssrfPush.status).toBe(400)
 
+    // Non-base64url keys must be rejected with 400 (DR-7A-04)
+    const malformedPushKeys = await request(app)
+      .post('/api/push/subscriptions')
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({
+        endpoint: 'https://fcm.googleapis.com/fcm/send/stage8a-bad-keys',
+        keys: { p256dh: 'invalid key with spaces & <script>!', auth: 'AuthKey12345' },
+      })
+    expect(malformedPushKeys.status).toBe(400)
+
     const validEndpoint = 'https://fcm.googleapis.com/fcm/send/stage7a-owner-check'
     await request(app)
       .post('/api/push/subscriptions')
@@ -728,6 +740,69 @@ describe('Stage 7A — Live Chat SSE, Tanya Admin, VAPID Web Push & DB FAQ Start
       .send({ endpoint: validEndpoint })
     expect(ownerDelete.status).toBe(200)
     expect(ownerDelete.body.data.deleted).toBe(true)
+
+    // Per-user device cap prunes oldest rows beyond 10 subscriptions (DR-7A-02)
+    for (let i = 1; i <= 11; i += 1) {
+      await request(app)
+        .post('/api/push/subscriptions')
+        .set('Origin', TEST_ORIGIN)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .set('Cookie', customerACookie)
+        .send({
+          endpoint: `https://fcm.googleapis.com/fcm/send/stage8a-cap-${i}`,
+          keys: { p256dh: 'BTestKeyValidLength0123456789', auth: 'AuthKey12345' },
+        })
+        .expect(201)
+    }
+    const cappedSubs = await prisma.pushSubscription.count({ where: { userId: customerAId } })
+    expect(cappedSubs).toBe(10)
+
+    // End-to-end HTTP POST /api/auth/logout { allDevices: true } revokes active SSE streams (DR-7A-01 / L1-S8A)
+    const revokeEmail = 'comm-sse-revoke@stage8a.test'
+    await prisma.profile.deleteMany({ where: { email: revokeEmail } })
+    try {
+      const regRes = await request(app)
+        .post('/api/auth/register')
+        .set('Origin', TEST_ORIGIN)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .send({
+          fullName: 'Pelanggan Revoke SSE',
+          email: revokeEmail,
+          whatsappNumber: '081299998888',
+          brandName: 'Brand Revoke',
+          password: TEST_PASSWORD,
+        })
+      expect(regRes.status).toBe(201)
+      const revokeUserId = regRes.body.data.id as string
+      const revokeCookie = toCookieHeader(regRes.headers['set-cookie'])
+
+      let closedByRevoke = false
+      const beforeCount = eventHub.getActiveConnectionCount()
+      eventHub.subscribe({
+        userId: revokeUserId,
+        role: 'CUSTOMER',
+        send: () => {},
+        close: () => {
+          closedByRevoke = true
+        },
+      })
+      expect(eventHub.getActiveConnectionCount()).toBe(beforeCount + 1)
+
+      const logoutRes = await request(app)
+        .post('/api/auth/logout')
+        .set('Origin', TEST_ORIGIN)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .set('Cookie', revokeCookie)
+        .send({ allDevices: true })
+      expect(logoutRes.status).toBe(200)
+      expect(closedByRevoke).toBe(true)
+      expect(eventHub.getActiveConnectionCount()).toBe(beforeCount)
+
+      const postRevokeMe = await request(app).get('/api/auth/me').set('Cookie', revokeCookie)
+      expect(postRevokeMe.status).toBe(401)
+    } finally {
+      await prisma.profile.deleteMany({ where: { email: revokeEmail } })
+    }
 
     // 5. Public DB FAQ Starter Prompts endpoint
     const faqRes = await request(app).get('/api/chatbot/starter-prompts')

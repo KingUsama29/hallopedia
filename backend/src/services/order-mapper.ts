@@ -48,6 +48,7 @@ export const FULL_ORDER_INCLUDE = {
       status: true,
       channel: true,
       paidAt: true,
+      reconciliationFlag: true,
     },
   },
   statusLogs: {
@@ -110,6 +111,7 @@ export const ORDER_LIST_INCLUDE = {
       status: true,
       channel: true,
       paidAt: true,
+      reconciliationFlag: true,
     },
   },
   brief: true,
@@ -251,6 +253,7 @@ export interface OrderRecordDto {
   targetPublishDate: string | null
   initialNotes: string
   status: OrderStatus
+  hasReconciliationFlag: boolean
   paymentExpiresAt: string | null
   paymentSummary: OrderPaymentSummaryDto
   brief: OrderBriefDto | null
@@ -486,6 +489,7 @@ export function mapOrderRowToDto(row: MappableOrderRow): OrderRecordDto {
     targetPublishDate: preferredDate,
     initialNotes: row.initialNotes,
     status: row.status,
+    hasReconciliationFlag: row.payments.some((payment) => payment.reconciliationFlag),
     paymentExpiresAt: row.paymentExpiresAt ? row.paymentExpiresAt.toISOString() : null,
     paymentSummary: buildPaymentSummary(row),
     brief: mapBrief(row.brief),

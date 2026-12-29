@@ -328,6 +328,15 @@ export const AdminSchedulesQuerySchema = z
     to: OptionalIsoDateSchema,
   })
   .strict()
+  .superRefine((data, ctx) => {
+    if (data.from && data.to && data.from > data.to) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['to'],
+        message: 'Tanggal akhir (to) tidak boleh lebih awal dari tanggal awal (from).',
+      })
+    }
+  })
 
 export const AdminAnalyticsQuerySchema = z
   .object({
