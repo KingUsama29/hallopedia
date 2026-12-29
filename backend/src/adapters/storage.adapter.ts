@@ -7,8 +7,11 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+import type { Logger } from 'pino'
 import type { AppEnv } from '../config/env.js'
 import { AppError } from '../domain/errors.js'
+
+export type ContentDispositionMode = 'inline' | 'attachment'
 
 export interface StorageUploadInput {
   key: string
@@ -20,6 +23,7 @@ export interface StorageAccessInput {
   key: string
   downloadFilename: string
   contentType: string
+  disposition?: ContentDispositionMode
   expiresInSeconds?: number
 }
 
@@ -58,16 +62,66 @@ function assertSafeStorageKey(key: string): string {
   return normalized
 }
 
+export function buildContentDisposition(
+  filename: string,
+  disposition: ContentDispositionMode = 'attachment',
+): string {
+  const safeDisplay =
+    Array.from(filename, (ch) => {
+      const code = ch.charCodeAt(0)
+      return code < 0x20 || code === 0x7f ? '_' : ch
+    })
+      .join('')
+      .trim()
+      .slice(0, 120) || 'materi-iklan'
+
+  // RFC 6266 quoted-string fallback: pure printable ASCII without quotes, backslash, or semicolons
+  const asciiFallback =
+    Array.from(safeDisplay, (ch) => {
+      const code = ch.charCodeAt(0)
+      if (code < 0x20 || code > 0x7e || ch === '"' || ch === '\\' || ch === ';') return '_'
+      return ch
+    }).join('') || 'materi-iklan'
+
+  // RFC 5987 ext-value: percent-encode characters outside attr-char (including ! ' ( ) *) required by Backblaze B2
+  const encodedRfc5987 = encodeURIComponent(safeDisplay).replace(
+    /[!'()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+  )
+
+  return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedRfc5987}`
+}
+
 export function buildContentDispositionAttachment(filename: string): string {
-  const safeAscii = filename.replace(/["\\\r\n]/g, '_').slice(0, 120) || 'materi-iklan'
-  const encoded = encodeURIComponent(safeAscii)
-  return `attachment; filename="${safeAscii}"; filename*=UTF-8''${encoded}`
+  return buildContentDisposition(filename, 'attachment')
+}
+
+interface AwsSdkErrorLike {
+  name?: unknown
+  Code?: unknown
+  message?: unknown
+  $metadata?: { httpStatusCode?: unknown }
+}
+
+function extractStorageErrorMeta(error: unknown): {
+  errName: string
+  errCode: string | null
+  httpStatus: number | null
+} {
+  const err = error as AwsSdkErrorLike | null
+  return {
+    errName: typeof err?.name === 'string' ? err.name : 'UnknownError',
+    errCode: typeof err?.Code === 'string' ? err.Code : null,
+    httpStatus:
+      typeof err?.$metadata?.httpStatusCode === 'number' ? err.$metadata.httpStatusCode : null,
+  }
 }
 
 export class B2S3StorageAdapter implements StorageAdapter {
   public readonly driver = 'b2' as const
   private readonly client: S3Client
   private readonly bucket: string
+  private readonly logger: Logger | undefined
 
   constructor(
     config: {
@@ -77,8 +131,10 @@ export class B2S3StorageAdapter implements StorageAdapter {
       keyId: string
       appKey: string
     },
+    logger?: Logger,
   ) {
     this.bucket = config.bucket
+    this.logger = logger
     this.client = new S3Client({
       endpoint: config.endpoint,
       region: config.region,
@@ -104,7 +160,8 @@ export class B2S3StorageAdapter implements StorageAdapter {
         }),
       )
       return { key }
-    } catch {
+    } catch (error) {
+      this.logger?.error(extractStorageErrorMeta(error), 'Backblaze B2 object upload failed')
       throw new AppError(
         502,
         'STORAGE_UPLOAD_FAILED',
@@ -124,7 +181,10 @@ export class B2S3StorageAdapter implements StorageAdapter {
         Bucket: this.bucket,
         Key: key,
         ResponseContentType: input.contentType,
-        ResponseContentDisposition: buildContentDispositionAttachment(input.downloadFilename),
+        ResponseContentDisposition: buildContentDisposition(
+          input.downloadFilename,
+          input.disposition ?? 'attachment',
+        ),
       })
       const url = await getSignedUrl(this.client, command, { expiresIn: expiresInSeconds })
       return {
@@ -132,7 +192,8 @@ export class B2S3StorageAdapter implements StorageAdapter {
         url,
         expiresInSeconds,
       }
-    } catch {
+    } catch (error) {
+      this.logger?.error(extractStorageErrorMeta(error), 'Backblaze B2 presigned URL failed')
       throw new AppError(
         502,
         'STORAGE_ACCESS_FAILED',
@@ -150,8 +211,9 @@ export class B2S3StorageAdapter implements StorageAdapter {
           Key: safeKey,
         }),
       )
-    } catch {
+    } catch (error) {
       // Best-effort cleanup; avoid breaking primary delete flow if blob is already gone
+      this.logger?.warn(extractStorageErrorMeta(error), 'Backblaze B2 best-effort delete failed')
     }
   }
 }
@@ -242,6 +304,7 @@ export function createStorageAdapter(
     AppEnv,
     'STORAGE_DRIVER' | 'STORAGE_LOCAL_DIR' | 'B2_ENDPOINT' | 'B2_REGION' | 'B2_BUCKET' | 'B2_KEY_ID' | 'B2_APP_KEY'
   >,
+  logger?: Logger,
 ): StorageAdapter {
   if (
     env.STORAGE_DRIVER === 'b2' &&
@@ -251,13 +314,16 @@ export function createStorageAdapter(
     env.B2_KEY_ID &&
     env.B2_APP_KEY
   ) {
-    return new B2S3StorageAdapter({
-      endpoint: env.B2_ENDPOINT,
-      region: env.B2_REGION,
-      bucket: env.B2_BUCKET,
-      keyId: env.B2_KEY_ID,
-      appKey: env.B2_APP_KEY,
-    })
+    return new B2S3StorageAdapter(
+      {
+        endpoint: env.B2_ENDPOINT,
+        region: env.B2_REGION,
+        bucket: env.B2_BUCKET,
+        keyId: env.B2_KEY_ID,
+        appKey: env.B2_APP_KEY,
+      },
+      logger,
+    )
   }
   return new LocalDiskStorageAdapter(env.STORAGE_LOCAL_DIR)
 }

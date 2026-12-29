@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import type { OrderStatus, Prisma, PrismaClient } from '@prisma/client'
-import type { StorageAccessResult, StorageAdapter } from '../adapters/storage.adapter.js'
+import type {
+  ContentDispositionMode,
+  StorageAccessResult,
+  StorageAdapter,
+} from '../adapters/storage.adapter.js'
 import { AppError } from '../domain/errors.js'
 import {
   detectAllowedFileMagic,
@@ -30,6 +34,13 @@ const MATERIAL_DELETABLE_STATUSES: ReadonlySet<OrderStatus> = new Set([
   'BRIEF_SUBMITTED',
 ])
 
+// Strictly allow inline display only for magic-byte-verified raster images (never PDF/SVG/HTML)
+const INLINE_SAFE_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+])
+
 export interface MaterialUploadResultDto {
   materials: OrderRecordDto['materials']
   order: OrderRecordDto
@@ -49,6 +60,7 @@ export type MaterialAccessLookupResult =
       access: StorageAccessResult
       filename: string
       mimeType: string
+      disposition: ContentDispositionMode
       driver: StorageAdapter['driver']
     }
 
@@ -456,6 +468,7 @@ export class PostTransactionService {
     actor: { id: string; role: 'CUSTOMER' | 'ADMIN' },
     orderId: string,
     materialId: string,
+    requestedDisposition: ContentDispositionMode = 'attachment',
   ): Promise<MaterialAccessLookupResult> {
     const material = await this.prisma.orderMaterial.findFirst({
       where: {
@@ -489,10 +502,15 @@ export class PostTransactionService {
     }
 
     const contentType = material.mimeType ?? 'application/octet-stream'
+    const effectiveDisposition: ContentDispositionMode =
+      requestedDisposition === 'inline' && INLINE_SAFE_IMAGE_MIME_TYPES.has(contentType)
+        ? 'inline'
+        : 'attachment'
     const access = await this.storage.getAccessUrlOrStream({
       key: material.storagePath,
       downloadFilename: material.urlOrFileName,
       contentType,
+      disposition: effectiveDisposition,
       expiresInSeconds: 300,
     })
 
@@ -501,6 +519,7 @@ export class PostTransactionService {
       access,
       filename: material.urlOrFileName,
       mimeType: contentType,
+      disposition: effectiveDisposition,
       driver: this.storage.driver,
     }
   }

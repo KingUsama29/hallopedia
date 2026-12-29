@@ -4,6 +4,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { seedCatalog } from '../../prisma/seed.js'
 import {
+  buildContentDisposition,
   LocalDiskStorageAdapter,
   MemoryStorageAdapter,
 } from '../../src/adapters/storage.adapter.js'
@@ -473,8 +474,8 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
       .post(`/api/orders/${paidOrder.id}/materials`)
       .set('Origin', TEST_ORIGIN)
       .set('Cookie', customerACookie)
-      .attach('files', VALID_PNG_BYTES, { filename: '../../banner-promo.png', contentType: 'image/png' })
-      .attach('files', VALID_PDF_BYTES, { filename: 'brief-resmi.pdf', contentType: 'application/pdf' })
+      .attach('files', VALID_PNG_BYTES, { filename: '../../Screenshot (1).png', contentType: 'image/png' })
+      .attach('files', VALID_PDF_BYTES, { filename: 'brief-resmi (final).pdf', contentType: 'application/pdf' })
     expect(uploadRes.status).toBe(201)
     expect(uploadRes.body.data.materials).toHaveLength(2)
     expect(memoryStorage.objects.size).toBe(2)
@@ -482,13 +483,17 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
     const storedKeys = Array.from(memoryStorage.objects.keys())
     for (const key of storedKeys) {
       expect(key).toMatch(new RegExp(`^orders/${paidOrder.id}/[0-9a-f-]{36}\\.(png|pdf)$`))
-      expect(key).not.toContain('banner-promo')
+      expect(key).not.toContain('Screenshot')
     }
 
     const pngMaterial = uploadRes.body.data.materials.find(
       (m: { mimeType?: string }) => m.mimeType === 'image/png',
     ) as { id: string; urlOrFileName: string; storagePath?: string }
+    const pdfMaterial = uploadRes.body.data.materials.find(
+      (m: { mimeType?: string }) => m.mimeType === 'application/pdf',
+    ) as { id: string; urlOrFileName: string }
     expect(pngMaterial).toBeDefined()
+    expect(pdfMaterial).toBeDefined()
     expect(pngMaterial.storagePath).toBeUndefined()
     expect(pngMaterial.urlOrFileName).not.toContain('..')
 
@@ -498,13 +503,39 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
       .set('Cookie', customerBCookie)
     expect(idorUrl.status).toBe(404)
 
-    // 6. Owner AND Admin can access download descriptor + binary stream with nosniff + attachment headers
-    const ownerDesc = await request(app)
-      .get(`/api/orders/${paidOrder.id}/materials/${pngMaterial.id}/url`)
+    // 6a. Owner requests inline preview for verified PNG -> disposition='inline' + RFC 5987 %28/%29
+    const ownerInlineDesc = await request(app)
+      .get(`/api/orders/${paidOrder.id}/materials/${pngMaterial.id}/url?disposition=inline`)
       .set('Cookie', customerACookie)
-    expect(ownerDesc.status).toBe(200)
-    expect(ownerDesc.body.data.url).toContain('?download=1')
+    expect(ownerInlineDesc.status).toBe(200)
+    expect(ownerInlineDesc.body.data.disposition).toBe('inline')
+    expect(ownerInlineDesc.body.data.url).toContain('?download=1&disposition=inline')
 
+    const ownerInlineStream = await request(app)
+      .get(`/api/orders/${paidOrder.id}/materials/${pngMaterial.id}/url?download=1&disposition=inline`)
+      .set('Cookie', customerACookie)
+    expect(ownerInlineStream.status).toBe(200)
+    expect(ownerInlineStream.headers['content-type']).toContain('image/png')
+    expect(ownerInlineStream.headers['content-disposition']).toContain('inline;')
+    expect(ownerInlineStream.headers['content-disposition']).toContain("filename*=UTF-8''Screenshot%20%281%29.png")
+    expect(ownerInlineStream.headers['x-content-type-options']).toBe('nosniff')
+    expect(Buffer.compare(ownerInlineStream.body as Buffer, VALID_PNG_BYTES)).toBe(0)
+
+    // 6b. PDF MUST ALWAYS force attachment even when client asks for disposition=inline (anti-active-PDF XSS)
+    const pdfInlineAttempt = await request(app)
+      .get(`/api/orders/${paidOrder.id}/materials/${pdfMaterial.id}/url?disposition=inline`)
+      .set('Cookie', customerACookie)
+    expect(pdfInlineAttempt.status).toBe(200)
+    expect(pdfInlineAttempt.body.data.disposition).toBe('attachment')
+
+    const pdfInlineStream = await request(app)
+      .get(`/api/orders/${paidOrder.id}/materials/${pdfMaterial.id}/url?download=1&disposition=inline`)
+      .set('Cookie', customerACookie)
+    expect(pdfInlineStream.status).toBe(200)
+    expect(pdfInlineStream.headers['content-disposition']).toContain('attachment;')
+    expect(pdfInlineStream.headers['content-disposition']).toContain('brief-resmi%20%28final%29.pdf')
+
+    // 6c. Admin can access attachment download stream with nosniff + RFC 5987 headers
     const adminDownload = await request(app)
       .get(`/api/orders/${paidOrder.id}/materials/${pngMaterial.id}/url?download=1`)
       .set('Cookie', adminCookie)
@@ -523,9 +554,6 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
     expect(memoryStorage.objects.size).toBe(1)
 
     // 8. Lock deletion once SCHEDULED -> 409 MATERIAL_DELETE_LOCKED
-    const pdfMaterial = uploadRes.body.data.materials.find(
-      (m: { mimeType?: string }) => m.mimeType === 'application/pdf',
-    ) as { id: string }
     await prisma.order.update({ where: { id: paidOrder.id }, data: { status: 'SCHEDULED' } })
     const lockedDel = await request(app)
       .delete(`/api/orders/${paidOrder.id}/materials/${pdfMaterial.id}`)
@@ -534,7 +562,11 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
     expect(lockedDel.status).toBe(409)
     expect(lockedDel.body.code).toBe('MATERIAL_DELETE_LOCKED')
 
-    // 9. Unit safety checks: LocalDiskStorageAdapter rejects path traversal keys & magic detector checks
+    // 9. Unit safety checks: RFC 5987 Content-Disposition, path traversal & magic detector
+    const rfc5987Header = buildContentDisposition("Foto's! (Final) *2026*; — Kopi.png", 'inline')
+    expect(rfc5987Header).toBe(
+      `inline; filename="Foto's! (Final) *2026*_ _ Kopi.png"; filename*=UTF-8''Foto%27s%21%20%28Final%29%20%2A2026%2A%3B%20%E2%80%94%20Kopi.png`,
+    )
     const localDisk = new LocalDiskStorageAdapter('./storage')
     await expect(
       localDisk.uploadObject({ key: '../escape.png', body: VALID_PNG_BYTES, contentType: 'image/png' }),

@@ -68,7 +68,7 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   const midtransAdapter = options?.midtransAdapter ?? new HttpMidtransAdapter(env)
   const paymentService = new PaymentService(prisma, env, midtransAdapter)
   const paymentController = createPaymentController(paymentService)
-  const storageAdapter = options?.storageAdapter ?? createStorageAdapter(env)
+  const storageAdapter = options?.storageAdapter ?? createStorageAdapter(env, logger)
   const postTransactionService = new PostTransactionService(prisma, storageAdapter)
   const scheduleService = new ScheduleService(prisma)
   const adminAnalyticsService = new AdminAnalyticsService(prisma)

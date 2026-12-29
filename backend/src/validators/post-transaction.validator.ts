@@ -244,6 +244,7 @@ export const OrderMaterialParamSchema = z
 export const MaterialUrlQuerySchema = z
   .object({
     download: z.enum(['0', '1']).optional(),
+    disposition: z.enum(['inline', 'attachment']).optional(),
   })
   .strict()
 
