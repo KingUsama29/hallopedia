@@ -342,11 +342,16 @@ function handlePrintOrder() {
           </dl>
 
           <div class="mt-4">
-            <div v-if="order.brief" class="rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface)] p-4 text-[var(--adm-text)]">
-              <OrderBriefReadSummary :order-id="order.id" :brief="order.brief" :materials="order.materials" />
+            <div v-if="order.brief || order.materials.length > 0" class="rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface)] p-4 text-[var(--adm-text)]">
+              <OrderBriefReadSummary
+                :order-id="order.id"
+                :brief="order.brief"
+                :materials="order.materials"
+                :allow-download="true"
+              />
             </div>
             <p v-else class="m-0 rounded-xl border border-dashed border-[var(--adm-border-strong)] p-4 text-[12px] text-[var(--adm-text-muted)]">
-              Pelanggan belum mengirimkan formulir brief lanjutan atau lampiran Google Drive. Gunakan preferensi checkout di atas atau koordinasikan via Live Chat.
+              Pelanggan belum mengirimkan formulir brief lanjutan atau lampiran materi. Gunakan preferensi checkout di atas atau koordinasikan via Live Chat.
             </p>
           </div>
         </section>

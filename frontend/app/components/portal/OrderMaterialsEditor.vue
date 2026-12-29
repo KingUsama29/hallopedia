@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useOrderMaterials } from '~/composables/useOrderMaterials'
+import OrderMaterialPreviewModal from '~/components/portal/OrderMaterialPreviewModal.vue'
+import {
+  formatMaterialFileSize,
+  getMaterialTypeBadge,
+  isPreviewableImageMaterial,
+  useOrderMaterials,
+} from '~/composables/useOrderMaterials'
 import { sanitizeGoogleDriveOrHttpsUrl, type OrderMaterialItem } from '~/data/orders'
 
 const props = withDefaults(
@@ -16,14 +22,14 @@ const props = withDefaults(
   },
 )
 
-const { addDriveMaterial, uploadFileMaterials, deleteOrderMaterial, fetchMaterialDownloadUrl } =
-  useOrderMaterials()
+const { addDriveMaterial, uploadFileMaterials, deleteOrderMaterial } = useOrderMaterials()
 
 const driveLabel = ref('')
 const driveUrl = ref('')
 const materialError = ref('')
 const isBusy = ref(false)
 const driveUrlInputRef = ref<HTMLInputElement | null>(null)
+const previewMaterial = ref<OrderMaterialItem | null>(null)
 
 function handleLabelEnter() {
   if (props.disabled || isBusy.value) return
@@ -105,16 +111,9 @@ async function removeMaterial(id: string) {
   }
 }
 
-async function handleDownloadMaterial(id: string) {
+function handleOpenPreview(item: OrderMaterialItem) {
   materialError.value = ''
-  const res = await fetchMaterialDownloadUrl(props.orderId, id)
-  if (!res.ok) {
-    materialError.value = res.error
-    return
-  }
-  if (import.meta.client) {
-    window.open(res.url, '_blank', 'noopener,noreferrer')
-  }
+  previewMaterial.value = item
 }
 
 function resolveSafeHref(raw: string): string | null {
@@ -220,9 +219,12 @@ function resolveSafeHref(raw: string): string | null {
               class="px-1.5 py-0.5 text-[9px] font-bold tracking-[1px] uppercase"
               :class="item.kind === 'GOOGLE_DRIVE' ? 'bg-[#0b0b0b] text-white' : 'border border-black/25 text-[#0b0b0b]'"
             >
-              {{ item.kind === 'GOOGLE_DRIVE' ? 'GOOGLE DRIVE' : 'BERKAS TERUNGGAH' }}
+              {{ item.kind === 'GOOGLE_DRIVE' ? 'GOOGLE DRIVE' : getMaterialTypeBadge(item) }}
             </span>
             <span class="font-bold text-[#0b0b0b]">{{ item.label }}</span>
+            <span v-if="formatMaterialFileSize(item.fileSize)" class="text-[10px] text-[#525252] tabular-nums">
+              · {{ formatMaterialFileSize(item.fileSize) }}
+            </span>
           </div>
           <a
             v-if="item.kind === 'GOOGLE_DRIVE' && resolveSafeHref(item.urlOrFileName)"
@@ -233,30 +235,40 @@ function resolveSafeHref(raw: string): string | null {
           >
             {{ item.urlOrFileName }} ↗
           </a>
-          <div v-else class="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#525252]">
-            <span class="truncate">{{ item.urlOrFileName }}</span>
-            <button
-              v-if="item.hasDownload"
-              type="button"
-              class="cursor-pointer border-0 bg-transparent p-0 text-[10px] font-bold text-[#b81d28] uppercase hover:underline"
-              @click="handleDownloadMaterial(item.id)"
-            >
-              UNDUH ↗
-            </button>
+          <div v-else class="mt-1 truncate text-[11px] text-[#525252]">
+            {{ item.urlOrFileName }}
           </div>
         </div>
 
-        <button
-          v-if="!disabled && canDelete"
-          type="button"
-          :disabled="isBusy"
-          class="min-h-[36px] cursor-pointer border border-black/20 bg-transparent px-2.5 py-1 text-[10px] font-bold tracking-[1px] text-[#525252] uppercase transition-colors hover:border-[#ed3541] hover:text-[#ed3541] disabled:opacity-40 max-lg:min-h-[44px]"
-          :aria-label="`Hapus materi ${item.label}`"
-          @click="removeMaterial(item.id)"
-        >
-          HAPUS
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            v-if="item.kind === 'UPLOADED_FILE' && item.hasDownload"
+            type="button"
+            class="min-h-[36px] cursor-pointer border border-[#0b0b0b] bg-[#0b0b0b] px-3 py-1 text-[10px] font-bold tracking-[1.1px] text-white uppercase transition-colors hover:border-[#ed3541] hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
+            @click="handleOpenPreview(item)"
+          >
+            {{ isPreviewableImageMaterial(item) ? 'LIHAT GAMBAR' : 'LIHAT PDF' }}
+          </button>
+
+          <button
+            v-if="!disabled && canDelete"
+            type="button"
+            :disabled="isBusy"
+            class="min-h-[36px] cursor-pointer border border-black/20 bg-transparent px-2.5 py-1 text-[10px] font-bold tracking-[1px] text-[#525252] uppercase transition-colors hover:border-[#ed3541] hover:text-[#ed3541] disabled:opacity-40 max-lg:min-h-[44px]"
+            :aria-label="`Hapus materi ${item.label}`"
+            @click="removeMaterial(item.id)"
+          >
+            HAPUS
+          </button>
+        </div>
       </div>
     </div>
+
+    <OrderMaterialPreviewModal
+      :order-id="orderId"
+      :material="previewMaterial"
+      :allow-download="false"
+      @close="previewMaterial = null"
+    />
   </div>
 </template>
