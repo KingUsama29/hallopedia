@@ -579,7 +579,15 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     expect(login2.status).toBe(200)
     const device2Cookies = toCookieHeader(login2.headers['set-cookie'])
 
-    // Rejects forbidden email/role fields and invalid WA format on PATCH /api/auth/me
+    // Rejects empty payload, forbidden email/role fields, and invalid WA format on PATCH /api/auth/me
+    const emptyPatch = await request(app)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', device2Cookies)
+      .send({})
+    expect(emptyPatch.status).toBe(400)
+    expect(emptyPatch.body.code).toBe('VALIDATION_ERROR')
+
     const forbiddenEmail = await request(app)
       .patch('/api/auth/me')
       .set('Origin', TEST_ORIGIN)
@@ -650,7 +658,17 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     expect(wrongCurrent.status).toBe(422)
     expect(wrongCurrent.body.code).toBe('INVALID_CURRENT_PASSWORD')
 
-    // 3. Valid password change rotates cookies and immediately revokes Device 1 session
+    // 3. Valid password change rotates cookies, revokes Device 1, and clears stale cross-device push_subscriptions (M1-04F)
+    const custId = reg.body.data.id as string
+    await prisma.pushSubscription.create({
+      data: {
+        userId: custId,
+        endpoint: 'https://fcm.googleapis.com/fcm/send/stale-device1-pwd-test',
+        p256dhKey: 'BStaleDevice1Key0123456789012345',
+        authKey: 'StaleAuthKey1234',
+      },
+    })
+
     const changed = await request(app)
       .patch('/api/auth/me/password')
       .set('Origin', TEST_ORIGIN)
@@ -661,6 +679,9 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     expect(changed.body.data.passwordHash).toBeUndefined()
     const rotatedDevice2Cookies = toCookieHeader(changed.headers['set-cookie'])
     expect(rotatedDevice2Cookies).toContain(`${ACCESS_COOKIE_NAME}=`)
+
+    const remainingCustPush = await prisma.pushSubscription.count({ where: { userId: custId } })
+    expect(remainingCustPush).toBe(0)
 
     // Device 1 is revoked immediately (401 SESSION_REVOKED)
     const dev1Probe = await request(app).get('/api/auth/me').set('Cookie', device1Cookies)
@@ -733,8 +754,28 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     expect(newAdminSession.status).toBe(200)
     expect(newAdminSession.body.data.fullName).toBe('Admin Keuangan Hallopedia')
 
-    // 5. Dedicated changePassword rate limit returns 429 after limit exceeded
-    const limitedApp = makeApp({ changePasswordLimit: 2 })
+    // 5. Dedicated updateProfile & changePassword rate limits return 429 after limit exceeded
+    const limitedApp = makeApp({ updateProfileLimit: 2, changePasswordLimit: 2 })
+    await request(limitedApp)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ fullName: 'Admin Limit 1' })
+      .expect(200)
+    await request(limitedApp)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ fullName: 'Admin Limit 2' })
+      .expect(200)
+    const thirdProfile = await request(limitedApp)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ fullName: 'Admin Limit 3' })
+    expect(thirdProfile.status).toBe(429)
+    expect(thirdProfile.body.code).toBe('RATE_LIMIT_EXCEEDED')
+
     await request(limitedApp)
       .patch('/api/auth/me/password')
       .set('Origin', TEST_ORIGIN)
@@ -752,6 +793,28 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
       .send({ currentPassword: 'Wrong3!', newPassword: 'ValidNewPass99!' })
     expect(thirdPwd.status).toBe(429)
     expect(thirdPwd.body.code).toBe('RATE_LIMIT_EXCEEDED')
+
+    // 6. All-device logout also clears persisted push_subscriptions atomically (M1-04F)
+    const adminRow = await prisma.profile.findUniqueOrThrow({
+      where: { email: 'admin-profile@auth-stage2.test' },
+      select: { id: true },
+    })
+    await prisma.pushSubscription.create({
+      data: {
+        userId: adminRow.id,
+        endpoint: 'https://fcm.googleapis.com/fcm/send/admin-logout-all-test',
+        p256dhKey: 'BAdminLogoutKey0123456789012345',
+        authKey: 'AdminLogoutAuth1',
+      },
+    })
+    await request(app)
+      .post('/api/auth/logout')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ allDevices: true })
+      .expect(200)
+    const remainingAdminPush = await prisma.pushSubscription.count({ where: { userId: adminRow.id } })
+    expect(remainingAdminPush).toBe(0)
   }, 20_000)
 })
 

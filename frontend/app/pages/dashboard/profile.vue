@@ -149,8 +149,8 @@ async function handleRevokeAllCustomerSessions() {
                   Terkunci
                 </span>
               </label>
-              <input id="cust-profile-email" type="email" :value="currentCustomer.email" disabled readonly class="portal-input !bg-[#f4f3ef]" />
-              <p class="mt-1 mb-0 text-[12px] text-[#525252]">Email dikunci untuk menjaga riwayat invoice dan autentikasi akun.</p>
+              <input id="cust-profile-email" type="email" :value="currentCustomer.email" aria-describedby="cust-profile-email-hint" disabled readonly class="portal-input !bg-[#f4f3ef]" />
+              <p id="cust-profile-email-hint" class="mt-1 mb-0 text-[12px] text-[#525252]">Email dikunci untuk menjaga riwayat invoice dan autentikasi akun.</p>
             </div>
 
             <div>
@@ -178,6 +178,7 @@ async function handleRevokeAllCustomerSessions() {
             <div
               v-if="profileStatus"
               role="status"
+              aria-live="polite"
               class="flex items-start gap-2 rounded-xl border border-emerald-700/25 border-l-4 border-l-[#047857] bg-[#ecfdf5] px-4 py-3 text-[13px] font-semibold text-[#064e3b]"
             >
               <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0" :stroke-width="2.1" aria-hidden="true" />
@@ -186,6 +187,7 @@ async function handleRevokeAllCustomerSessions() {
             <p
               v-if="profileError"
               role="alert"
+              aria-live="polite"
               class="m-0 rounded-xl border border-[#c81e2b]/30 border-l-4 border-l-[#c81e2b] bg-[#fef2f2] px-4 py-3 text-[13px] font-semibold text-[#8f141e]"
             >
               {{ profileError }}

@@ -336,7 +336,7 @@ async function handleLogout() {
             v-if="currentAdmin"
             to="/admin/profile"
             aria-label="Buka profil dan keamanan Admin"
-            class="inline-flex items-center gap-2 rounded-full border py-1 pr-1.5 pl-1.5 no-underline transition-colors sm:pr-3.5"
+            class="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-2 rounded-full border px-1.5 py-1 no-underline transition-colors max-lg:min-h-[44px] max-lg:min-w-[44px] sm:pr-3.5"
             :class="route.path.startsWith('/admin/profile') ? 'border-[#ed3541] bg-[var(--adm-accent-soft)]' : 'border-[var(--adm-border)] bg-[var(--adm-surface)] hover:border-[var(--adm-border-strong)] hover:bg-[var(--adm-surface-muted)]'"
           >
             <span class="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--adm-code-border)] bg-[var(--adm-code-bg)] text-[10px] font-black text-[var(--adm-code-text)]">{{ adminInitials }}</span>

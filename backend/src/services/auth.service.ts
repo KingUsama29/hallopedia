@@ -344,17 +344,24 @@ export class AuthService {
     allDevices: boolean,
   ): Promise<void> {
     if (!allDevices && actor.role !== 'ADMIN') return
-    const updated = await this.prisma.profile.updateMany({
-      where: {
-        id: actor.id,
-        role: actor.role,
-        tokenVersion: actor.tokenVersion,
-      },
-      data: {
-        tokenVersion: { increment: 1 },
-      },
+    const revoked = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.profile.updateMany({
+        where: {
+          id: actor.id,
+          role: actor.role,
+          tokenVersion: actor.tokenVersion,
+        },
+        data: {
+          tokenVersion: { increment: 1 },
+        },
+      })
+      if (updated.count === 0) return false
+      await tx.pushSubscription.deleteMany({
+        where: { userId: actor.id },
+      })
+      return true
     })
-    if (updated.count > 0) {
+    if (revoked) {
       this.onSessionsRevoked?.(actor.id)
     }
   }
@@ -414,26 +421,32 @@ export class AuthService {
     const nextPasswordHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS)
     const nextTokenVersion = profile.tokenVersion + 1
 
-    const updated = await this.prisma.profile.updateMany({
-      where: {
-        id: profile.id,
-        tokenVersion: profile.tokenVersion,
-      },
-      data: {
-        passwordHash: nextPasswordHash,
-        tokenVersion: nextTokenVersion,
-        failedLoginCount: 0,
-        lockedUntil: null,
-      },
-    })
+    await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.profile.updateMany({
+        where: {
+          id: profile.id,
+          tokenVersion: profile.tokenVersion,
+        },
+        data: {
+          passwordHash: nextPasswordHash,
+          tokenVersion: nextTokenVersion,
+          failedLoginCount: 0,
+          lockedUntil: null,
+        },
+      })
 
-    if (updated.count !== 1) {
-      throw new AppError(
-        409,
-        'CONCURRENT_STATE_CONFLICT',
-        'Status akun berubah secara bersamaan. Silakan muat ulang dan coba lagi.',
-      )
-    }
+      if (updated.count !== 1) {
+        throw new AppError(
+          409,
+          'CONCURRENT_STATE_CONFLICT',
+          'Status akun berubah secara bersamaan. Silakan muat ulang dan coba lagi.',
+        )
+      }
+
+      await tx.pushSubscription.deleteMany({
+        where: { userId: profile.id },
+      })
+    })
 
     this.onSessionsRevoked?.(profile.id)
 

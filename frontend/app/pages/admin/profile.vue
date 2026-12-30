@@ -186,11 +186,11 @@ async function handleRevokeAllAdminSessions() {
             />
           </div>
 
-          <div v-if="profileStatus" role="status" class="adm-badge-emerald flex items-start gap-2 rounded-xl border border-l-4 border-l-emerald-700 px-3.5 py-2.5 text-[12px] font-semibold">
+          <div v-if="profileStatus" role="status" aria-live="polite" class="adm-badge-emerald flex items-start gap-2 rounded-xl border border-l-4 border-l-emerald-700 px-3.5 py-2.5 text-[12px] font-semibold">
             <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0" :stroke-width="2" aria-hidden="true" />
             <span>{{ profileStatus }}</span>
           </div>
-          <p v-if="profileError" role="alert" class="adm-badge-crimson m-0 rounded-xl border border-l-4 border-l-[#c81e2b] px-3.5 py-2.5 text-[12px] font-semibold">
+          <p v-if="profileError" role="alert" aria-live="polite" class="adm-badge-crimson m-0 rounded-xl border border-l-4 border-l-[#c81e2b] px-3.5 py-2.5 text-[12px] font-semibold">
             {{ profileError }}
           </p>
 

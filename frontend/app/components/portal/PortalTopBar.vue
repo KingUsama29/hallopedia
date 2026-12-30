@@ -87,7 +87,7 @@ async function handleLogout() {
         </span>
       </div>
 
-      <nav data-pwa-spotlight="nav-actions" class="flex items-center gap-2 sm:gap-3" aria-label="Navigasi portal pelanggan">
+      <nav data-pwa-spotlight="nav-actions" class="flex flex-wrap items-center gap-1.5 sm:gap-3" aria-label="Navigasi portal pelanggan">
         <NuxtLink
           to="/#katalog"
           class="hidden min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold text-[#d4d4dc] no-underline transition-colors hover:bg-white/10 hover:text-white sm:inline-flex focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
@@ -99,7 +99,7 @@ async function handleLogout() {
         <template v-if="isAuthHydrated && currentCustomer">
           <NuxtLink
             to="/dashboard/orders"
-            class="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-[12px] font-bold whitespace-nowrap no-underline transition-colors max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+            class="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-2.5 text-[12px] font-bold whitespace-nowrap no-underline transition-colors sm:px-3.5 max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
             :class="
               route.path.startsWith('/dashboard/orders')
                 ? 'bg-white/15 text-white ring-1 ring-white/20'
@@ -112,7 +112,8 @@ async function handleLogout() {
               :stroke-width="2"
               aria-hidden="true"
             />
-            <span>Pesanan Saya</span>
+            <span class="hidden sm:inline">Pesanan Saya</span>
+            <span class="sm:hidden">Pesanan</span>
           </NuxtLink>
 
           <NotificationBell />
@@ -120,7 +121,7 @@ async function handleLogout() {
           <NuxtLink
             to="/dashboard/profile"
             aria-label="Buka profil dan keamanan akun"
-            class="inline-flex min-h-[40px] max-w-[190px] items-center gap-1.5 truncate rounded-full border px-3 py-1.5 text-[12px] font-semibold no-underline transition-colors max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+            class="inline-flex min-h-[40px] max-w-[190px] items-center gap-1.5 truncate rounded-full border px-2.5 py-1.5 text-[12px] font-semibold no-underline transition-colors sm:px-3 max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
             :class="
               route.path === '/dashboard/profile'
                 ? 'border-[#ed3541]/60 bg-white/15 text-white'
@@ -139,7 +140,7 @@ async function handleLogout() {
 
           <button
             type="button"
-            class="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-[12px] font-bold text-[#e5e5ea] transition-colors hover:border-[#ed3541] hover:bg-[#c81e2b] hover:text-white max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+            class="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-[12px] font-bold text-[#e5e5ea] transition-colors hover:border-[#ed3541] hover:bg-[#c81e2b] hover:text-white sm:px-3.5 max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
             @click="handleLogout"
           >
             <LogOut class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />

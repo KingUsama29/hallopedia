@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { BellRing, CheckCircle2, Eye, EyeOff, KeyRound, LogOut, ShieldCheck } from '@lucide/vue'
 import { useAppToast } from '~/composables/useAppToast'
 import { useWebPush } from '~/composables/useWebPush'
@@ -69,6 +69,13 @@ function refreshPushPermission() {
 
 onMounted(refreshPushPermission)
 
+watch(
+  () => [form.currentPassword, form.newPassword, form.confirmPassword],
+  () => {
+    if (errorMsg.value) errorMsg.value = ''
+  },
+)
+
 async function handleSubmitPassword() {
   if (isSaving.value) return
   statusMsg.value = ''
@@ -92,6 +99,9 @@ async function handleSubmitPassword() {
     form.currentPassword = ''
     form.newPassword = ''
     form.confirmPassword = ''
+    if (pushPermission.value === 'granted') {
+      void syncWebPushSubscription()
+    }
     statusMsg.value = 'Kata sandi diperbarui. Seluruh sesi aktif di perangkat lain telah dicabut otomatis.'
     toastSuccess('Kata sandi berhasil diperbarui.')
   } finally {
@@ -171,7 +181,7 @@ async function handleConfirmRevoke() {
               type="button"
               :aria-label="reveal.current ? 'Sembunyikan kata sandi saat ini' : 'Tampilkan kata sandi saat ini'"
               :aria-pressed="reveal.current"
-              class="absolute top-1/2 right-1.5 inline-flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg"
+              class="absolute top-1/2 right-1 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg"
               :class="isAdmin ? 'text-[var(--adm-text-muted)] hover:text-[var(--adm-text)]' : 'text-[#525252] hover:bg-[#f4f3ef] hover:text-[#0b0b0b]'"
               @click="reveal.current = !reveal.current"
             >
@@ -189,6 +199,7 @@ async function handleConfirmRevoke() {
               v-model="form.newPassword"
               :type="reveal.next ? 'text' : 'password'"
               autocomplete="new-password"
+              :aria-describedby="passwordStrength ? `${idPrefix}-pwd-strength` : undefined"
               required
               :class="inputClass"
               placeholder="Minimal 8 karakter, maks. 72 byte"
@@ -197,7 +208,7 @@ async function handleConfirmRevoke() {
               type="button"
               :aria-label="reveal.next ? 'Sembunyikan kata sandi baru' : 'Tampilkan kata sandi baru'"
               :aria-pressed="reveal.next"
-              class="absolute top-1/2 right-1.5 inline-flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg"
+              class="absolute top-1/2 right-1 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg"
               :class="isAdmin ? 'text-[var(--adm-text-muted)] hover:text-[var(--adm-text)]' : 'text-[#525252] hover:bg-[#f4f3ef] hover:text-[#0b0b0b]'"
               @click="reveal.next = !reveal.next"
             >
@@ -205,7 +216,7 @@ async function handleConfirmRevoke() {
               <Eye v-else class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
             </button>
           </div>
-          <p v-if="passwordStrength" class="mt-1 mb-0 text-[12px] font-semibold" :class="passwordStrength.tone">
+          <p v-if="passwordStrength" :id="`${idPrefix}-pwd-strength`" aria-live="polite" class="mt-1 mb-0 text-[12px] font-semibold" :class="passwordStrength.tone">
             Status sandi: {{ passwordStrength.label }}
           </p>
         </div>
@@ -226,7 +237,7 @@ async function handleConfirmRevoke() {
               type="button"
               :aria-label="reveal.confirm ? 'Sembunyikan konfirmasi sandi' : 'Tampilkan konfirmasi sandi'"
               :aria-pressed="reveal.confirm"
-              class="absolute top-1/2 right-1.5 inline-flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg"
+              class="absolute top-1/2 right-1 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg"
               :class="isAdmin ? 'text-[var(--adm-text-muted)] hover:text-[var(--adm-text)]' : 'text-[#525252] hover:bg-[#f4f3ef] hover:text-[#0b0b0b]'"
               @click="reveal.confirm = !reveal.confirm"
             >
@@ -239,6 +250,7 @@ async function handleConfirmRevoke() {
         <div
           v-if="statusMsg"
           role="status"
+          aria-live="polite"
           class="flex items-start gap-2 rounded-xl border border-l-4 px-3.5 py-2.5 text-[12px] font-semibold"
           :class="isAdmin ? 'adm-badge-emerald border-l-emerald-700' : 'border-emerald-700/25 border-l-[#047857] bg-[#ecfdf5] text-[#064e3b]'"
         >
@@ -248,6 +260,7 @@ async function handleConfirmRevoke() {
         <p
           v-if="errorMsg"
           role="alert"
+          aria-live="polite"
           class="m-0 rounded-xl border border-l-4 px-3.5 py-2.5 text-[12px] font-semibold"
           :class="isAdmin ? 'adm-badge-crimson border-l-[#c81e2b]' : 'border-[#c81e2b]/30 border-l-[#c81e2b] bg-[#fef2f2] text-[#8f141e]'"
         >
@@ -281,11 +294,18 @@ async function handleConfirmRevoke() {
         >
           <div class="min-w-0">
             <div
-              class="flex items-center gap-1.5 text-[12px] font-bold"
+              class="flex flex-wrap items-center gap-1.5 text-[12px] font-bold"
               :class="isAdmin ? 'text-[var(--adm-text)]' : 'text-[#0b0b0b]'"
             >
               <BellRing class="h-4 w-4" :class="isAdmin ? 'text-[var(--adm-accent-text)]' : 'text-[#c81e2b]'" :stroke-width="2" aria-hidden="true" />
               <span>{{ isAdmin ? 'Web Push Alert Admin' : 'Notifikasi Web Push Browser' }}</span>
+              <span
+                v-if="pushPermission === 'granted'"
+                class="rounded-full border px-2 py-0.5 text-[10px] font-extrabold uppercase"
+                :class="isAdmin ? 'adm-badge-emerald' : 'border-emerald-700/25 bg-[#ecfdf5] text-[#064e3b]'"
+              >
+                Aktif
+              </span>
             </div>
             <p class="mt-0.5 mb-0 text-[11px]" :class="isAdmin ? 'text-[var(--adm-text-muted)]' : 'text-[#525252]'">
               {{
@@ -293,9 +313,13 @@ async function handleConfirmRevoke() {
                   ? 'Izin notifikasi diblokir di pengaturan browser Anda.'
                   : pushPermission === 'unsupported'
                     ? 'Browser ini belum mendukung Web Push latar belakang.'
-                    : isAdmin
-                      ? 'Alert chat pelanggan, Invoice jatuh tempo Hari-H/Overdue, & pelunasan Snap.'
-                      : 'Aktifkan agar balasan Admin & pengingat jatuh tempo langsung masuk.'
+                    : pushPermission === 'granted'
+                      ? isAdmin
+                        ? 'Aktif di browser ini untuk alert chat, jatuh tempo Hari-H/Overdue, & pelunasan Snap.'
+                        : 'Aktif di browser ini untuk balasan Admin & pengingat jatuh tempo tagihan.'
+                      : isAdmin
+                        ? 'Aktifkan alert chat pelanggan, Invoice jatuh tempo Hari-H/Overdue, & pelunasan Snap.'
+                        : 'Aktifkan agar balasan Admin & pengingat jatuh tempo langsung masuk.'
               }}
             </p>
           </div>

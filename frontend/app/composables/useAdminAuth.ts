@@ -32,7 +32,7 @@ export type AdminAuthResult =
 
 let adminHydrationInFlight: Promise<AdminProfile | null> | null = null
 
-function toAdminProfile(dto: ServerAuthProfile): AdminProfile {
+function toAdminProfile(dto: ServerAuthProfile, preserveLoggedInAt?: string): AdminProfile {
   return {
     id: dto.id,
     role: 'ADMIN',
@@ -42,7 +42,7 @@ function toAdminProfile(dto: ServerAuthProfile): AdminProfile {
     brandName: dto.brandName,
     title: 'Admin Operasional & Keuangan',
     createdAt: dto.createdAt,
-    loggedInAt: new Date().toISOString(),
+    loggedInAt: preserveLoggedInAt ?? new Date().toISOString(),
   }
 }
 
@@ -158,7 +158,7 @@ export function useAdminAuth() {
           brandName,
         },
       })
-      const admin = toAdminProfile(res.data)
+      const admin = toAdminProfile(res.data, currentAdmin.value?.loggedInAt)
       currentAdmin.value = admin
       return { ok: true, admin }
     } catch (error) {
@@ -197,7 +197,7 @@ export function useAdminAuth() {
         },
       })
       if (res.data.role === 'ADMIN') {
-        currentAdmin.value = toAdminProfile(res.data)
+        currentAdmin.value = toAdminProfile(res.data, currentAdmin.value?.loggedInAt)
       }
       return { ok: true }
     } catch (error) {
