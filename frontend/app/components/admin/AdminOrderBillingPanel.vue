@@ -134,32 +134,34 @@ const handleRejectOrCancel = () =>
         </h2>
       </div>
 
-      <span
-        v-if="lastChannelLabel"
-        class="inline-flex items-center gap-1.5 rounded-full border border-[var(--adm-border)] bg-[var(--adm-surface-muted)] px-3 py-1 text-[10px] font-bold text-[var(--adm-text)] uppercase"
-      >
-        <CreditCard class="h-3.5 w-3.5 text-[var(--adm-text-muted)]" :stroke-width="2" aria-hidden="true" />
-        <span>{{ lastChannelLabel }}</span>
-      </span>
-      <span
-        v-else-if="invoiceSummary"
-        class="inline-flex items-center gap-1.5 rounded-full border border-[var(--adm-border)] bg-[var(--adm-surface-muted)] px-3 py-1 text-[10px] font-extrabold text-[var(--adm-text)] uppercase"
-      >
-        <Building2 class="h-3.5 w-3.5 text-[var(--adm-text-muted)]" :stroke-width="2" aria-hidden="true" />
-        <span>
-          {{
-            order.status === 'CANCELLED'
-              ? 'Invoice Dibatalkan'
-              : order.status === 'EXPIRED'
-                ? 'Invoice Kedaluwarsa'
-                : invoiceSummary.approvalStatus === 'APPROVED'
-                  ? 'Invoice Disetujui'
-                  : invoiceSummary.approvalStatus === 'SETTLED'
-                    ? 'Invoice Lunas'
-                    : 'Menunggu Review'
-          }}
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span
+          v-if="invoiceSummary"
+          class="inline-flex items-center gap-1.5 rounded-full border border-[var(--adm-border)] bg-[var(--adm-surface-muted)] px-3 py-1 text-[10px] font-extrabold text-[var(--adm-text)] uppercase"
+        >
+          <Building2 class="h-3.5 w-3.5 text-[var(--adm-text-muted)]" :stroke-width="2" aria-hidden="true" />
+          <span>
+            {{
+              order.status === 'CANCELLED'
+                ? 'Invoice Dibatalkan'
+                : order.status === 'EXPIRED'
+                  ? 'Invoice Kedaluwarsa'
+                  : invoiceSummary.approvalStatus === 'APPROVED'
+                    ? 'Invoice Disetujui'
+                    : invoiceSummary.approvalStatus === 'SETTLED'
+                      ? 'Invoice Lunas'
+                      : 'Menunggu Review'
+            }}
+          </span>
         </span>
-      </span>
+        <span
+          v-if="lastChannelLabel && (!invoiceSummary || invoiceSummary.approvalStatus === 'SETTLED')"
+          class="inline-flex items-center gap-1.5 rounded-full border border-[var(--adm-border)] bg-[var(--adm-surface-muted)] px-3 py-1 text-[10px] font-bold text-[var(--adm-text)] uppercase"
+        >
+          <CreditCard class="h-3.5 w-3.5 text-[var(--adm-text-muted)]" :stroke-width="2" aria-hidden="true" />
+          <span>{{ lastChannelLabel }}</span>
+        </span>
+      </div>
     </header>
 
     <div

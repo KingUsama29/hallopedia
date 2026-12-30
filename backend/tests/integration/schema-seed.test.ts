@@ -244,6 +244,24 @@ describe('Stage 1 — 17-Table PostgreSQL Schema, Constraints & Official Seed', 
         }),
       ).rejects.toThrow()
 
+      // CHECK (04E): negative invoice_reminder_count rejected by orders_invoice_reminder_count_nonneg_chk
+      await expect(
+        prisma.order.create({
+          data: {
+            orderCode: `HLP-BAD-REM-${Date.now()}`,
+            customerId: customer.id,
+            brandName: 'Brand Uji',
+            contactWhatsapp: '081234567890',
+            serviceType: 'DIRECT_POST',
+            paymentScheme: 'INVOICE',
+            totalAmount: new Prisma.Decimal('500000.00'),
+            paidAmount: new Prisma.Decimal('0.00'),
+            remainingAmount: new Prisma.Decimal('500000.00'),
+            invoiceReminderCount: -1,
+          },
+        }),
+      ).rejects.toThrow()
+
       const validOrder = await prisma.order.create({
         data: {
           orderCode: `HLP-OK-${Date.now()}`,

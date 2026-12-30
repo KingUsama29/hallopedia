@@ -342,6 +342,24 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
     expect(invoiceSnap.status).toBe(409)
     expect(invoiceSnap.body.code).toBe('INVOICE_NOT_APPROVED')
 
+    // Cross-scheme INVOICE_SETTLEMENT on FULL & DP orders rejected with 409 INVALID_PAYMENT_PURPOSE
+    const fullWrongPurpose = await request(app)
+      .post(`/api/orders/${fullOrder.id}/payments`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({ purpose: 'INVOICE_SETTLEMENT' })
+    expect(fullWrongPurpose.status).toBe(409)
+    expect(fullWrongPurpose.body.code).toBe('INVALID_PAYMENT_PURPOSE')
+
+    const dpOrderForPurposeCheck = await createTestOrder(customerACookie, 'DP', true)
+    const dpWrongPurpose = await request(app)
+      .post(`/api/orders/${dpOrderForPurposeCheck.id}/payments`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({ purpose: 'INVOICE_SETTLEMENT' })
+    expect(dpWrongPurpose.status).toBe(409)
+    expect(dpWrongPurpose.body.code).toBe('INVALID_PAYMENT_PURPOSE')
+
     // Valid Snap initiation (201)
     const pay1 = await request(app)
       .post(`/api/orders/${fullOrder.id}/payments`)
@@ -924,6 +942,11 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
     })
     expect(lateRaceHook.status).toBe(200)
     expect(lateRaceHook.body.data.reconciliationFlag).toBe(true)
+
+    const doubleSettleLog = await prisma.orderStatusLog.findFirst({
+      where: { orderId: raceInv.id, note: { contains: 'sudah tercatat lunas' } },
+    })
+    expect(doubleSettleLog).not.toBeNull()
   })
 
   it('dispatches daily automated WITA invoice reminders (H-3..Overdue) idempotently with Admin D-Day/Overdue push & manual reminder RBAC', async () => {

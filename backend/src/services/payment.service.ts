@@ -687,13 +687,26 @@ export class PaymentService {
     })
 
     const txOut = await this.prisma.$transaction(async (tx) => {
-      await tx.order.update({
-        where: { id: existing.id },
+      const updated = await tx.order.updateMany({
+        where: {
+          id: existing.id,
+          paymentScheme: 'INVOICE',
+          invoiceApprovalStatus: 'APPROVED',
+          remainingAmount: { gt: new Prisma.Decimal(0) },
+          status: { notIn: ['CANCELLED', 'EXPIRED'] },
+        },
         data: {
           invoiceLastReminderDate: toUtcDateOrNull(todayWita),
           invoiceReminderCount: { increment: 1 },
         },
       })
+      if (updated.count !== 1) {
+        throw new AppError(
+          409,
+          'CONCURRENT_STATE_CONFLICT',
+          'Status Invoice berubah secara bersamaan. Muat ulang halaman.',
+        )
+      }
 
       let messageDto: {
         id: string
@@ -960,9 +973,15 @@ export class PaymentService {
         }
       }
 
-      // Guardrail #5: Late settlement on EXPIRED/CANCELLED order or locally closed attempt -> flag reconciliation for Admin, never silently revive
+      // Guardrail #5: Late settlement on EXPIRED/CANCELLED/already-settled order or locally closed attempt -> flag reconciliation for Admin, never silently revive
       if (isLateOrClosedAttempt) {
-        const reconNote = `REKONSILIASI ADMIN: Pembayaran Midtrans (${payment.midtransOrderId}) sebesar ${formatIdrText(toIdr(payment.amount))} diterima terlambat saat pesanan berstatus ${order.status}. Status pesanan tidak diubah otomatis; harap verifikasi refund atau penerbitan ulang manual.`
+        const isAlreadySettled =
+          order.remainingAmount.lte(0) ||
+          (order.paymentScheme === 'INVOICE' && order.invoiceApprovalStatus === 'SETTLED')
+        const reconReason = isAlreadySettled
+          ? `saat tagihan pesanan sudah tercatat lunas (status ${order.status})`
+          : `terlambat saat pesanan berstatus ${order.status}`
+        const reconNote = `REKONSILIASI ADMIN: Pembayaran Midtrans (${payment.midtransOrderId}) sebesar ${formatIdrText(toIdr(payment.amount))} diterima ${reconReason}. Status pesanan tidak diubah otomatis; harap verifikasi refund atau penerbitan ulang manual.`
         await tx.orderStatusLog.create({
           data: {
             orderId: order.id,
