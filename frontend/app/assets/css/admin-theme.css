@@ -263,3 +263,61 @@ body:has(.admin-theme-root[data-admin-theme='dark']) {
     animation: none !important;
   }
 }
+
+/* =========================================
+   HALLOPEDIA CUSTOMER PORTAL — MODERN EDITORIAL UTILITIES
+   Matches Admin Light Mode Warmth: Warm Alabaster, Crisp White, Obsidian, Crimson
+   ========================================= */
+
+.portal-card {
+  background-color: #ffffff;
+  border: 1px solid rgba(11, 11, 11, 0.09);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(11, 11, 11, 0.04), 0 4px 14px rgba(11, 11, 11, 0.03);
+}
+
+.portal-card-muted {
+  background-color: #f4f3ef;
+  border: 1px solid rgba(11, 11, 11, 0.09);
+  border-radius: 0.75rem;
+}
+
+.portal-input {
+  min-height: 46px;
+  width: 100%;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(11, 11, 11, 0.16);
+  background-color: #ffffff;
+  padding: 0 0.875rem;
+  font-size: 14px;
+  color: #0b0b0b;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.portal-input::placeholder {
+  color: #737373;
+}
+
+.portal-input:focus {
+  border-color: #c81e2b;
+  box-shadow: 0 0 0 3px rgba(200, 30, 43, 0.12);
+  outline: none;
+}
+
+.portal-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 700px) {
+  .portal-input {
+    font-size: 16px;
+  }
+}
+
+@media print {
+  .portal-card {
+    box-shadow: none !important;
+    border-color: rgba(11, 11, 11, 0.25) !important;
+  }
+}

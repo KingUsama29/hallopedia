@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ArrowRight, Headset, MessageSquareMore, Send, Sparkles, X } from '@lucide/vue'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AssistantAdminTab from '~/components/ui/AssistantAdminTab.vue'
 import { useAssistantWidget } from '~/composables/useAssistantWidget'
@@ -136,27 +137,28 @@ onBeforeUnmount(() => {
         v-if="isOpen"
         id="floating-assistant-panel"
         aria-label="Asisten AI dan Chat Admin Hallopedia"
-        class="mb-3 flex max-h-[72dvh] w-[calc(100vw-2rem)] flex-col overflow-hidden border border-white/25 bg-[#0b0b0b] text-white shadow-[0_18px_48px_rgba(0,0,0,0.65)] ring-1 ring-black/50 sm:w-[400px]"
+        class="mb-3 flex max-h-[74dvh] w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-white/15 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] text-white shadow-[0_24px_60px_rgba(0,0,0,0.65)] ring-1 ring-black/40 sm:w-[410px]"
       >
         <!-- Header Widget & Switcher 2 Tab -->
-        <header class="shrink-0 border-b border-[#292929] bg-[#141414] px-4 pt-3.5 pb-3">
+        <header class="shrink-0 border-b border-white/10 bg-[#141414] px-4 pt-3.5 pb-3">
           <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 text-[10px] font-bold tracking-[1.6px] text-[#a3a3a3] uppercase">
-              <span class="h-[6px] w-[6px] rounded-full bg-[#ed3541]" aria-hidden="true"></span>
-              BANTUAN CEPAT HALLOPEDIA
+            <div class="flex items-center gap-2 text-[12px] font-bold text-white">
+              <MessageSquareMore class="h-4 w-4 text-[#ed3541]" aria-hidden="true" />
+              <span>Bantuan Cepat Hallopedia</span>
             </div>
             <button
               type="button"
-              class="inline-flex min-h-[36px] cursor-pointer items-center border border-[#292929] px-2.5 text-[10px] font-bold tracking-[1.2px] text-[#ccc] uppercase transition-colors hover:border-white hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
+              class="inline-flex min-h-[34px] cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-white/5 px-3 text-[11px] font-semibold text-[#d4d4d4] transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
               aria-label="Tutup jendela bantuan"
               @click="closeWidget({ restoreFocus: true })"
             >
-              TUTUP ✕
+              <span>Tutup</span>
+              <X class="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
 
           <div
-            class="mt-3 grid grid-cols-2 gap-1.5"
+            class="mt-3 grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-[#0b0b0b] p-1"
             role="tablist"
             aria-label="Pilih mode bantuan"
             @keydown="handleTabKeydown"
@@ -168,11 +170,12 @@ onBeforeUnmount(() => {
               role="tab"
               aria-controls="assistant-panel-ai"
               :aria-selected="activeTab === 'AI_CHAT'"
-              class="min-h-[40px] cursor-pointer border px-3 py-1.5 text-[10px] font-bold tracking-[1.3px] uppercase transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
-              :class="activeTab === 'AI_CHAT' ? 'border-[#c81e2b] bg-[#c81e2b] text-white' : 'border-[#292929] bg-[#0b0b0b] text-[#ccc] hover:border-white hover:text-white'"
+              class="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
+              :class="activeTab === 'AI_CHAT' ? 'bg-[#c81e2b] text-white' : 'bg-transparent text-[#cccccc] hover:bg-white/5 hover:text-white'"
               @click="selectTab('AI_CHAT')"
             >
-              AI CHATBOT
+              <Sparkles class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Asisten AI</span>
             </button>
             <button
               id="assistant-tab-admin"
@@ -181,14 +184,15 @@ onBeforeUnmount(() => {
               role="tab"
               aria-controls="assistant-panel-admin"
               :aria-selected="activeTab === 'ADMIN_CHAT'"
-              class="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 border px-3 py-1.5 text-[10px] font-bold tracking-[1.3px] uppercase transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
-              :class="activeTab === 'ADMIN_CHAT' ? 'border-[#c81e2b] bg-[#c81e2b] text-white' : 'border-[#292929] bg-[#0b0b0b] text-[#ccc] hover:border-white hover:text-white'"
+              class="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
+              :class="activeTab === 'ADMIN_CHAT' ? 'bg-[#c81e2b] text-white' : 'bg-transparent text-[#cccccc] hover:bg-white/5 hover:text-white'"
               @click="selectTab('ADMIN_CHAT')"
             >
-              <span>CHAT ADMIN</span>
+              <Headset class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chat Admin</span>
               <span
                 v-if="unreadBadgeCount > 0"
-                class="bg-white px-1.5 py-0.5 text-[9px] font-black text-[#0b0b0b] tabular-nums"
+                class="rounded-full bg-white px-1.5 py-0.5 text-[10px] font-black text-[#0b0b0b] tabular-nums"
               >
                 {{ unreadBadgeCount }}
               </span>
@@ -219,36 +223,41 @@ onBeforeUnmount(() => {
               :class="msg.sender === 'USER' ? 'items-end' : 'items-start'"
             >
               <div
-                class="max-w-[88%] border px-3.5 py-2.5 text-[12px] leading-[1.55] whitespace-pre-line"
-                :class="msg.sender === 'USER' ? 'border-[#c81e2b] bg-[#c81e2b] text-white' : 'border-[#292929] bg-[#141414] text-[#e5e5e5]'"
+                class="max-w-[88%] rounded-2xl border px-3.5 py-2.5 text-[13px] leading-[1.55] whitespace-pre-line"
+                :class="
+                  msg.sender === 'USER'
+                    ? 'rounded-br-sm border-[#c81e2b] bg-[#c81e2b] text-white'
+                    : 'rounded-bl-sm border-white/10 bg-[#171717] text-[#e5e5e5]'
+                "
               >
                 {{ msg.text }}
               </div>
-              <div class="mt-1 flex items-center gap-2 text-[10px] text-[#a3a3a3]">
+              <div class="mt-1 flex items-center gap-2 px-1 text-[11px] text-[#a3a3a3]">
                 <span>{{ msg.sender === 'USER' ? 'Anda' : 'Asisten AI' }} · {{ msg.timeLabel }}</span>
                 <button
                   v-if="msg.suggestAdminHandoff"
                   type="button"
-                  class="cursor-pointer border-0 bg-transparent p-0 text-[10px] font-bold tracking-[0.8px] text-[#ed3541] uppercase underline underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+                  class="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[11px] font-bold text-[#ff858d] underline underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
                   @click="handoffLastQuestionToAdmin"
                 >
-                  Tanya Admin →
+                  <span>Tanya Admin</span>
+                  <ArrowRight class="h-3 w-3" aria-hidden="true" />
                 </button>
               </div>
             </div>
           </div>
 
           <!-- Template Mengambang: klik langsung isi kotak input -->
-          <div class="shrink-0 border-t border-[#292929] bg-[#111111] px-3 pt-2.5 pb-2">
-            <div class="mb-1.5 text-[9px] font-bold tracking-[1.4px] text-[#a3a3a3] uppercase">
-              KLIK TEMPLATE UNTUK ISI PERTANYAAN:
+          <div class="shrink-0 border-t border-white/10 bg-[#121212] px-3.5 pt-2.5 pb-2.5">
+            <div class="mb-1.5 text-[11px] font-semibold text-[#a3a3a3]">
+              Pilih template pertanyaan:
             </div>
             <div class="flex flex-wrap gap-1.5">
               <button
                 v-for="chip in starterPrompts"
                 :key="chip.id"
                 type="button"
-                class="min-h-[34px] cursor-pointer border border-[#292929] bg-[#171717] px-2.5 py-1 text-[10px] font-medium text-[#e5e5e5] transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[40px]"
+                class="min-h-[34px] cursor-pointer rounded-full border border-white/15 bg-[#1b1b1b] px-3 py-1 text-[11px] font-medium text-[#e5e5e5] transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[40px]"
                 @click="applyTemplateToInput(chip)"
               >
                 {{ chip.label }}
@@ -258,7 +267,7 @@ onBeforeUnmount(() => {
 
           <!-- Form Ketik Pesan Sendiri -->
           <form
-            class="flex shrink-0 items-center gap-2 border-t border-[#292929] bg-[#0b0b0b] p-3"
+            class="flex shrink-0 items-center gap-2 border-t border-white/10 bg-[#0b0b0b] p-3"
             @submit.prevent="submitAiMessage"
           >
             <label for="floating-ai-input" class="sr-only">Pertanyaan untuk AI Chatbot</label>
@@ -268,14 +277,16 @@ onBeforeUnmount(() => {
               v-model="aiInput"
               type="text"
               placeholder="Ketik pertanyaan Anda..."
-              class="min-h-[44px] min-w-0 flex-1 border border-[#292929] bg-[#141414] px-3 text-[13px] text-white placeholder-[#888888] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
+              class="min-h-[44px] min-w-0 flex-1 rounded-xl border border-white/15 bg-[#161616] px-3.5 text-[13px] text-white placeholder-[#888888] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
             />
             <button
               type="submit"
               :disabled="!aiInput.trim()"
-              class="min-h-[44px] shrink-0 cursor-pointer bg-[#c81e2b] px-4 text-[10px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              aria-label="Kirim pertanyaan ke Asisten AI"
+              class="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[#c81e2b] px-4 text-[12px] font-bold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
-              KIRIM
+              <Send class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Kirim</span>
             </button>
           </form>
         </div>
@@ -292,14 +303,15 @@ onBeforeUnmount(() => {
         type="button"
         :aria-expanded="isOpen"
         aria-controls="floating-assistant-panel"
-        class="inline-flex min-h-[48px] cursor-pointer items-center gap-2.5 border border-white/35 border-l-[3px] border-l-[#ed3541] bg-[#141414] px-4 py-2.5 text-[11px] font-bold tracking-[1.4px] text-white uppercase shadow-[0_12px_32px_rgba(0,0,0,0.55)] ring-1 ring-black/40 transition-colors hover:border-[#ed3541] hover:bg-[#1b1b1b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+        class="inline-flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-full border border-white/25 bg-[#111111] px-5 py-2.5 text-[13px] font-bold text-white shadow-[0_14px_34px_rgba(0,0,0,0.45)] ring-1 ring-black/40 transition-colors hover:border-[#ed3541] hover:bg-[#1b1b1b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
         @click="toggleWidget"
       >
-        <span class="h-[7px] w-[7px] rounded-full bg-[#ed3541]" aria-hidden="true"></span>
-        <span>{{ isOpen ? 'TUTUP BANTUAN' : 'TANYA AI / ADMIN' }}</span>
+        <X v-if="isOpen" class="h-4 w-4 text-[#ed3541]" aria-hidden="true" />
+        <MessageSquareMore v-else class="h-4 w-4 text-[#ed3541]" aria-hidden="true" />
+        <span>{{ isOpen ? 'Tutup Bantuan' : 'Tanya AI / Admin' }}</span>
         <span
           v-if="!isOpen && unreadBadgeCount > 0"
-          class="bg-[#c81e2b] px-1.5 py-0.5 text-[10px] font-black text-white tabular-nums"
+          class="rounded-full bg-[#ed3541] px-2 py-0.5 text-[11px] font-black text-white tabular-nums"
         >
           {{ unreadBadgeCount }}
         </span>

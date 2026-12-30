@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { ExternalLink, Eye, FileText, Link2, Paperclip, Plus, Trash2, Upload } from '@lucide/vue'
 import OrderMaterialPreviewModal from '~/components/portal/OrderMaterialPreviewModal.vue'
 import {
   formatMaterialFileSize,
@@ -122,27 +123,30 @@ function resolveSafeHref(raw: string): string | null {
 </script>
 
 <template>
-  <div class="space-y-4 border border-black/15 bg-[#f6f5f2] p-4">
+  <div class="portal-card-muted space-y-4 p-4 sm:p-5">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="text-[10px] font-bold tracking-[1.4px] text-[#0b0b0b] uppercase">
-        MATERI PROMOSI &amp; TAUTAN GOOGLE DRIVE ({{ materials.length }})
+      <div class="inline-flex items-center gap-1.5 text-[13px] font-extrabold text-[#0b0b0b]">
+        <Paperclip class="h-4 w-4 text-[#c81e2b]" :stroke-width="2" aria-hidden="true" />
+        <span>Materi Promosi &amp; Tautan Google Drive ({{ materials.length }})</span>
       </div>
-      <span class="text-[10px] text-[#525252]">Google Drive · JPG / PNG / WEBP / PDF (Maks 10 MB)</span>
+      <span class="rounded-full border border-black/10 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#525252]">
+        Drive · JPG / PNG / WEBP / PDF (Maks 10 MB)
+      </span>
     </div>
 
     <p
       v-if="materialError"
       role="alert"
       aria-live="polite"
-      class="m-0 border-l-2 border-[#ed3541] bg-[#0b0b0b] px-3 py-2 text-[11px] text-white"
+      class="m-0 rounded-xl border border-[#c81e2b]/30 border-l-4 border-l-[#c81e2b] bg-[#fef2f2] px-3.5 py-2.5 text-[12px] font-semibold text-[#8f141e]"
     >
       {{ materialError }}
     </p>
 
-    <div class="grid gap-2.5 sm:grid-cols-[0.8fr_1.2fr_auto] sm:items-end">
+    <div class="grid gap-3 sm:grid-cols-[0.8fr_1.2fr_auto] sm:items-end">
       <div>
-        <label for="material-drive-label" class="mb-1 block text-[10px] font-bold tracking-[1.1px] text-[#525252] uppercase">
-          LABEL ASET
+        <label for="material-drive-label" class="mb-1.5 block text-[12px] font-bold text-[#262626]">
+          Label Aset
         </label>
         <input
           id="material-drive-label"
@@ -150,14 +154,15 @@ function resolveSafeHref(raw: string): string | null {
           :disabled="disabled || isBusy"
           type="text"
           placeholder="Contoh: Folder Video HD"
-          class="min-h-[44px] w-full border border-black/20 bg-white px-3 text-[13px] text-[#0b0b0b] focus:border-[#ed3541] focus:outline-none disabled:opacity-50 max-[700px]:text-[16px]"
+          class="portal-input"
           @keydown.enter.prevent="handleLabelEnter"
         />
       </div>
 
       <div>
-        <label for="material-drive-url" class="mb-1 block text-[10px] font-bold tracking-[1.1px] text-[#525252] uppercase">
-          TAUTAN GOOGLE DRIVE RESMI (HTTPS)
+        <label for="material-drive-url" class="mb-1.5 flex items-center gap-1.5 text-[12px] font-bold text-[#262626]">
+          <Link2 class="h-3.5 w-3.5 text-[#737373]" :stroke-width="2" aria-hidden="true" />
+          <span>Tautan Google Drive Resmi (HTTPS)</span>
         </label>
         <input
           id="material-drive-url"
@@ -166,7 +171,7 @@ function resolveSafeHref(raw: string): string | null {
           :disabled="disabled || isBusy"
           type="url"
           placeholder="https://drive.google.com/drive/folders/..."
-          class="min-h-[44px] w-full border border-black/20 bg-white px-3 text-[13px] text-[#0b0b0b] focus:border-[#ed3541] focus:outline-none disabled:opacity-50 max-[700px]:text-[16px]"
+          class="portal-input"
           @keydown.enter.prevent="handleAddDriveLink"
         />
       </div>
@@ -174,23 +179,24 @@ function resolveSafeHref(raw: string): string | null {
       <button
         type="button"
         :disabled="disabled || isBusy || !driveUrl.trim()"
-        class="min-h-[44px] cursor-pointer px-4 py-2 text-[10px] font-bold tracking-[1.2px] text-white uppercase transition-colors disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-        :class="driveUrl.trim() ? 'bg-[#ed3541] hover:bg-[#ff4754]' : 'bg-[#0b0b0b] hover:bg-[#ed3541]'"
+        class="inline-flex min-h-[46px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 py-2 text-[12px] font-bold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+        :class="driveUrl.trim() ? 'bg-[#c81e2b] hover:bg-[#ed3541]' : 'bg-[#0b0b0b] hover:bg-[#c81e2b]'"
         @click="handleAddDriveLink"
       >
-        {{ isBusy ? 'MENYIMPAN...' : 'TAMBAH LINK +' }}
+        <Plus class="h-4 w-4" :stroke-width="2.2" aria-hidden="true" />
+        <span>{{ isBusy ? 'Menyimpan...' : 'Tambah Link' }}</span>
       </button>
     </div>
 
-    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-black/10 pt-3">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.08] pt-3.5">
       <div>
         <label
           for="material-local-files"
-          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 border border-black/25 bg-white px-3.5 py-2 text-[10px] font-bold tracking-[1.2px] text-[#0b0b0b] uppercase transition-colors hover:border-[#ed3541] hover:text-[#ed3541]"
+          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-black/20 bg-white px-4 py-2 text-[12px] font-bold text-[#0b0b0b] shadow-xs transition-colors hover:border-[#c81e2b] hover:text-[#b81d28]"
           :class="disabled || isBusy ? 'pointer-events-none opacity-45' : ''"
         >
-          <span>{{ isBusy ? 'MENGUNGGAH...' : 'UNGGAH FILE (JPG/PNG/WEBP/PDF)' }}</span>
-          <span aria-hidden="true">+</span>
+          <Upload class="h-4 w-4 text-[#c81e2b]" :stroke-width="2" aria-hidden="true" />
+          <span>{{ isBusy ? 'Mengunggah...' : 'Unggah File (JPG/PNG/WEBP/PDF)' }}</span>
         </label>
         <input
           id="material-local-files"
@@ -202,27 +208,27 @@ function resolveSafeHref(raw: string): string | null {
           @change="handleFileSelect"
         />
       </div>
-      <span class="text-[11px] leading-[1.5] text-[#525252]">
-        Unggah langsung hingga 5 file (maks 10 MB/file, tervalidasi server). Untuk video mentah berukuran besar, gunakan Tautan Google Drive di atas.
+      <span class="text-[12px] leading-[1.55] text-[#525252]">
+        Unggah langsung hingga 5 file (maks 10 MB/file, tervalidasi server). Untuk video mentah besar, gunakan tautan Google Drive.
       </span>
     </div>
 
-    <div v-if="materials.length > 0" class="divide-y divide-black/10 border border-black/15 bg-white">
+    <div v-if="materials.length > 0" class="divide-y divide-black/[0.07] overflow-hidden rounded-xl border border-black/10 bg-white">
       <div
         v-for="item in materials"
         :key="item.id"
-        class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-[12px]"
+        class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13px]"
       >
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
             <span
-              class="px-1.5 py-0.5 text-[9px] font-bold tracking-[1px] uppercase"
-              :class="item.kind === 'GOOGLE_DRIVE' ? 'bg-[#0b0b0b] text-white' : 'border border-black/25 text-[#0b0b0b]'"
+              class="rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase"
+              :class="item.kind === 'GOOGLE_DRIVE' ? 'bg-[#0b0b0b] text-white' : 'border border-black/15 bg-[#f4f3ef] text-[#0b0b0b]'"
             >
-              {{ item.kind === 'GOOGLE_DRIVE' ? 'GOOGLE DRIVE' : getMaterialTypeBadge(item) }}
+              {{ item.kind === 'GOOGLE_DRIVE' ? 'Google Drive' : getMaterialTypeBadge(item) }}
             </span>
             <span class="font-bold text-[#0b0b0b]">{{ item.label }}</span>
-            <span v-if="formatMaterialFileSize(item.fileSize)" class="text-[10px] text-[#525252] tabular-nums">
+            <span v-if="formatMaterialFileSize(item.fileSize)" class="text-[11px] font-medium text-[#737373] tabular-nums">
               · {{ formatMaterialFileSize(item.fileSize) }}
             </span>
           </div>
@@ -231,11 +237,12 @@ function resolveSafeHref(raw: string): string | null {
             :href="resolveSafeHref(item.urlOrFileName)!"
             target="_blank"
             rel="noopener noreferrer"
-            class="mt-1 block truncate text-[11px] font-semibold text-[#ed3541] no-underline hover:underline"
+            class="mt-1 inline-flex max-w-full items-center gap-1 truncate text-[12px] font-semibold text-[#b81d28] no-underline hover:underline"
           >
-            {{ item.urlOrFileName }} ↗
+            <span class="truncate">{{ item.urlOrFileName }}</span>
+            <ExternalLink class="h-3.5 w-3.5 shrink-0" :stroke-width="2" aria-hidden="true" />
           </a>
-          <div v-else class="mt-1 truncate text-[11px] text-[#525252]">
+          <div v-else class="mt-0.5 truncate text-[12px] text-[#525252]">
             {{ item.urlOrFileName }}
           </div>
         </div>
@@ -244,21 +251,24 @@ function resolveSafeHref(raw: string): string | null {
           <button
             v-if="item.kind === 'UPLOADED_FILE' && item.hasDownload"
             type="button"
-            class="min-h-[36px] cursor-pointer border border-[#0b0b0b] bg-[#0b0b0b] px-3 py-1 text-[10px] font-bold tracking-[1.1px] text-white uppercase transition-colors hover:border-[#ed3541] hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
+            class="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full bg-[#0b0b0b] px-3.5 py-1.5 text-[12px] font-bold text-white transition-colors hover:bg-[#c81e2b] max-lg:min-h-[44px]"
             @click="handleOpenPreview(item)"
           >
-            {{ isPreviewableImageMaterial(item) ? 'LIHAT GAMBAR' : 'LIHAT PDF' }}
+            <Eye v-if="isPreviewableImageMaterial(item)" class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <FileText v-else class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <span>{{ isPreviewableImageMaterial(item) ? 'Lihat Gambar' : 'Lihat PDF' }}</span>
           </button>
 
           <button
             v-if="!disabled && canDelete"
             type="button"
             :disabled="isBusy"
-            class="min-h-[36px] cursor-pointer border border-black/20 bg-transparent px-2.5 py-1 text-[10px] font-bold tracking-[1px] text-[#525252] uppercase transition-colors hover:border-[#ed3541] hover:text-[#ed3541] disabled:opacity-40 max-lg:min-h-[44px]"
+            class="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-full border border-black/15 bg-white px-3 py-1.5 text-[12px] font-bold text-[#525252] transition-colors hover:border-[#c81e2b] hover:text-[#b81d28] disabled:opacity-40 max-lg:min-h-[44px]"
             :aria-label="`Hapus materi ${item.label}`"
             @click="removeMaterial(item.id)"
           >
-            HAPUS
+            <Trash2 class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <span>Hapus</span>
           </button>
         </div>
       </div>

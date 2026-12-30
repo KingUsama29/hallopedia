@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, toRef, watch } from 'vue'
+import { ArrowRight, CheckCircle2, Clock, CreditCard, ExternalLink, RefreshCw, ShieldCheck, X } from '@lucide/vue'
 import { useMidtransSnap } from '~/composables/useMidtransSnap'
 import { useModalAccessibility } from '~/composables/useModalAccessibility'
 import { handleRadioGroupKeydown } from '~/composables/useRadioGroupNavigation'
@@ -117,7 +118,6 @@ async function handleLaunchMidtransSnap() {
       return
     }
 
-    // Never trust client callback payload — always reconcile authoritative status via Express -> Midtrans Status API
     statusNotice.value = 'Memverifikasi status pembayaran langsung ke server Hallopedia...'
     const recon = await reconcileOrderPayment(props.order.id, init.payment.paymentId)
     if (!recon.ok) {
@@ -174,13 +174,13 @@ async function handleManualReconcile() {
       enter-active-class="transition-opacity duration-200 ease-out motion-reduce:transition-none"
       enter-from-class="opacity-0"
       enter-to-class="opacity-100"
-      leave-active-class="transition-opacity duration-200 ease-in motion-reduce:transition-none"
+      leave-active-class="transition-opacity duration-150 ease-in motion-reduce:transition-none"
       leave-from-class="opacity-100"
       leave-to-class="opacity-0"
     >
       <div
         v-if="isOpen && order"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-[2px]"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
         role="dialog"
         aria-modal="true"
         aria-labelledby="payment-modal-title"
@@ -189,15 +189,15 @@ async function handleManualReconcile() {
         <div
           ref="panelRef"
           data-lenis-prevent
-          class="editorial-scrollbar max-h-[90dvh] w-full max-w-[520px] overflow-y-auto border border-white/25 bg-[#0b0b0b] p-6 text-white shadow-[0_24px_64px_rgba(0,0,0,0.65)] sm:p-7"
+          class="editorial-scrollbar max-h-[90dvh] w-full max-w-[540px] overflow-y-auto rounded-2xl border border-white/15 bg-[#0b0b0b] p-6 text-white shadow-[0_24px_64px_rgba(0,0,0,0.65)] sm:p-7"
         >
-          <div class="flex items-start justify-between gap-4 border-b border-[#292929] pb-4">
+          <div class="flex items-start justify-between gap-4 border-b border-white/12 pb-4">
             <div>
-              <div class="flex items-center gap-2 text-[10px] font-bold tracking-[1.6px] text-[#ed3541] uppercase">
-                <span class="h-[6px] w-[6px] rounded-full bg-[#ed3541]" aria-hidden="true"></span>
-                PEMBAYARAN RESMI MIDTRANS SNAP
+              <div class="inline-flex items-center gap-2 text-[11px] font-bold tracking-[0.8px] text-[#ff6b74] uppercase">
+                <CreditCard class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+                <span>Pembayaran Resmi Midtrans Snap</span>
               </div>
-              <h2 id="payment-modal-title" class="mt-2 mb-0 text-[20px] font-extrabold tracking-[-0.03em] text-white">
+              <h2 id="payment-modal-title" class="mt-1.5 mb-0 text-[22px] font-extrabold tracking-[-0.02em] text-white tabular-nums">
                 {{ order.orderCode }}
               </h2>
             </div>
@@ -205,34 +205,34 @@ async function handleManualReconcile() {
               ref="closeButtonRef"
               type="button"
               :disabled="isProcessing"
-              class="min-h-[40px] cursor-pointer border border-[#292929] px-3 py-1.5 text-[10px] font-bold tracking-[1.4px] text-[#ccc] uppercase transition-colors hover:border-white hover:text-white disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+              class="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-[#d4d4dc] transition-colors hover:border-white hover:text-white disabled:opacity-50 max-lg:min-h-[44px] max-lg:min-w-[44px]"
               aria-label="Tutup panel pembayaran"
               @click="emit('close')"
             >
-              TUTUP ✕
+              <X class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
             </button>
           </div>
 
-          <div class="mt-5 border border-[#292929] bg-[#141414] p-4">
-            <div class="text-[10px] tracking-[1.4px] text-[#a3a3a3] uppercase">{{ paymentStageLabel }}</div>
-            <div class="mt-1 text-[28px] font-black tracking-[-0.04em] text-white tabular-nums">
+          <div class="mt-5 rounded-xl border border-white/12 bg-[#161619] p-4">
+            <div class="text-[12px] font-semibold text-[#b8b8c0]">{{ paymentStageLabel }}</div>
+            <div class="mt-1 text-[28px] font-black tracking-[-0.03em] text-white tabular-nums">
               {{ formatIdr(amountDueIdr) }}
             </div>
-            <div class="mt-1 text-[11px] text-[#ccc]">
+            <div class="mt-1 text-[12px] text-[#d4d4dc]">
               {{ order.sourceName }} · {{ order.brandName }}
             </div>
             <div
               v-if="paymentExpiryLabel"
-              class="mt-3 border-t border-[#292929] pt-2.5 text-[11px] leading-[1.5] text-[#e5e5e5]"
+              class="mt-3 flex items-center gap-2 border-t border-white/10 pt-2.5 text-[12px] text-[#e5e5ea]"
             >
-              <span class="font-bold text-[#ed3541]">BATAS BAYAR {{ ORDER_PAYMENT_EXPIRY_HOURS }} JAM:</span>
-              {{ paymentExpiryLabel }}
+              <Clock class="h-4 w-4 shrink-0 text-[#ff6b74]" :stroke-width="2" aria-hidden="true" />
+              <span><strong class="text-[#ff6b74]">Batas Bayar {{ ORDER_PAYMENT_EXPIRY_HOURS }} Jam:</strong> {{ paymentExpiryLabel }}</span>
             </div>
           </div>
 
           <div class="mt-5">
-            <div class="mb-2.5 text-[10px] font-bold tracking-[1.6px] text-[#a3a3a3] uppercase">
-              PILIH KANAL PEMBAYARAN UTAMA
+            <div class="mb-2.5 text-[12px] font-bold text-[#d4d4dc]">
+              Pilih Kanal Pembayaran Utama
             </div>
             <div
               class="space-y-2"
@@ -248,54 +248,50 @@ async function handleManualReconcile() {
                 :disabled="isProcessing"
                 :tabindex="selectedChannel === ch.value ? 0 : -1"
                 :aria-checked="selectedChannel === ch.value"
-                class="flex w-full cursor-pointer items-center justify-between gap-3 border px-3.5 py-3 text-left transition-colors disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-                :class="selectedChannel === ch.value ? 'border-[#ed3541] bg-[#171717] text-white' : 'border-[#292929] bg-transparent text-[#ccc] hover:border-white/40'"
+                class="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+                :class="
+                  selectedChannel === ch.value
+                    ? 'border-[#ed3541] bg-[#1e1e24] text-white'
+                    : 'border-white/12 bg-white/[0.03] text-[#d4d4dc] hover:border-white/30'
+                "
                 @click="selectedChannel = ch.value"
               >
                 <div>
-                  <div class="text-[12px] font-bold text-white">{{ ch.label }}</div>
-                  <div class="mt-0.5 text-[11px] text-[#a3a3a3]">{{ ch.hint }}</div>
+                  <div class="text-[13px] font-bold text-white">{{ ch.label }}</div>
+                  <div class="mt-0.5 text-[12px] text-[#a6a6b0]">{{ ch.hint }}</div>
                 </div>
-                <span
-                  class="flex h-4 w-4 shrink-0 items-center justify-center border"
-                  :class="selectedChannel === ch.value ? 'border-[#ed3541] bg-[#ed3541]' : 'border-[#525252]'"
+                <CheckCircle2
+                  v-if="selectedChannel === ch.value"
+                  class="h-5 w-5 shrink-0 text-[#ed3541]"
+                  :stroke-width="2.2"
                   aria-hidden="true"
-                >
-                  <span v-if="selectedChannel === ch.value" class="h-1.5 w-1.5 bg-white"></span>
-                </span>
+                />
+                <span v-else class="h-4 w-4 shrink-0 rounded-full border border-white/30" aria-hidden="true"></span>
               </button>
             </div>
           </div>
 
-          <p
-            v-if="statusNotice"
-            role="status"
-            aria-live="polite"
-            class="mt-4 mb-0 border-l-2 border-white bg-[#141414] px-3 py-2 text-[11px] text-[#e5e5e5]"
-          >
+          <p v-if="statusNotice" role="status" aria-live="polite" class="mt-4 mb-0 rounded-xl border border-white/15 bg-[#161619] px-3.5 py-2.5 text-[12px] text-[#e5e5ea]">
             {{ statusNotice }}
           </p>
-          <p
-            v-if="errorMessage"
-            role="alert"
-            class="mt-4 mb-0 border-l-2 border-[#ed3541] bg-[#171717] px-3 py-2 text-[11px] text-[#ff8a92]"
-          >
+          <p v-if="errorMessage" role="alert" class="mt-4 mb-0 rounded-xl border border-[#ed3541]/40 bg-[#ed3541]/15 px-3.5 py-2.5 text-[12px] font-semibold text-[#ffa1a8]">
             {{ errorMessage }}
           </p>
 
-          <p class="mt-4 mb-0 border-l-2 border-[#ed3541] bg-[#141414] px-3 py-2 text-[11px] leading-[1.55] text-[#ccc]">
-            Nominal dikunci server dan diverifikasi langsung ke Midtrans setelah transaksi selesai. Slot jadwal tayang baru terkunci saat pembayaran terkonfirmasi.
+          <p class="mt-4 mb-0 flex items-start gap-2 rounded-xl border border-white/10 bg-[#161619] px-3.5 py-2.5 text-[12px] leading-[1.55] text-[#c6c6ce]">
+            <ShieldCheck class="mt-0.5 h-4 w-4 shrink-0 text-[#34d399]" :stroke-width="2" aria-hidden="true" />
+            <span>Nominal dikunci server dan diverifikasi langsung ke Midtrans setelah transaksi selesai.</span>
           </p>
 
           <div class="mt-5 flex flex-col gap-2.5">
             <button
               type="button"
               :disabled="isProcessing"
-              class="flex min-h-[46px] w-full cursor-pointer items-center justify-between bg-[#c81e2b] px-5 py-3 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              class="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#c81e2b] px-5 py-3 text-[13px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-60"
               @click="handleLaunchMidtransSnap"
             >
-              <span>{{ isProcessing ? 'MEMPROSES MIDTRANS...' : 'LANJUT KE PEMBAYARAN MIDTRANS' }}</span>
-              <span aria-hidden="true">→</span>
+              <span>{{ isProcessing ? 'Memproses Midtrans...' : 'Lanjut ke Pembayaran Midtrans' }}</span>
+              <ArrowRight class="h-4 w-4" :stroke-width="2.2" aria-hidden="true" />
             </button>
 
             <a
@@ -303,19 +299,21 @@ async function handleManualReconcile() {
               :href="fallbackRedirectUrl"
               target="_blank"
               rel="noopener noreferrer"
-              class="flex min-h-[44px] w-full items-center justify-center border border-white/30 px-4 py-2.5 text-[10px] font-bold tracking-[1.4px] text-white uppercase no-underline hover:border-[#ed3541]"
+              class="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-white/25 px-4 py-2.5 text-[12px] font-bold text-white no-underline hover:border-[#ed3541]"
             >
-              BUKA HALAMAN BAYAR MIDTRANS DI TAB BARU ↗
+              <span>Buka Halaman Bayar Midtrans di Tab Baru</span>
+              <ExternalLink class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
             </a>
 
             <button
               v-if="activePaymentId"
               type="button"
               :disabled="isProcessing"
-              class="min-h-[44px] w-full cursor-pointer border border-[#292929] bg-transparent px-4 py-2.5 text-[10px] font-bold tracking-[1.4px] text-[#ccc] uppercase transition-colors hover:border-white hover:text-white disabled:opacity-50"
+              class="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-white/15 bg-transparent px-4 py-2.5 text-[12px] font-bold text-[#d4d4dc] transition-colors hover:border-white hover:text-white disabled:opacity-50"
               @click="handleManualReconcile"
             >
-              CEK ULANG STATUS PEMBAYARAN
+              <RefreshCw class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+              <span>Cek Ulang Status Pembayaran</span>
             </button>
           </div>
         </div>

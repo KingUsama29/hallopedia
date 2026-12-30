@@ -1,4 +1,13 @@
 <script setup lang="ts">
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  MessageSquare,
+  Phone,
+  ReceiptText,
+  Send,
+} from '@lucide/vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useAssistantWidget } from '~/composables/useAssistantWidget'
 import { useCatalogData } from '~/composables/useCatalogData'
@@ -70,62 +79,61 @@ onMounted(focusAdminInputIfRequested)
     data-lenis-prevent
     class="editorial-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-4"
   >
-    <p class="mt-0 mb-3 text-[12px] leading-[1.55] text-[#ccc]">
-      Punya permintaan khusus atau ingin dibantu Admin langsung? Kirim pertanyaan Anda di sini agar segera ditindaklanjuti oleh Admin PT Hallopedia.
+    <p class="mt-0 mb-3 text-[13px] leading-[1.55] text-[#d4d4d4]">
+      Punya permintaan khusus atau ingin dibantu Admin langsung? Kirim pertanyaan Anda di sini agar segera ditindaklanjuti tim PT Hallopedia.
     </p>
 
     <div
       v-if="draftSummaryLabel"
-      class="mb-3 border border-[#292929] bg-[#141414] px-3 py-2 text-[11px] text-[#ccc]"
+      class="mb-3 flex items-start gap-2 rounded-xl border border-white/10 bg-[#161616] px-3.5 py-2.5 text-[12px] text-[#e5e5e5]"
     >
-      <span class="font-bold text-[#ed3541]">NOTA TERKAIT:</span>
-      {{ draftSummaryLabel }}
+      <ReceiptText class="mt-0.5 h-4 w-4 shrink-0 text-[#ed3541]" aria-hidden="true" />
+      <span><strong class="text-[#ff858d]">Nota terkait:</strong> {{ draftSummaryLabel }}</span>
     </div>
 
     <div
       v-if="submitSuccess"
       role="status"
-      class="mb-3 border-l-2 border-emerald-500 bg-[#141414] px-3 py-2.5 text-[11px] leading-[1.5] text-emerald-300"
+      class="mb-3 flex items-start gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-[12px] leading-[1.5] text-emerald-300"
     >
-      {{ submitSuccess }}
+      <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+      <span>{{ submitSuccess }}</span>
     </div>
 
     <div
       v-if="submitError"
       role="alert"
-      class="mb-3 border-l-2 border-[#ed3541] bg-[#141414] px-3 py-2.5 text-[11px] leading-[1.5] text-[#ff858d]"
+      class="mb-3 flex items-start gap-2 rounded-xl border border-[#ed3541]/40 bg-[#ed3541]/10 px-3.5 py-2.5 text-[12px] leading-[1.5] text-[#ff858d]"
     >
-      {{ submitError }}
+      <AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-[#ed3541]" aria-hidden="true" />
+      <span>{{ submitError }}</span>
     </div>
 
-    <div v-if="adminInquiries.length > 0" class="mb-4 border-b border-[#292929] pb-3.5">
-      <div class="mb-2 text-[10px] font-bold tracking-[1.4px] text-[#a3a3a3] uppercase">
-        PERTANYAAN TERKIRIM SESI INI ({{ adminInquiries.length }})
+    <div v-if="adminInquiries.length > 0" class="mb-4 border-b border-white/10 pb-3.5">
+      <div class="mb-2 text-[11px] font-bold text-[#a3a3a3]">
+        Pertanyaan terkirim sesi ini ({{ adminInquiries.length }})
       </div>
       <div class="space-y-2">
         <div
           v-for="item in adminInquiries"
           :key="item.id"
-          class="border border-[#292929] bg-[#141414] p-3 text-[12px]"
+          class="rounded-xl border border-white/10 bg-[#161616] p-3 text-[12px]"
         >
-          <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] uppercase">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span
-              class="inline-flex items-center gap-1.5 font-bold"
-              :class="item.status === 'RESOLVED' ? 'text-emerald-400' : 'text-[#ed3541]'"
+              class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-bold"
+              :class="item.status === 'RESOLVED' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-[#ed3541]/15 text-[#ff858d]'"
             >
-              <span
-                class="h-[6px] w-[6px] rounded-full"
-                :class="item.status === 'RESOLVED' ? 'bg-emerald-400' : 'bg-[#ed3541]'"
-                aria-hidden="true"
-              ></span>
-              {{ item.status === 'RESOLVED' ? 'DITANGGAPI ADMIN' : 'MENUNGGU BALASAN ADMIN' }}
+              <CheckCircle2 v-if="item.status === 'RESOLVED'" class="h-3 w-3" aria-hidden="true" />
+              <Clock v-else class="h-3 w-3" aria-hidden="true" />
+              <span>{{ item.status === 'RESOLVED' ? 'Ditanggapi Admin' : 'Menunggu Balasan' }}</span>
             </span>
-            <span class="text-[#a3a3a3]">{{ item.resolvedAtLabel || item.createdAtLabel }}</span>
+            <span class="text-[#a3a3a3] tabular-nums">{{ item.resolvedAtLabel || item.createdAtLabel }}</span>
           </div>
-          <p class="mt-1.5 mb-0 leading-[1.5] text-white">{{ item.message }}</p>
+          <p class="mt-2 mb-0 text-[13px] leading-[1.5] text-white">{{ item.message }}</p>
           <p
             v-if="item.adminReply"
-            class="mt-2 mb-0 border-l-2 border-emerald-500 bg-[#0b0b0b] px-2.5 py-2 text-[11px] leading-[1.5] text-[#e5e5e5]"
+            class="mt-2 mb-0 rounded-lg border-l-2 border-emerald-500 bg-[#0b0b0b] px-3 py-2 text-[12px] leading-[1.5] text-[#e5e5e5]"
           >
             <strong class="text-emerald-400">Admin:</strong> {{ item.adminReply }}
           </p>
@@ -133,7 +141,7 @@ onMounted(focusAdminInputIfRequested)
       </div>
     </div>
 
-    <form class="space-y-2.5" @submit.prevent="handleSubmitAdminInquiry">
+    <form class="space-y-3" @submit.prevent="handleSubmitAdminInquiry">
       <!-- Anti-bot honeypot field (hidden from assistive tech and human visitors) -->
       <div class="sr-only" aria-hidden="true">
         <label for="floating-admin-website">Website</label>
@@ -148,8 +156,9 @@ onMounted(focusAdminInputIfRequested)
       </div>
 
       <div>
-        <label for="floating-admin-contact" class="mb-1 block text-[10px] font-bold tracking-[1.2px] text-[#a3a3a3] uppercase">
-          WHATSAPP / EMAIL KONTAK *
+        <label for="floating-admin-contact" class="mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-[#d4d4d4]">
+          <Phone class="h-3.5 w-3.5 text-[#a3a3a3]" aria-hidden="true" />
+          <span>WhatsApp / Email Kontak *</span>
         </label>
         <input
           id="floating-admin-contact"
@@ -159,13 +168,14 @@ onMounted(focusAdminInputIfRequested)
           minlength="3"
           maxlength="120"
           placeholder="Contoh: 0812xxxx atau email aktif Anda"
-          class="min-h-[44px] w-full border border-[#292929] bg-[#141414] px-3 text-[13px] text-white placeholder-[#888888] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
+          class="min-h-[44px] w-full rounded-xl border border-white/15 bg-[#161616] px-3.5 text-[13px] text-white placeholder-[#888888] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
         />
       </div>
 
       <div>
-        <label for="floating-admin-message" class="mb-1 block text-[10px] font-bold tracking-[1.2px] text-[#a3a3a3] uppercase">
-          PESAN UNTUK ADMIN *
+        <label for="floating-admin-message" class="mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-[#d4d4d4]">
+          <MessageSquare class="h-3.5 w-3.5 text-[#a3a3a3]" aria-hidden="true" />
+          <span>Pesan untuk Admin *</span>
         </label>
         <textarea
           id="floating-admin-message"
@@ -176,16 +186,17 @@ onMounted(focusAdminInputIfRequested)
           minlength="5"
           maxlength="1500"
           placeholder="Tulis pertanyaan atau detail kampanye Anda untuk Admin..."
-          class="w-full resize-none border border-[#292929] bg-[#141414] p-3 text-[13px] text-white placeholder-[#888888] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
+          class="w-full resize-none rounded-xl border border-white/15 bg-[#161616] p-3.5 text-[13px] text-white placeholder-[#888888] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
         ></textarea>
       </div>
 
       <button
         type="submit"
         :disabled="!adminMessageInput.trim() || !adminContact.trim() || isSubmitting"
-        class="min-h-[44px] w-full cursor-pointer bg-[#c81e2b] px-4 text-[11px] font-bold tracking-[1.4px] text-white uppercase transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        class="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#c81e2b] px-5 text-[13px] font-bold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
       >
-        {{ isSubmitting ? 'MENGIRIM KE ADMIN...' : 'KIRIM KE ADMIN & TUNGGU BALASAN' }}
+        <Send class="h-4 w-4" aria-hidden="true" />
+        <span>{{ isSubmitting ? 'Mengirim ke Admin...' : 'Kirim ke Admin & Tunggu Balasan' }}</span>
       </button>
     </form>
   </div>

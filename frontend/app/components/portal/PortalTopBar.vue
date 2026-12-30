@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { Building2, ClipboardList, LayoutGrid, LogIn, LogOut, UserPlus } from '@lucide/vue'
 import NotificationBell from '~/components/portal/NotificationBell.vue'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderPortal } from '~/composables/useOrderPortal'
@@ -57,71 +58,86 @@ async function handleLogout() {
 </script>
 
 <template>
-  <header class="no-print w-full border-b border-[#292929] bg-[#0b0b0b] text-white">
-    <div class="mx-auto flex min-h-[72px] max-w-[1600px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-[6%] py-3 max-[700px]:px-[5%]">
-      <div class="flex items-center gap-6">
+  <header class="no-print sticky top-0 z-30 w-full border-b border-white/10 bg-[#0b0b0b]/95 text-white backdrop-blur-md">
+    <div class="mx-auto flex min-h-[72px] max-w-[1440px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-[5%] py-2.5 sm:px-[6%]">
+      <div class="flex items-center gap-4">
         <NuxtLink
           to="/"
-          class="text-[20px] font-black tracking-[-1.4px] text-white no-underline sm:text-[22px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541]"
+          class="text-[20px] font-black tracking-[-1.2px] text-white no-underline sm:text-[22px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541]"
           aria-label="Hallopedia, kembali ke beranda"
         >
           HALLOPEDIA<span class="text-[#ed3541]">.</span>
         </NuxtLink>
 
-        <span class="hidden border-l border-[#292929] pl-6 text-[10px] tracking-[1.8px] text-[#a3a3a3] uppercase lg:inline-block">
-          PORTAL PEMESANAN PELANGGAN
+        <span class="hidden items-center gap-2 border-l border-white/15 pl-4 text-[12px] font-medium text-[#b8b8c0] lg:inline-flex">
+          <span class="h-1.5 w-1.5 rounded-full bg-[#ed3541]" aria-hidden="true"></span>
+          <span>Portal Pemesanan Pelanggan</span>
         </span>
       </div>
 
-      <nav data-pwa-spotlight="nav-actions" class="flex items-center gap-2 sm:gap-5" aria-label="Navigasi portal pelanggan">
+      <nav data-pwa-spotlight="nav-actions" class="flex items-center gap-2 sm:gap-3" aria-label="Navigasi portal pelanggan">
         <NuxtLink
           to="/#katalog"
-          class="hidden min-h-[44px] items-center text-[11px] font-semibold tracking-[1.1px] text-[#ccc] uppercase no-underline transition-colors hover:text-[#ed3541] sm:inline-flex focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541]"
+          class="hidden min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold text-[#d4d4dc] no-underline transition-colors hover:bg-white/10 hover:text-white sm:inline-flex focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
         >
-          KATALOG
+          <LayoutGrid class="h-4 w-4 text-[#a6a6b0]" :stroke-width="2" aria-hidden="true" />
+          <span>Katalog</span>
         </NuxtLink>
 
         <template v-if="isAuthHydrated && currentCustomer">
           <NuxtLink
             to="/dashboard/orders"
-            class="inline-flex min-h-[44px] items-center whitespace-nowrap text-[10px] font-bold tracking-[1.1px] uppercase no-underline transition-colors sm:text-[11px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541]"
-            :class="route.path.startsWith('/dashboard') ? 'text-[#ed3541]' : 'text-white hover:text-[#ed3541]'"
+            class="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-[12px] font-bold whitespace-nowrap no-underline transition-colors max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+            :class="
+              route.path.startsWith('/dashboard')
+                ? 'bg-white/12 text-white ring-1 ring-white/20'
+                : 'text-[#e5e5ea] hover:bg-white/10 hover:text-white'
+            "
           >
-            PESANAN SAYA
+            <ClipboardList
+              class="h-4 w-4"
+              :class="route.path.startsWith('/dashboard') ? 'text-[#ff6b74]' : 'text-[#a6a6b0]'"
+              :stroke-width="2"
+              aria-hidden="true"
+            />
+            <span>Pesanan Saya</span>
           </NuxtLink>
 
           <NotificationBell />
 
-          <span class="hidden border-l border-[#292929] pl-4 text-[11px] text-[#a3a3a3] md:inline">
-            {{ currentCustomer.brandName }}
+          <span class="hidden max-w-[180px] items-center gap-1.5 truncate rounded-full border border-white/12 bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-[#d4d4dc] md:inline-flex">
+            <Building2 class="h-3.5 w-3.5 shrink-0 text-[#a6a6b0]" :stroke-width="2" aria-hidden="true" />
+            <span class="truncate">{{ currentCustomer.brandName }}</span>
           </span>
 
           <button
             type="button"
-            class="min-h-[38px] shrink-0 cursor-pointer border border-[#292929] bg-[#141414] px-2.5 py-1.5 text-[10px] font-bold tracking-[1.2px] text-[#ccc] uppercase transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] sm:px-3 max-lg:min-h-[44px]"
+            class="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-[12px] font-bold text-[#e5e5ea] transition-colors hover:border-[#ed3541] hover:bg-[#c81e2b] hover:text-white max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
             @click="handleLogout"
           >
-            KELUAR
+            <LogOut class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <span>Keluar</span>
           </button>
         </template>
 
         <template v-else-if="isAuthHydrated">
           <NuxtLink
             to="/login"
-            class="inline-flex min-h-[44px] items-center whitespace-nowrap text-[10px] font-bold tracking-[1.2px] uppercase no-underline transition-colors sm:text-[11px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ed3541]"
-            :class="route.path === '/login' ? 'text-[#ed3541]' : 'text-white hover:text-[#ed3541]'"
+            class="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-[12px] font-bold whitespace-nowrap no-underline transition-colors max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+            :class="route.path === '/login' ? 'bg-white/12 text-white' : 'text-[#e5e5ea] hover:bg-white/10 hover:text-white'"
           >
-            MASUK
+            <LogIn class="h-4 w-4 text-[#a6a6b0]" :stroke-width="2" aria-hidden="true" />
+            <span>Masuk</span>
           </NuxtLink>
           <NuxtLink
             to="/register"
-            class="inline-flex min-h-[40px] shrink-0 items-center whitespace-nowrap border border-[#c81e2b] bg-[#c81e2b] px-3 py-1.5 text-[10px] font-bold tracking-[1.2px] text-white uppercase no-underline transition-colors hover:bg-[#ed3541] sm:px-3.5 sm:tracking-[1.3px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
+            class="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full bg-[#c81e2b] px-4 py-1.5 text-[12px] font-bold whitespace-nowrap text-white no-underline transition-colors hover:bg-[#ed3541] max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            DAFTAR AKUN
+            <UserPlus class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+            <span>Daftar Akun</span>
           </NuxtLink>
         </template>
       </nav>
     </div>
   </header>
 </template>
-

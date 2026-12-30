@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { AlertCircle, Download, Eye, FileText, RotateCcw, X } from '@lucide/vue'
 import { computed, ref, useId, watch } from 'vue'
 import { useModalAccessibility } from '~/composables/useModalAccessibility'
 import {
@@ -155,27 +156,34 @@ async function handleExplicitDownload() {
       >
         <section
           ref="panelRef"
-          class="w-full max-w-[880px] border border-[#292929] bg-[#0b0b0b] text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
+          class="w-full max-w-[880px] overflow-hidden rounded-2xl border border-white/15 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
         >
-          <header class="flex items-center justify-between gap-3 border-b border-[#292929] px-5 py-3.5">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2 text-[10px] font-bold tracking-[1.6px] text-[#a3a3a3] uppercase">
-                <span class="h-[7px] w-[7px] shrink-0 rounded-full bg-[#ed3541]" aria-hidden="true"></span>
-                <span>PRATINJAU MATERI · {{ fileTypeBadge }}</span>
-                <span v-if="fileSizeLabel" class="text-[#888]">· {{ fileSizeLabel }}</span>
+          <header class="flex items-center justify-between gap-3 border-b border-white/10 px-5 py-4">
+            <div class="flex min-w-0 flex-1 items-center gap-3">
+              <span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#ed3541]/15 text-[#ed3541]">
+                <Eye v-if="fileTypeBadge !== 'PDF'" class="h-4 w-4" aria-hidden="true" />
+                <FileText v-else class="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-[#a3a3a3]">
+                  <span>Pratinjau Materi</span>
+                  <span class="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white">{{ fileTypeBadge }}</span>
+                  <span v-if="fileSizeLabel" class="tabular-nums">{{ fileSizeLabel }}</span>
+                </div>
+                <h3 :id="titleId" class="mt-0.5 mb-0 truncate text-[14px] font-bold text-white">
+                  {{ material.urlOrFileName }}
+                </h3>
               </div>
-              <h3 :id="titleId" class="mt-1 mb-0 truncate text-[13px] font-extrabold text-white">
-                {{ material.urlOrFileName }}
-              </h3>
             </div>
             <button
               ref="closeBtnRef"
               type="button"
               aria-label="Tutup pratinjau materi"
-              class="min-h-[38px] shrink-0 cursor-pointer border border-[#292929] bg-[#141414] px-3.5 py-1 text-[10px] font-bold tracking-[1.2px] text-[#ccc] uppercase transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
+              class="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-[12px] font-semibold text-[#e5e5e5] transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
               @click="emit('close')"
             >
-              TUTUP ✕
+              <span>Tutup</span>
+              <X class="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </header>
 
@@ -186,9 +194,9 @@ async function handleExplicitDownload() {
               aria-live="polite"
               class="flex flex-col items-center gap-3 py-10 text-center"
             >
-              <span class="h-6 w-6 animate-spin rounded-full border-2 border-white/20 border-t-[#ed3541]" aria-hidden="true"></span>
-              <span class="text-[11px] font-bold tracking-[1.4px] text-[#aaaaaa] uppercase">
-                MENYIAPKAN PRATINJAU AMAN...
+              <span class="h-7 w-7 animate-spin rounded-full border-2 border-white/20 border-t-[#ed3541]" aria-hidden="true"></span>
+              <span class="text-[12px] font-semibold text-[#bdbdbd]">
+                Menyiapkan pratinjau aman...
               </span>
             </div>
 
@@ -197,51 +205,55 @@ async function handleExplicitDownload() {
                 v-if="!state.imageLoaded"
                 class="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#141414]"
               >
-                <span class="text-[11px] font-bold tracking-[1.4px] text-[#aaaaaa] uppercase">
-                  MEMUAT GAMBAR...
+                <span class="text-[12px] font-semibold text-[#bdbdbd]">
+                  Memuat gambar...
                 </span>
               </div>
               <img
                 :src="state.previewUrl"
                 :alt="`Pratinjau materi ${state.filename}`"
-                class="max-h-[66vh] max-w-full border border-[#292929] bg-[#0b0b0b] object-contain"
+                class="max-h-[66vh] max-w-full rounded-xl border border-white/10 bg-[#1b1b1b] object-contain"
                 @load="handleImageLoaded"
                 @error="handleImageError"
               />
             </template>
 
             <div v-else-if="state.status === 'pdf'" class="max-w-[460px] space-y-4 py-6 text-center">
-              <div class="mx-auto inline-flex border border-[#ed3541]/50 bg-[#0b0b0b] px-3 py-1 text-[10px] font-extrabold tracking-[1.6px] text-[#ed3541] uppercase">
-                DOKUMEN PDF TERVALIDASI
+              <div class="mx-auto inline-flex items-center gap-1.5 rounded-full border border-[#ed3541]/40 bg-[#ed3541]/15 px-3.5 py-1 text-[11px] font-bold text-[#ff858d]">
+                <FileText class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Dokumen PDF Tervalidasi</span>
               </div>
               <p class="m-0 text-[13px] leading-[1.6] text-[#d4d4d4]">
                 Demi keamanan browser, dokumen <strong class="text-white">{{ state.filename }}</strong> dibuka melalui tautan unduhan aman sementara (berlaku 5 menit).
               </p>
               <button
                 type="button"
-                class="inline-flex min-h-[44px] cursor-pointer items-center bg-[#ed3541] px-5 py-2.5 text-[11px] font-extrabold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-[#ed3541] px-5 py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 @click="openExternalUrl(state.downloadUrl)"
               >
-                UNDUH DOKUMEN PDF ↗
+                <Download class="h-4 w-4" aria-hidden="true" />
+                <span>Unduh Dokumen PDF</span>
               </button>
             </div>
 
             <div v-else-if="state.status === 'error'" role="alert" class="max-w-[460px] space-y-4 py-6 text-center">
-              <p class="m-0 border-l-2 border-[#ed3541] bg-[#0b0b0b] px-4 py-3 text-left text-[12px] leading-[1.6] text-white">
-                {{ state.message }}
-              </p>
+              <div class="flex items-start gap-2.5 rounded-xl border border-[#ed3541]/40 bg-[#0b0b0b] px-4 py-3 text-left text-[13px] leading-[1.55] text-white">
+                <AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-[#ed3541]" aria-hidden="true" />
+                <span>{{ state.message }}</span>
+              </div>
               <button
                 type="button"
-                class="inline-flex min-h-[44px] cursor-pointer items-center border border-[#ed3541] bg-transparent px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ed3541]"
+                class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-[#ed3541] bg-transparent px-5 py-2 text-[12px] font-bold text-white transition-colors hover:bg-[#ed3541]"
                 @click="loadPreview(material)"
               >
-                MUAT ULANG PRATINJAU
+                <RotateCcw class="h-4 w-4" aria-hidden="true" />
+                <span>Muat Ulang Pratinjau</span>
               </button>
             </div>
           </div>
 
-          <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-[#292929] bg-[#0b0b0b] px-5 py-3.5">
-            <div class="min-w-0 flex-1 text-[11px] leading-[1.5] text-[#aaaaaa]">
+          <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-[#0b0b0b] px-5 py-4">
+            <div class="min-w-0 flex-1 text-[12px] leading-[1.5] text-[#aaaaaa]">
               <p v-if="downloadError" role="alert" class="m-0 font-semibold text-[#ff6b74]">
                 {{ downloadError }}
               </p>
@@ -259,18 +271,19 @@ async function handleExplicitDownload() {
                 v-if="allowDownload && state.status === 'image'"
                 type="button"
                 :disabled="isDownloading"
-                class="inline-flex min-h-[40px] cursor-pointer items-center bg-[#ed3541] px-4 py-2 text-[10px] font-extrabold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ff4754] disabled:cursor-wait disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
+                class="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-full bg-[#ed3541] px-5 py-2 text-[12px] font-bold text-white transition-colors hover:bg-[#ff4754] disabled:cursor-wait disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
                 @click="handleExplicitDownload"
               >
-                {{ isDownloading ? 'MENYIAPKAN...' : 'UNDUH FILE ASLI ↗' }}
+                <Download class="h-4 w-4" aria-hidden="true" />
+                <span>{{ isDownloading ? 'Menyiapkan...' : 'Unduh File Asli' }}</span>
               </button>
               <button
                 v-else
                 type="button"
-                class="inline-flex min-h-[40px] cursor-pointer items-center border border-[#292929] bg-[#141414] px-4 py-2 text-[10px] font-bold tracking-[1.2px] text-white uppercase transition-colors hover:border-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
+                class="inline-flex min-h-[42px] cursor-pointer items-center rounded-full border border-white/15 bg-white/5 px-5 py-2 text-[12px] font-semibold text-white transition-colors hover:border-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
                 @click="emit('close')"
               >
-                SELESAI TINJAU
+                Selesai Tinjau
               </button>
             </div>
           </footer>
