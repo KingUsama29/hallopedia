@@ -33,8 +33,22 @@ export interface AiChatMessage {
   source?: 'GEMINI' | 'FAQ_FALLBACK'
 }
 
+export interface InquiryChatMessage {
+  id: string
+  senderRole: 'CUSTOMER' | 'ADMIN' | 'SYSTEM'
+  senderName: string
+  text: string
+  sentAt: string
+  readByCustomer: boolean
+  readByAdmin: boolean
+}
+
 export interface AdminInquiryItem {
   id: string
+  conversationId?: string
+  customerId?: string | null
+  customerName?: string | null
+  isRegisteredCustomer?: boolean
   contact: string
   packageContext: string | null
   message: string
@@ -42,6 +56,11 @@ export interface AdminInquiryItem {
   status: 'WAITING_ADMIN' | 'RESOLVED'
   adminReply?: string | null
   resolvedAtLabel?: string | null
+  unreadByAdminCount?: number
+  unreadByCustomerCount?: number
+  lastMessageAt?: string
+  createdAt?: string
+  messages?: InquiryChatMessage[]
 }
 
 export interface LocalAiReply {

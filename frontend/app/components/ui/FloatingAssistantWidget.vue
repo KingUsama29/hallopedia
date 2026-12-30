@@ -4,6 +4,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AssistantAdminTab from '~/components/ui/AssistantAdminTab.vue'
 import { useAssistantWidget } from '~/composables/useAssistantWidget'
 import { useCatalogData } from '~/composables/useCatalogData'
+import { useChatTyping } from '~/composables/useChatTyping'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
 import { useRealtimeEvents } from '~/composables/useRealtimeEvents'
@@ -24,7 +25,9 @@ const {
   requestFocus,
   hydrateAdminInquiries,
   fetchMyInquiries,
-  markResolvedInquiriesSeen,
+  markActiveInquiryRead,
+  applyRealtimeInquiryMessage,
+  applyRealtimeInquiryRead,
   applyRealtimeInquiryResolved,
   openWidget,
   closeWidget,
@@ -34,6 +37,7 @@ const {
 
 const route = useRoute()
 const { currentCustomer, hydrateAuth } = useCustomerAuth()
+const { recordRemoteTyping } = useChatTyping()
 const { subscribeRealtimeEvents } = useRealtimeEvents()
 let inquiryPollTimer: ReturnType<typeof setInterval> | null = null
 let stopRealtime: (() => void) | null = null
@@ -74,8 +78,7 @@ watch(focusRequestCounter, () => {
 function selectTab(tab: AssistantTab) {
   activeTab.value = tab
   if (tab === 'ADMIN_CHAT') {
-    void fetchMyInquiries({ force: true })
-    markResolvedInquiriesSeen()
+    void fetchMyInquiries({ force: true }).then(() => void markActiveInquiryRead())
   }
   requestFocus(tab === 'AI_CHAT' ? 'AI_INPUT' : 'ADMIN_TEXTAREA')
 }
@@ -86,8 +89,7 @@ function handleTabKeydown(event: KeyboardEvent) {
   const nextTab: AssistantTab = activeTab.value === 'AI_CHAT' ? 'ADMIN_CHAT' : 'AI_CHAT'
   activeTab.value = nextTab
   if (nextTab === 'ADMIN_CHAT') {
-    void fetchMyInquiries({ force: true })
-    markResolvedInquiriesSeen()
+    void fetchMyInquiries({ force: true }).then(() => void markActiveInquiryRead())
   }
   nextTick(() => {
     const tabBtn = nextTab === 'AI_CHAT' ? aiTabButtonRef.value : adminTabButtonRef.value
@@ -129,9 +131,10 @@ function syncGuestInquiryPolling() {
     clearInterval(inquiryPollTimer)
     inquiryPollTimer = null
   }
-  if (!import.meta.client || !hasWaitingInquiries.value) return
+  // Background 20s polling ONLY for guests while panel is closed (open panel uses 5s poll; logged-in uses SSE)
+  if (!import.meta.client || currentCustomer.value || !hasWaitingInquiries.value) return
   inquiryPollTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible' && !(isOpen.value && activeTab.value === 'ADMIN_CHAT')) {
       void fetchMyInquiries({ force: true, notifyNewReplies: true })
     }
   }, 20_000)
@@ -143,18 +146,34 @@ function handleVisibilityRefresh() {
   }
 }
 
-watch(hasWaitingInquiries, syncGuestInquiryPolling)
+function syncCustomerRealtime() {
+  if (!import.meta.client) return
+  if (!currentCustomer.value) {
+    stopRealtime?.()
+    stopRealtime = null
+    return
+  }
+  if (!stopRealtime) {
+    stopRealtime = subscribeRealtimeEvents({
+      onInquiryMessage: applyRealtimeInquiryMessage,
+      onInquiryRead: applyRealtimeInquiryRead,
+      onInquiryResolved: (payload) => applyRealtimeInquiryResolved(payload.inquiry),
+      onChatTyping: recordRemoteTyping,
+    })
+  }
+}
+
+watch([hasWaitingInquiries, () => currentCustomer.value?.id ?? null], () => {
+  syncGuestInquiryPolling()
+  syncCustomerRealtime()
+})
 
 onMounted(async () => {
   hydrateCatalogOverrides()
   hydrateOrderDraft(accounts.value, packages.value)
   await hydrateAuth()
   hydrateAdminInquiries(true)
-  if (currentCustomer.value) {
-    stopRealtime = subscribeRealtimeEvents({
-      onInquiryResolved: (payload) => applyRealtimeInquiryResolved(payload.inquiry),
-    })
-  }
+  syncCustomerRealtime()
   if (route.query.openAssistant === 'admin') {
     openWidget({ tab: 'ADMIN_CHAT' })
   }

@@ -2,6 +2,7 @@ import { computed, watch } from 'vue'
 import { useAdminAuth } from '~/composables/useAdminAuth'
 import { useAdminInquiries } from '~/composables/useAdminInquiries'
 import { ApiClientError, useApiClient, type ApiFieldError } from '~/composables/useApiClient'
+import { orderTypingKey, useChatTyping } from '~/composables/useChatTyping'
 import type {
   RealtimeChatMessagePayload,
   RealtimeChatReadPayload,
@@ -40,12 +41,17 @@ function clearLegacyAdminOrdersStorage() {
 export function useAdminPortal() {
   const { apiFetch } = useApiClient()
   const { currentAdmin } = useAdminAuth()
+  const { clearRemoteTyping } = useChatTyping()
   const {
     preTransactionInquiries,
     pendingInquiriesCount,
     hydratePreTransactionInquiries,
+    sendAdminInquiryMessage,
+    markAdminInquiryRead,
     replyAndResolveInquiry,
     applyAdminRealtimeInquiry,
+    applyAdminRealtimeInquiryMessage,
+    applyAdminRealtimeInquiryRead,
     resetInquiries,
   } = useAdminInquiries()
 
@@ -338,11 +344,26 @@ export function useAdminPortal() {
     }
   }
 
+  async function sendAdminConversationTyping(conversationId: string, isTyping: boolean): Promise<void> {
+    if (!import.meta.client || !conversationId) return
+    try {
+      await apiFetch(`/admin/conversations/${encodeURIComponent(conversationId)}/typing`, {
+        method: 'POST',
+        body: { isTyping },
+        retryOn401: false,
+      })
+    } catch { /* ignore ephemeral typing failure */ }
+  }
+
+  async function sendOrderAdminTyping(orderId: string, isTyping: boolean): Promise<void> {
+    const convId = getOrderById(orderId)?.conversationId
+    if (!convId) return
+    await sendAdminConversationTyping(convId, isTyping)
+  }
+
   function applyAdminRealtimeChatMessage(payload: RealtimeChatMessagePayload) {
-    if (!getOrderById(payload.orderId)) {
-      void fetchAdminOrderById(payload.orderId)
-      return
-    }
+    if (payload.message.senderRole === 'CUSTOMER') clearRemoteTyping(orderTypingKey(payload.orderId))
+    if (!getOrderById(payload.orderId)) { void fetchAdminOrderById(payload.orderId); return }
     mutateOrderById(payload.orderId, (target) => appendDedupedChatMessage(target, payload.message))
   }
 
@@ -351,30 +372,13 @@ export function useAdminPortal() {
   }
 
   return {
-    allOrders,
-    isOrdersHydrated,
-    preTransactionInquiries,
-    pendingInquiriesCount,
-    totalUnreadCustomerMessages,
-    totalInboxAttentionCount,
-    conversationThreads,
-    globalAnalytics,
-    hydrateAdminOrders,
-    fetchAdminOrderById,
-    fetchAdminAnalytics,
-    hydratePreTransactionInquiries,
-    syncExpiredOrders,
-    getOrderById,
-    approveOrderInvoice,
-    settleOrderInvoice,
-    rejectOrCancelOrder,
-    replyToOrderChat,
-    markOrderCustomerMessagesRead,
-    confirmOrderSchedule,
-    markOrderPublished,
-    replyAndResolveInquiry,
-    applyAdminRealtimeChatMessage,
-    applyAdminRealtimeChatRead,
-    applyAdminRealtimeInquiry,
+    allOrders, isOrdersHydrated, preTransactionInquiries, pendingInquiriesCount,
+    totalUnreadCustomerMessages, totalInboxAttentionCount, conversationThreads, globalAnalytics,
+    hydrateAdminOrders, fetchAdminOrderById, fetchAdminAnalytics, hydratePreTransactionInquiries,
+    syncExpiredOrders, getOrderById, approveOrderInvoice, settleOrderInvoice, rejectOrCancelOrder,
+    replyToOrderChat, markOrderCustomerMessagesRead, sendOrderAdminTyping, sendAdminConversationTyping,
+    confirmOrderSchedule, markOrderPublished, sendAdminInquiryMessage, markAdminInquiryRead,
+    replyAndResolveInquiry, applyAdminRealtimeChatMessage, applyAdminRealtimeChatRead,
+    applyAdminRealtimeInquiry, applyAdminRealtimeInquiryMessage, applyAdminRealtimeInquiryRead,
   }
 }

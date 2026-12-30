@@ -1,41 +1,22 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import {
-  CheckCheck,
-  CheckCircle2,
-  Clock,
-  ExternalLink,
-  Lock,
-  MessageSquareMore,
-  Send,
-  Video,
-} from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Check, CheckCheck, CheckCircle2, Clock, ExternalLink, Lock, MessageSquareMore, Send, Video } from '@lucide/vue'
 import OrderChatDrivePreviewModal from '~/components/portal/OrderChatDrivePreviewModal.vue'
 import { useAppToast } from '~/composables/useAppToast'
+import { orderTypingKey, useChatTyping } from '~/composables/useChatTyping'
 import { countOrderUnreadByAdmin } from '~/data/admin-analytics'
-import {
-  buildSampleAdminDriveReply,
-  extractGoogleDriveLinks,
-  parseChatMessageSegments,
-  type GoogleDriveLinkAttachment,
-} from '~/data/order-chat-preview'
+import { buildSampleAdminDriveReply, extractGoogleDriveLinks, parseChatMessageSegments, type GoogleDriveLinkAttachment } from '~/data/order-chat-preview'
 import { resolveOrderChatAccessState } from '~/data/order-chat-sync'
 import { formatShortDateTime, type OrderRecord } from '~/data/orders'
 
 const props = withDefaults(
-  defineProps<{
-    order: OrderRecord
-    compactHeader?: boolean
-    autoMarkReadOnMount?: boolean
-  }>(),
-  {
-    compactHeader: false,
-    autoMarkReadOnMount: true,
-  },
+  defineProps<{ order: OrderRecord; compactHeader?: boolean; autoMarkReadOnMount?: boolean }>(),
+  { compactHeader: false, autoMarkReadOnMount: true },
 )
 
-const { replyToOrderChat, markOrderCustomerMessagesRead } = useAdminPortal()
+const { replyToOrderChat, markOrderCustomerMessagesRead, sendOrderAdminTyping } = useAdminPortal()
 const { toastSuccess, toastError } = useAppToast()
+const { getRemoteTypingText, createTypingBroadcaster } = useChatTyping()
 
 const replyInput = ref('')
 const isSending = ref(false)
@@ -50,6 +31,13 @@ const isOrderLocked = computed(
 )
 
 const unreadCount = computed(() => countOrderUnreadByAdmin(props.order))
+const customerTypingText = computed(() =>
+  getRemoteTypingText(orderTypingKey(props.order.id), 'CUSTOMER', props.order.customerName),
+)
+
+const typingBroadcaster = createTypingBroadcaster((isTyping) => {
+  if (!isOrderLocked.value) return sendOrderAdminTyping(props.order.id, isTyping)
+})
 
 function scrollFeedToBottom() {
   nextTick(() => {
@@ -68,28 +56,20 @@ watch(
   { immediate: true },
 )
 
-watch(
-  () => props.order.id,
-  () => {
-    replyInput.value = ''
-    feedbackError.value = ''
-    feedbackStatus.value = ''
-    scrollFeedToBottom()
-  },
-)
-
-watch(
-  () => props.order.messages.length,
-  (nextLen, prevLen) => {
-    if (nextLen > (prevLen ?? 0)) {
-      scrollFeedToBottom()
-    }
-  },
-)
-
-onMounted(() => {
+watch(() => props.order.id, () => {
+  typingBroadcaster.stopTyping()
+  replyInput.value = ''
+  feedbackError.value = ''
+  feedbackStatus.value = ''
   scrollFeedToBottom()
 })
+
+watch([() => props.order.messages.length, customerTypingText], () => {
+  scrollFeedToBottom()
+})
+
+onMounted(() => scrollFeedToBottom())
+onBeforeUnmount(() => typingBroadcaster.stopTyping())
 
 function handleMarkReadNow() {
   if (unreadCount.value === 0 || isOrderLocked.value) return
@@ -113,6 +93,7 @@ async function handleSendReply() {
   if (isSending.value || isOrderLocked.value) return
   feedbackError.value = ''
   feedbackStatus.value = ''
+  typingBroadcaster.stopTyping()
   isSending.value = true
   try {
     const res = await replyToOrderChat(props.order.id, replyInput.value)
@@ -213,8 +194,14 @@ async function handleSendReply() {
               :title="msg.readByCustomer ? 'Sudah dibaca pelanggan' : 'Terkirim · Belum dibaca pelanggan'"
             >
               <CheckCheck
-                class="h-3.5 w-3.5"
-                :class="msg.readByCustomer ? 'text-[#ff6b74]' : 'text-[#888]'"
+                v-if="msg.readByCustomer"
+                class="h-3.5 w-3.5 text-[#ff6b74]"
+                :stroke-width="2.1"
+                aria-hidden="true"
+              />
+              <Check
+                v-else
+                class="h-3.5 w-3.5 text-[#888]"
                 :stroke-width="2.1"
                 aria-hidden="true"
               />
@@ -267,6 +254,13 @@ async function handleSendReply() {
           </template>
         </div>
       </article>
+
+      <div v-if="customerTypingText" class="flex items-start" aria-live="polite">
+        <div class="inline-flex items-center gap-2 rounded-2xl border border-[var(--adm-border)] bg-[var(--adm-surface)] px-3.5 py-2 text-[12px] font-medium text-[var(--adm-text-muted)]">
+          <span class="h-2 w-2 rounded-full bg-[#ed3541] animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+          <span>{{ customerTypingText }}</span>
+        </div>
+      </div>
     </div>
 
     <!-- Reply Composer -->
@@ -336,6 +330,8 @@ async function handleSendReply() {
             rows="3"
             placeholder="Tulis balasan operasional atau tempel tautan Google Drive hasil video..."
             class="w-full rounded-xl border border-[var(--adm-border-strong)] bg-[var(--adm-surface-muted)] p-3 text-[13px] text-[var(--adm-text)] placeholder:text-[var(--adm-text-muted)] focus:border-[#ed3541] focus:bg-[var(--adm-surface)] focus:outline-none max-[700px]:text-[16px]"
+            @input="typingBroadcaster.handleInput(replyInput.trim().length > 0)"
+            @blur="typingBroadcaster.stopTyping()"
           />
         </div>
 

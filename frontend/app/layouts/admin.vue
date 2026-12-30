@@ -21,6 +21,7 @@ import { useAdminAuth } from '~/composables/useAdminAuth'
 import { useAdminPortal } from '~/composables/useAdminPortal'
 import { useAdminPreferences } from '~/composables/useAdminPreferences'
 import { useCatalogData } from '~/composables/useCatalogData'
+import { useChatTyping } from '~/composables/useChatTyping'
 import { useRealtimeEvents } from '~/composables/useRealtimeEvents'
 import { useWebPush } from '~/composables/useWebPush'
 
@@ -35,7 +36,10 @@ const {
   applyAdminRealtimeChatMessage,
   applyAdminRealtimeChatRead,
   applyAdminRealtimeInquiry,
+  applyAdminRealtimeInquiryMessage,
+  applyAdminRealtimeInquiryRead,
 } = useAdminPortal()
+const { recordRemoteTyping } = useChatTyping()
 const { subscribeRealtimeEvents } = useRealtimeEvents()
 const { syncWebPushSubscription } = useWebPush()
 const {
@@ -136,7 +140,10 @@ onMounted(async () => {
   stopAdminRealtime = subscribeRealtimeEvents({
     onChatMessage: applyAdminRealtimeChatMessage,
     onChatRead: applyAdminRealtimeChatRead,
+    onChatTyping: recordRemoteTyping,
     onInquiryCreated: applyAdminRealtimeInquiry,
+    onInquiryMessage: applyAdminRealtimeInquiryMessage,
+    onInquiryRead: applyAdminRealtimeInquiryRead,
     onInquiryResolved: applyAdminRealtimeInquiry,
   })
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {

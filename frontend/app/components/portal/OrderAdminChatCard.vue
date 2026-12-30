@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ArrowRight,
+  Check,
   CheckCheck,
   Clock,
   ExternalLink,
@@ -11,24 +12,20 @@ import {
   Send,
   X,
 } from '@lucide/vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import OrderChatDrivePreviewModal from '~/components/portal/OrderChatDrivePreviewModal.vue'
 import { useAppToast } from '~/composables/useAppToast'
+import { orderTypingKey, useChatTyping } from '~/composables/useChatTyping'
 import { useOrderPortal } from '~/composables/useOrderPortal'
-import {
-  extractGoogleDriveLinks,
-  parseChatMessageSegments,
-  type GoogleDriveLinkAttachment,
-} from '~/data/order-chat-preview'
+import { extractGoogleDriveLinks, parseChatMessageSegments, type GoogleDriveLinkAttachment } from '~/data/order-chat-preview'
 import { resolveOrderChatAccessState } from '~/data/order-chat-sync'
 import { formatShortDateTime, type OrderRecord } from '~/data/orders'
 
-const props = defineProps<{
-  order: OrderRecord
-}>()
+const props = defineProps<{ order: OrderRecord }>()
 
-const { sendOrderChatMessage, markOrderMessagesAsRead } = useOrderPortal()
+const { sendOrderChatMessage, sendOrderTyping, markOrderMessagesAsRead } = useOrderPortal()
 const { toastError } = useAppToast()
+const { getRemoteTypingText, createTypingBroadcaster } = useChatTyping()
 
 const isChatOpen = ref(false)
 const isSending = ref(false)
@@ -50,13 +47,13 @@ const isOrderLocked = computed(
   () => chatAccess.value.kind === 'LOCKED_CLOSED' || chatAccess.value.kind === 'LOCKED_PUBLISHED_EXPIRED',
 )
 
-const unreadCount = computed(
-  () => props.order.messages.filter((m) => m.senderRole === 'ADMIN' && !m.readByCustomer).length,
-)
+const unreadCount = computed(() => props.order.messages.filter((m) => m.senderRole === 'ADMIN' && !m.readByCustomer).length)
+const lastMessage = computed(() => props.order.messages[props.order.messages.length - 1] ?? null)
+const adminTypingText = computed(() => getRemoteTypingText(orderTypingKey(props.order.id), 'ADMIN', 'Admin Hallopedia'))
 
-const lastMessage = computed(
-  () => props.order.messages[props.order.messages.length - 1] ?? null,
-)
+const typingBroadcaster = createTypingBroadcaster((isTyping) => {
+  if (!isOrderLocked.value) return sendOrderTyping(props.order.id, isTyping)
+})
 
 function scrollLogToBottom() {
   nextTick(() => {
@@ -65,53 +62,43 @@ function scrollLogToBottom() {
   })
 }
 
-watch(
-  () => props.order.id,
-  () => {
-    isChatOpen.value = false
-    activeDrivePreview.value = null
-    chatError.value = ''
-  },
-)
+watch(() => props.order.id, () => {
+  typingBroadcaster.stopTyping()
+  isChatOpen.value = false
+  activeDrivePreview.value = null
+  chatError.value = ''
+})
 
-watch(
-  () => props.order.messages.length,
-  (nextLen, prevLen) => {
-    if (isChatOpen.value && nextLen > (prevLen ?? 0)) {
-      scrollLogToBottom()
-      if (unreadCount.value > 0) {
-        void markOrderMessagesAsRead(props.order.id)
-      }
-    }
-  },
-)
+watch([() => props.order.messages.length, adminTypingText], ([nextLen], [prevLen]) => {
+  if (!isChatOpen.value) return
+  scrollLogToBottom()
+  if (nextLen > (prevLen ?? 0) && unreadCount.value > 0) void markOrderMessagesAsRead(props.order.id)
+})
+
+onBeforeUnmount(() => typingBroadcaster.stopTyping())
 
 function openChat(options?: { focusInput?: boolean }) {
   isChatOpen.value = true
   void markOrderMessagesAsRead(props.order.id)
   scrollLogToBottom()
-  if (options?.focusInput) {
-    nextTick(() => chatInputRef.value?.focus())
-  }
+  if (options?.focusInput) nextTick(() => chatInputRef.value?.focus())
 }
 
 function closeChat() {
+  typingBroadcaster.stopTyping()
   isChatOpen.value = false
 }
 
-defineExpose({
-  openChat,
-})
+defineExpose({ openChat })
 
 function handleAcknowledgeUnread() {
-  if (unreadCount.value > 0) {
-    void markOrderMessagesAsRead(props.order.id)
-  }
+  if (unreadCount.value > 0) void markOrderMessagesAsRead(props.order.id)
 }
 
 function applyQuickPrompt(prompt: string) {
   handleAcknowledgeUnread()
   chatInput.value = prompt
+  typingBroadcaster.handleInput(true)
   nextTick(() => chatInputRef.value?.focus())
 }
 
@@ -120,15 +107,11 @@ async function handleSendChat() {
   chatError.value = ''
   const textToSend = chatInput.value.trim()
   if (!textToSend) return
-
+  typingBroadcaster.stopTyping()
   isSending.value = true
   try {
     const res = await sendOrderChatMessage(props.order.id, textToSend)
-    if (!res.ok) {
-      chatError.value = res.error
-      toastError(res.error)
-      return
-    }
+    if (!res.ok) { chatError.value = res.error; toastError(res.error); return }
     chatInput.value = ''
     scrollLogToBottom()
   } finally {
@@ -186,9 +169,13 @@ async function handleSendChat() {
           <span class="flex shrink-0 items-center gap-1 tabular-nums">
             <span>{{ formatShortDateTime(lastMessage.sentAt) }}</span>
             <CheckCheck
-              v-if="lastMessage.senderRole === 'CUSTOMER'"
-              class="h-3.5 w-3.5 transition-colors"
-              :class="lastMessage.readByAdmin ? 'text-[#ed3541]' : 'text-[#737373]'"
+              v-if="lastMessage.senderRole === 'CUSTOMER' && lastMessage.readByAdmin"
+              class="h-3.5 w-3.5 text-[#ed3541]"
+              aria-hidden="true"
+            />
+            <Check
+              v-else-if="lastMessage.senderRole === 'CUSTOMER'"
+              class="h-3.5 w-3.5 text-[#737373]"
               aria-hidden="true"
             />
           </span>
@@ -299,11 +286,8 @@ async function handleSendChat() {
               class="inline-flex items-center"
               :title="msg.readByAdmin ? 'Sudah dibaca Admin' : 'Terkirim · Belum dibaca Admin'"
             >
-              <CheckCheck
-                class="h-3.5 w-3.5 transition-colors"
-                :class="msg.readByAdmin ? 'text-[#ed3541]' : 'text-[#737373]'"
-                aria-hidden="true"
-              />
+              <CheckCheck v-if="msg.readByAdmin" class="h-3.5 w-3.5 text-[#ed3541]" aria-hidden="true" />
+              <Check v-else class="h-3.5 w-3.5 text-[#737373]" aria-hidden="true" />
               <span class="sr-only">{{ msg.readByAdmin ? 'Sudah dibaca Admin' : 'Belum dibaca Admin' }}</span>
             </span>
             <span
@@ -312,6 +296,13 @@ async function handleSendChat() {
             >
               Baru
             </span>
+          </div>
+        </div>
+
+        <div v-if="adminTypingText" class="flex items-start" aria-live="polite">
+          <div class="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm border border-black/10 bg-white px-3.5 py-2 text-[12px] font-medium text-[#525252]">
+            <span class="h-2 w-2 rounded-full bg-[#ed3541] animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+            <span>{{ adminTypingText }}</span>
           </div>
         </div>
       </div>
@@ -368,6 +359,8 @@ async function handleSendChat() {
               placeholder="Tulis pesan koordinasi ke Admin untuk pesanan ini..."
               class="portal-input min-h-[76px] w-full resize-y px-3.5 py-2.5 text-[13px] text-[#0b0b0b] max-[700px]:text-[16px]"
               @focus="handleAcknowledgeUnread"
+              @input="typingBroadcaster.handleInput(chatInput.trim().length > 0)"
+              @blur="typingBroadcaster.stopTyping()"
             ></textarea>
             <button
               type="submit"

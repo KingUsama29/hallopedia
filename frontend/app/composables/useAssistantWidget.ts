@@ -1,6 +1,11 @@
 import { computed } from 'vue'
 import { ApiClientError, useApiClient } from '~/composables/useApiClient'
 import { useAppToast } from '~/composables/useAppToast'
+import { inquiryTypingKey, useChatTyping } from '~/composables/useChatTyping'
+import type {
+  RealtimeInquiryMessagePayload,
+  RealtimeInquiryReadPayload,
+} from '~/composables/useRealtimeEvents'
 import {
   ASSISTANT_TEMPLATE_CHIPS,
   formatCurrentClock,
@@ -30,8 +35,6 @@ interface ChatbotReplyApiPayload {
 }
 
 const LEGACY_INQUIRY_STORAGE_KEY = 'hallopedia:admin-inquiries:v1'
-const SEEN_RESOLVED_STORAGE_KEY = 'hallopedia:assistant:seen-resolved:v1'
-
 const INITIAL_AI_MESSAGES: AiChatMessage[] = [
   {
     id: 'ai-welcome',
@@ -54,23 +57,19 @@ function clearLegacyInquiryStorage() {
   } catch { /* ignore */ }
 }
 
-function readSeenResolvedIds(): string[] {
-  if (!import.meta.client) return []
-  try {
-    const raw = window.localStorage.getItem(SEEN_RESOLVED_STORAGE_KEY)
-    const parsed: unknown = raw ? JSON.parse(raw) : null
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string').slice(0, 50) : []
-  } catch { return [] }
-}
-
-function writeSeenResolvedIds(ids: readonly string[]) {
-  if (!import.meta.client) return
-  try { window.localStorage.setItem(SEEN_RESOLVED_STORAGE_KEY, JSON.stringify(ids.slice(0, 50))) } catch { /* ignore */ }
+function mapFaqCategory(raw: string): { category: TransactionFaqItem['category']; categoryLabel: string } {
+  const category: TransactionFaqItem['category'] =
+    raw === 'PAYMENT' || raw === 'MATERIAL' || raw === 'SCHEDULE' ? raw : 'PAYMENT'
+  const categoryLabel =
+    category === 'MATERIAL' ? 'MATERI & REVISI' : category === 'SCHEDULE' ? 'JADWAL & TAYANG' : 'PEMBAYARAN'
+  return { category, categoryLabel }
 }
 
 export function useAssistantWidget() {
   const { apiFetch } = useApiClient()
   const { toastInfo, toastError } = useAppToast()
+  const { clearRemoteTyping } = useChatTyping()
+
   const isOpen = useState<boolean>('hallopedia:assistant:open', () => false)
   const activeTab = useState<AssistantTab>('hallopedia:assistant:tab', () => 'AI_CHAT')
   const aiInput = useState<string>('hallopedia:assistant:ai-input', () => '')
@@ -80,30 +79,32 @@ export function useAssistantWidget() {
   const aiMessages = useState<AiChatMessage[]>('hallopedia:assistant:ai-messages', () => [...INITIAL_AI_MESSAGES])
   const adminInquiries = useState<AdminInquiryItem[]>('hallopedia:assistant:session-inquiries', () => [])
   const isInquiriesHydrated = useState<boolean>('hallopedia:assistant:inquiries-hydrated', () => false)
-  const seenResolvedIds = useState<string[]>('hallopedia:assistant:seen-resolved', () => [])
   const starterPrompts = useState<AssistantTemplateChip[]>('hallopedia:assistant:starter-prompts', () => [...ASSISTANT_TEMPLATE_CHIPS])
   const faqItems = useState<TransactionFaqItem[]>('hallopedia:assistant:faqs', () => [...TRANSACTION_FAQ_ITEMS])
   const isStarterPromptsHydrated = useState<boolean>('hallopedia:assistant:prompts-hydrated', () => false)
   const focusRequestCounter = useState<number>('hallopedia:assistant:focus-seq', () => 0)
   const focusRequestTarget = useState<AssistantFocusTarget>('hallopedia:assistant:focus-target', () => null)
 
-  const unreadBadgeCount = computed(() => {
-    const seen = new Set(seenResolvedIds.value)
-    return adminInquiries.value.filter((item) => item.status === 'RESOLVED' && !seen.has(item.id)).length
-  })
-  const hasWaitingInquiries = computed(() => adminInquiries.value.some((item) => item.status === 'WAITING_ADMIN'))
+  const activeInquiryThread = computed<AdminInquiryItem | null>(() => adminInquiries.value[0] ?? null)
 
-  function syncSeenFromStorage() {
-    if (import.meta.client && seenResolvedIds.value.length === 0) seenResolvedIds.value = readSeenResolvedIds()
-  }
+  const unreadBadgeCount = computed(() =>
+    adminInquiries.value.reduce((sum, item) => sum + (item.unreadByCustomerCount ?? 0), 0),
+  )
 
-  function markResolvedInquiriesSeen() {
-    syncSeenFromStorage()
-    const resolvedIds = adminInquiries.value.filter((item) => item.status === 'RESOLVED').map((item) => item.id)
-    if (resolvedIds.length === 0) return
-    const merged = Array.from(new Set([...resolvedIds, ...seenResolvedIds.value])).slice(0, 50)
-    seenResolvedIds.value = merged
-    writeSeenResolvedIds(merged)
+  const hasWaitingInquiries = computed(() => adminInquiries.value.length > 0)
+
+  function upsertInquiryThread(next: AdminInquiryItem) {
+    const idx = adminInquiries.value.findIndex((item) => item.id === next.id)
+    if (idx === -1) {
+      adminInquiries.value = [next, ...adminInquiries.value]
+    } else {
+      const list = [...adminInquiries.value]
+      list[idx] = next
+      adminInquiries.value = list
+    }
+    if (!adminContact.value.trim() && next.contact) {
+      adminContact.value = next.contact
+    }
   }
 
   function requestFocus(target: Exclude<AssistantFocusTarget, null>) {
@@ -115,48 +116,48 @@ export function useAssistantWidget() {
     if (!import.meta.client || isStarterPromptsHydrated.value) return
     if (starterPromptsInFlight) return starterPromptsInFlight
 
-    starterPromptsInFlight = apiFetch<StarterPromptsApiPayload>('/chatbot/starter-prompts', {
-      retryOn401: false,
-    })
+    starterPromptsInFlight = apiFetch<StarterPromptsApiPayload>('/chatbot/starter-prompts', { retryOn401: false })
       .then((res) => {
         if (res.data.starterPrompts.length > 0) {
-          starterPrompts.value = res.data.starterPrompts.map((p) => ({
-            id: p.id,
-            label: p.label,
-            promptText: p.promptText,
-          }))
+          starterPrompts.value = res.data.starterPrompts.map(({ id, label, promptText }) => ({ id, label, promptText }))
         }
         if (res.data.faqs.length > 0) {
-          faqItems.value = res.data.faqs.map((f) => {
-            const category =
-              f.category === 'PAYMENT' || f.category === 'MATERIAL' || f.category === 'SCHEDULE'
-                ? f.category
-                : 'PAYMENT'
-            const categoryLabel =
-              category === 'MATERIAL'
-                ? 'MATERI & REVISI'
-                : category === 'SCHEDULE'
-                  ? 'JADWAL & TAYANG'
-                  : 'PEMBAYARAN'
-            return {
-              id: f.id,
-              category,
-              categoryLabel,
-              question: f.question,
-              answer: f.answer,
-            }
-          })
+          faqItems.value = res.data.faqs.map((f) => ({
+            id: f.id,
+            ...mapFaqCategory(f.category),
+            question: f.question,
+            answer: f.answer,
+          }))
         }
         isStarterPromptsHydrated.value = true
       })
-      .catch(() => {
-        // Fallback aman ke konstanta lokal jika backend tidak terjangkau
-      })
-      .finally(() => {
-        starterPromptsInFlight = null
-      })
+      .catch(() => {})
+      .finally(() => { starterPromptsInFlight = null })
 
     return starterPromptsInFlight
+  }
+
+  async function markActiveInquiryRead(inquiryIdOverride?: string): Promise<void> {
+    if (!import.meta.client) return
+    const target = inquiryIdOverride
+      ? adminInquiries.value.find((i) => i.id === inquiryIdOverride) ?? null
+      : activeInquiryThread.value
+    if (!target || (target.unreadByCustomerCount ?? 0) === 0) return
+
+    try {
+      await apiFetch(`/inquiries/${encodeURIComponent(target.id)}/read`, {
+        method: 'PATCH',
+        body: {},
+        retryOn401: false,
+      })
+      upsertInquiryThread({
+        ...target,
+        unreadByCustomerCount: 0,
+        messages: (target.messages ?? []).map((m) =>
+          m.senderRole === 'ADMIN' ? { ...m, readByCustomer: true } : m,
+        ),
+      })
+    } catch { /* ignore transient network error */ }
   }
 
   async function fetchMyInquiries(options?: {
@@ -165,30 +166,24 @@ export function useAssistantWidget() {
   }): Promise<AdminInquiryItem[]> {
     if (!import.meta.client) return []
     clearLegacyInquiryStorage()
-    syncSeenFromStorage()
     if (isInquiriesHydrated.value && !options?.force) return adminInquiries.value
     if (myInquiriesInFlight && !options?.force) return myInquiriesInFlight
 
-    const prevResolvedIds = new Set(
-      adminInquiries.value.filter((i) => i.status === 'RESOLVED').map((i) => i.id),
-    )
+    const prevUnread = unreadBadgeCount.value
 
     myInquiriesInFlight = apiFetch<AdminInquiryItem[]>('/inquiries/mine', { retryOn401: false })
       .then((res) => {
         const nextItems = res.data ?? []
-        const seen = new Set(seenResolvedIds.value)
-        const newlyResolved = nextItems.filter(
-          (item) => item.status === 'RESOLVED' && !prevResolvedIds.has(item.id) && !seen.has(item.id),
-        )
         adminInquiries.value = nextItems
         isInquiriesHydrated.value = true
-        if (isOpen.value && activeTab.value === 'ADMIN_CHAT') {
-          markResolvedInquiriesSeen()
-        } else if (options?.notifyNewReplies && newlyResolved.length > 0) {
-          toastInfo(
-            'Admin Hallopedia telah membalas pertanyaan Anda. Buka tab Chat Admin di widget kanan bawah.',
-            'Balasan Admin Masuk',
-          )
+        if (!adminContact.value.trim() && nextItems[0]?.contact) {
+          adminContact.value = nextItems[0].contact
+        }
+        const nextUnread = nextItems.reduce((sum, item) => sum + (item.unreadByCustomerCount ?? 0), 0)
+        if (isOpen.value && activeTab.value === 'ADMIN_CHAT' && nextUnread > 0) {
+          void markActiveInquiryRead()
+        } else if (options?.notifyNewReplies && nextUnread > prevUnread) {
+          toastInfo('Admin Hallopedia membalas pesan Anda di widget Chat Admin.', 'Balasan Admin Masuk')
         }
         return nextItems
       })
@@ -196,30 +191,42 @@ export function useAssistantWidget() {
         isInquiriesHydrated.value = true
         return adminInquiries.value
       })
-      .finally(() => {
-        myInquiriesInFlight = null
-      })
+      .finally(() => { myInquiriesInFlight = null })
 
     return myInquiriesInFlight
   }
 
-  function applyRealtimeInquiryResolved(inquiry: AdminInquiryItem) {
-    syncSeenFromStorage()
-    const idx = adminInquiries.value.findIndex((item) => item.id === inquiry.id)
-    if (idx === -1) {
-      adminInquiries.value = [inquiry, ...adminInquiries.value]
-    } else {
-      const next = [...adminInquiries.value]
-      next[idx] = inquiry
-      adminInquiries.value = next
+  function applyRealtimeInquiryMessage(payload: RealtimeInquiryMessagePayload) {
+    if (payload.message.senderRole === 'ADMIN') {
+      clearRemoteTyping(inquiryTypingKey(payload.inquiry.id))
     }
+    upsertInquiryThread(payload.inquiry)
+    if (payload.message.senderRole !== 'ADMIN') return
     if (isOpen.value && activeTab.value === 'ADMIN_CHAT') {
-      markResolvedInquiriesSeen()
+      void markActiveInquiryRead(payload.inquiry.id)
     } else {
-      toastInfo(
-        'Admin Hallopedia telah membalas pertanyaan Anda di widget Tanya Admin.',
-        'Balasan Admin Masuk',
-      )
+      toastInfo('Admin Hallopedia membalas pesan Anda di widget Chat Admin.', 'Balasan Admin Masuk')
+    }
+  }
+
+  function applyRealtimeInquiryRead(payload: RealtimeInquiryReadPayload) {
+    if (payload.readerRole !== 'ADMIN') return
+    const existing = adminInquiries.value.find((i) => i.id === payload.inquiryId)
+    if (!existing) return
+    upsertInquiryThread({
+      ...existing,
+      unreadByAdminCount: 0,
+      messages: (existing.messages ?? []).map((m) => (m.senderRole === 'CUSTOMER' ? { ...m, readByAdmin: true } : m)),
+    })
+  }
+
+  function applyRealtimeInquiryResolved(inquiry: AdminInquiryItem) {
+    clearRemoteTyping(inquiryTypingKey(inquiry.id))
+    upsertInquiryThread(inquiry)
+    if (isOpen.value && activeTab.value === 'ADMIN_CHAT') {
+      void markActiveInquiryRead(inquiry.id)
+    } else if (inquiry.status === 'RESOLVED' && (inquiry.unreadByCustomerCount ?? 0) > 0) {
+      toastInfo('Admin Hallopedia menanggapi percakapan Anda di widget Chat Admin.', 'Balasan Admin Masuk')
     }
   }
 
@@ -230,29 +237,20 @@ export function useAssistantWidget() {
   }
 
   function openWidget(options: OpenAssistantOptions = {}) {
-    if (options.tab) {
-      activeTab.value = options.tab
-    }
-    if (options.prefillAi !== undefined) {
-      aiInput.value = options.prefillAi
-    }
-    if (options.prefillAdmin !== undefined) {
-      adminMessageInput.value = options.prefillAdmin
-    }
+    if (options.tab) activeTab.value = options.tab
+    if (options.prefillAi !== undefined) aiInput.value = options.prefillAi
+    if (options.prefillAdmin !== undefined) adminMessageInput.value = options.prefillAdmin
     isOpen.value = true
     void hydrateStarterPrompts()
-    void fetchMyInquiries({ force: true })
-    if (activeTab.value === 'ADMIN_CHAT') {
-      markResolvedInquiriesSeen()
-    }
+    void fetchMyInquiries({ force: true }).then(() => {
+      if (activeTab.value === 'ADMIN_CHAT') void markActiveInquiryRead()
+    })
     requestFocus(activeTab.value === 'ADMIN_CHAT' ? 'ADMIN_TEXTAREA' : 'AI_INPUT')
   }
 
   function closeWidget(options: { restoreFocus?: boolean } = {}) {
     isOpen.value = false
-    if (options.restoreFocus) {
-      requestFocus('TRIGGER')
-    }
+    if (options.restoreFocus) requestFocus('TRIGGER')
   }
 
   function toggleWidget() {
@@ -263,50 +261,69 @@ export function useAssistantWidget() {
     openWidget()
   }
 
+  async function sendInquiryTyping(isTyping: boolean): Promise<void> {
+    const threadId = activeInquiryThread.value?.id
+    if (!import.meta.client || !threadId) return
+    try {
+      await apiFetch(`/inquiries/${encodeURIComponent(threadId)}/typing`, {
+        method: 'POST',
+        body: { isTyping },
+        retryOn401: false,
+      })
+    } catch { /* ignore ephemeral typing failure */ }
+  }
+
   async function submitAdminInquiry(params: {
-    contact: string
+    contact?: string
     message: string
     packageContext: string | null
     website?: string
+    isAuthenticatedCustomer?: boolean
   }): Promise<{ ok: true; inquiry: AdminInquiryItem } | { ok: false; error: string }> {
-    const contact = params.contact.trim()
+    const contact = (params.contact ?? '').trim()
     const message = params.message.trim()
-    if (contact.length < 3) {
+    const existing = activeInquiryThread.value
+
+    if (!existing && !params.isAuthenticatedCustomer && contact.length < 3) {
       return {
         ok: false,
-        error: 'Masukkan nomor WhatsApp atau email aktif (minimal 3 karakter) agar Admin dapat membalas Anda.',
+        error: 'Masukkan nomor WhatsApp atau email aktif (minimal 3 karakter) untuk memulai chat Admin.',
       }
     }
-    if (message.length < 5) {
-      return {
-        ok: false,
-        error: 'Tulis pertanyaan minimal 5 karakter sebelum mengirim ke Admin.',
-      }
+    if (!message) {
+      return { ok: false, error: 'Tulis pesan terlebih dahulu sebelum mengirim ke Admin.' }
     }
 
     try {
+      if (existing) {
+        const res = await apiFetch<{ inquiry: AdminInquiryItem }>(`/inquiries/${encodeURIComponent(existing.id)}/messages`, {
+          method: 'POST',
+          body: {
+            content: message,
+            ...(contact.length >= 3 && contact !== existing.contact ? { contact } : {}),
+            ...(params.packageContext ? { packageContext: params.packageContext.slice(0, 160) } : {}),
+          },
+          retryOn401: false,
+        })
+        upsertInquiryThread(res.data.inquiry)
+        return { ok: true, inquiry: res.data.inquiry }
+      }
       const res = await apiFetch<AdminInquiryItem>('/inquiries', {
         method: 'POST',
         body: {
-          contact,
+          ...(contact.length >= 3 ? { contact } : {}),
           packageContext: params.packageContext ? params.packageContext.slice(0, 160) : null,
           message,
           ...(params.website !== undefined ? { website: params.website } : {}),
         },
         retryOn401: false,
       })
-      adminInquiries.value = [
-        res.data,
-        ...adminInquiries.value.filter((item) => item.id !== res.data.id),
-      ]
+      upsertInquiryThread(res.data)
       return { ok: true, inquiry: res.data }
     } catch (error) {
       return {
         ok: false,
-        error:
-          error instanceof ApiClientError
-            ? error.message
-            : 'Gagal mengirim pertanyaan ke Admin saat ini. Silakan coba beberapa saat lagi.',
+        error: error instanceof ApiClientError ? error.message : 'Gagal mengirim pesan ke Admin saat ini. Silakan coba beberapa saat lagi.',
       }
     }
   }
@@ -325,12 +342,10 @@ export function useAssistantWidget() {
         role: m.sender === 'USER' ? ('user' as const) : ('model' as const),
         text: m.text.slice(0, 600),
       }))
-    aiMessages.value.push({
-      id: `user-${Date.now()}`,
-      sender: 'USER',
-      text: question,
-      timeLabel: formatCurrentClock(),
-    })
+    const pushAiMessage = (text: string, suggestAdminHandoff: boolean, source: 'GEMINI' | 'FAQ_FALLBACK') => {
+      aiMessages.value.push({ id: `ai-${Date.now()}`, sender: 'AI', text, timeLabel: formatCurrentClock(), suggestAdminHandoff, source })
+    }
+    aiMessages.value.push({ id: `user-${Date.now()}`, sender: 'USER', text: question, timeLabel: formatCurrentClock() })
     isAiReplying.value = true
     try {
       const res = await apiFetch<ChatbotReplyApiPayload>('/chatbot/messages', {
@@ -338,36 +353,15 @@ export function useAssistantWidget() {
         body: { message: question.slice(0, 500), history },
         retryOn401: false,
       })
-      aiMessages.value.push({
-        id: `ai-${Date.now()}`,
-        sender: 'AI',
-        text: res.data.reply,
-        timeLabel: formatCurrentClock(),
-        suggestAdminHandoff: res.data.suggestAdminHandoff,
-        source: res.data.source,
-      })
+      pushAiMessage(res.data.reply, res.data.suggestAdminHandoff, res.data.source)
     } catch (error) {
       if (error instanceof ApiClientError && (error.statusCode === 429 || error.statusCode === 400)) {
         toastError(error.message, error.statusCode === 429 ? 'Batas Tanya AI' : 'Validasi Pertanyaan')
-        aiMessages.value.push({
-          id: `ai-${Date.now()}`,
-          sender: 'AI',
-          text: error.message,
-          timeLabel: formatCurrentClock(),
-          suggestAdminHandoff: error.statusCode === 429,
-          source: 'FAQ_FALLBACK',
-        })
+        pushAiMessage(error.message, error.statusCode === 429, 'FAQ_FALLBACK')
         return
       }
       const local = resolveLocalAiReply(question, accounts, packages, faqItems.value)
-      aiMessages.value.push({
-        id: `ai-${Date.now()}`,
-        sender: 'AI',
-        text: local.text,
-        timeLabel: formatCurrentClock(),
-        suggestAdminHandoff: local.suggestAdminHandoff,
-        source: 'FAQ_FALLBACK',
-      })
+      pushAiMessage(local.text, local.suggestAdminHandoff, 'FAQ_FALLBACK')
     } finally {
       isAiReplying.value = false
     }
@@ -375,10 +369,11 @@ export function useAssistantWidget() {
 
   return {
     isOpen, activeTab, aiInput, isAiReplying, adminContact, adminMessageInput,
-    aiMessages, adminInquiries, hasWaitingInquiries, starterPrompts, faqItems,
-    unreadBadgeCount, focusRequestCounter, focusRequestTarget, requestFocus,
-    hydrateStarterPrompts, hydrateAdminInquiries, fetchMyInquiries,
-    markResolvedInquiriesSeen, applyRealtimeInquiryResolved,
-    openWidget, closeWidget, toggleWidget, askAiAssistant, submitAdminInquiry,
+    aiMessages, adminInquiries, activeInquiryThread, hasWaitingInquiries,
+    starterPrompts, faqItems, unreadBadgeCount, focusRequestCounter, focusRequestTarget,
+    requestFocus, hydrateStarterPrompts, hydrateAdminInquiries, fetchMyInquiries,
+    markActiveInquiryRead, applyRealtimeInquiryMessage, applyRealtimeInquiryRead,
+    applyRealtimeInquiryResolved, sendInquiryTyping, openWidget, closeWidget,
+    toggleWidget, askAiAssistant, submitAdminInquiry,
   }
 }
