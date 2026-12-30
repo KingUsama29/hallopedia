@@ -22,6 +22,7 @@ import {
   AdminInquiriesQuerySchema,
   ResolveInquirySchema,
   SendChatMessageSchema,
+  TypingIndicatorSchema,
 } from '../validators/communication.validator.js'
 import { AdminListOrdersQuerySchema, EmptyBodySchema } from '../validators/order.validator.js'
 import { AdminInvoiceActionSchema } from '../validators/payment.validator.js'
@@ -177,10 +178,27 @@ export function createAdminRouter({
     validate({ params: UuidParamSchema, body: EmptyBodySchema }),
     communicationController.markAdminConversationRead,
   )
+  protectedAdminRouter.post(
+    '/conversations/:id/typing',
+    rateLimiters.typing,
+    validate({ params: UuidParamSchema, body: TypingIndicatorSchema }),
+    communicationController.emitAdminConversationTyping,
+  )
   protectedAdminRouter.get(
     '/inquiries',
     validate({ query: AdminInquiriesQuerySchema }),
     communicationController.listAdminInquiries,
+  )
+  protectedAdminRouter.post(
+    '/inquiries/:id/messages',
+    rateLimiters.chatMessage,
+    validate({ params: UuidParamSchema, body: SendChatMessageSchema }),
+    communicationController.sendAdminInquiryMessage,
+  )
+  protectedAdminRouter.patch(
+    '/inquiries/:id/read',
+    validate({ params: UuidParamSchema, body: EmptyBodySchema }),
+    communicationController.markAdminInquiryRead,
   )
   protectedAdminRouter.patch(
     '/inquiries/:id',

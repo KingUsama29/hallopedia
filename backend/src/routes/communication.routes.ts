@@ -1,14 +1,18 @@
 import { Router, type RequestHandler } from 'express'
 import type { createCommunicationController } from '../controllers/communication.controller.js'
-import { noStoreResponse } from '../middlewares/auth.middleware.js'
+import { noStoreResponse, requireRole } from '../middlewares/auth.middleware.js'
 import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
+import { UuidParamSchema } from '../validators/catalog.validator.js'
 import {
   AskChatbotSchema,
   CreateInquirySchema,
   DeletePushSubscriptionSchema,
   PushSubscriptionSchema,
+  SendInquiryMessageSchema,
+  TypingIndicatorSchema,
 } from '../validators/communication.validator.js'
+import { EmptyBodySchema } from '../validators/order.validator.js'
 
 export interface CommunicationRouterDeps {
   controller: ReturnType<typeof createCommunicationController>
@@ -43,6 +47,32 @@ export function createCommunicationRouter({
     rateLimiters.inquiryRead,
     optionalAuth,
     controller.listMyInquiries,
+  )
+  router.post(
+    '/inquiries/:id/messages',
+    noStoreResponse,
+    optionalAuth,
+    rateLimiters.inquiryMessage,
+    validate({ params: UuidParamSchema, body: SendInquiryMessageSchema }),
+    controller.sendInquiryMessage,
+  )
+  router.patch(
+    '/inquiries/:id/read',
+    noStoreResponse,
+    optionalAuth,
+    rateLimiters.inquiryRead,
+    validate({ params: UuidParamSchema, body: EmptyBodySchema }),
+    controller.markCustomerInquiryRead,
+  )
+  // Opsi B: Ephemeral typing indicator strictly for authenticated CUSTOMER accounts (no guest SSE)
+  router.post(
+    '/inquiries/:id/typing',
+    noStoreResponse,
+    requireAuth,
+    requireRole('CUSTOMER'),
+    rateLimiters.typing,
+    validate({ params: UuidParamSchema, body: TypingIndicatorSchema }),
+    controller.emitCustomerInquiryTyping,
   )
 
   // Authenticated Web Push VAPID subscription endpoints (CUSTOMER or ADMIN)

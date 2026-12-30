@@ -5,7 +5,10 @@ export type RealtimeEventName =
   | 'connected'
   | 'chat.message'
   | 'chat.read'
+  | 'chat.typing'
   | 'inquiry.created'
+  | 'inquiry.message'
+  | 'inquiry.read'
   | 'inquiry.resolved'
 
 export interface RealtimeSubscriber {

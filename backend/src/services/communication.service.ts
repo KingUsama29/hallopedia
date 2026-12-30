@@ -16,6 +16,7 @@ import type {
   PushSubscriptionInput,
   ResolveInquiryInput,
   SendChatMessageInput,
+  SendInquiryMessageInput,
 } from '../validators/communication.validator.js'
 import type { EventHub } from './event-hub.service.js'
 import { PUBLISHED_CHAT_GRACE_HOURS, resolveOrderChatWindow } from './order-mapper.js'
@@ -78,15 +79,46 @@ export interface AdminConversationSummaryDto {
 
 export interface PreTransactionInquiryDto {
   id: string
+  conversationId: string
+  customerId: string | null
+  customerName: string | null
+  isRegisteredCustomer: boolean
   contact: string
   packageContext: string | null
   message: string
   adminReply: string | null
   status: InquiryStatus
+  unreadByAdminCount: number
+  unreadByCustomerCount: number
+  lastMessageAt: string
   createdAt: string
   resolvedAt: string | null
   createdAtLabel: string
   resolvedAtLabel: string | null
+  messages: ChatMessageDto[]
+}
+
+export interface SendInquiryMessageResultDto {
+  inquiry: PreTransactionInquiryDto
+  message: ChatMessageDto
+}
+
+export interface MarkInquiryReadResultDto {
+  inquiryId: string
+  conversationId: string
+  markedCount: number
+  readAt: string
+}
+
+export interface TypingBroadcastDto {
+  channel: 'ORDER' | 'INQUIRY'
+  conversationId: string
+  orderId?: string
+  inquiryId?: string
+  senderRole: 'CUSTOMER' | 'ADMIN'
+  senderName: string
+  isTyping: boolean
+  sentAt: string
 }
 
 export interface StarterPromptDto {
@@ -147,27 +179,64 @@ function mapMessageRow(
   }
 }
 
-function mapInquiryRow(row: {
-  id: string
-  contact: string
-  packageContext: string | null
-  message: string
-  adminReply: string | null
-  status: InquiryStatus
-  createdAt: Date
-  resolvedAt: Date | null
-}): PreTransactionInquiryDto {
+const INQUIRY_THREAD_INCLUDE = {
+  customer: {
+    select: {
+      id: true,
+      fullName: true,
+      email: true,
+      whatsappNumber: true,
+    },
+  },
+  conversation: {
+    include: {
+      messages: {
+        orderBy: { createdAt: 'asc' as const },
+        include: {
+          sender: { select: { fullName: true } },
+        },
+      },
+    },
+  },
+} satisfies Prisma.PreTransactionInquiryInclude
+
+type InquiryThreadRow = Prisma.PreTransactionInquiryGetPayload<{
+  include: typeof INQUIRY_THREAD_INCLUDE
+}>
+
+function mapInquiryRow(row: InquiryThreadRow): PreTransactionInquiryDto {
+  const fallbackVisitorName = row.customer?.fullName || row.contact
+  const messages = (row.conversation?.messages ?? []).map((m) =>
+    mapMessageRow(m, fallbackVisitorName),
+  )
+  const unreadByAdminCount = messages.filter(
+    (m) => m.senderRole === 'CUSTOMER' && !m.readByAdmin,
+  ).length
+  const unreadByCustomerCount = messages.filter(
+    (m) => m.senderRole === 'ADMIN' && !m.readByCustomer,
+  ).length
+  const lastMessageAtDate =
+    row.conversation?.lastMessageAt ?? row.resolvedAt ?? row.updatedAt ?? row.createdAt
+
   return {
     id: row.id,
+    conversationId: row.conversation?.id ?? row.id,
+    customerId: row.customerId,
+    customerName: row.customer?.fullName ?? null,
+    isRegisteredCustomer: Boolean(row.customerId),
     contact: row.contact,
     packageContext: row.packageContext,
     message: row.message,
     adminReply: row.adminReply,
     status: row.status,
+    unreadByAdminCount,
+    unreadByCustomerCount,
+    lastMessageAt: lastMessageAtDate.toISOString(),
     createdAt: row.createdAt.toISOString(),
     resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
     createdAtLabel: formatWitaClock(row.createdAt),
     resolvedAtLabel: row.resolvedAt ? formatWitaClock(row.resolvedAt) : null,
+    messages,
   }
 }
 
@@ -430,6 +499,7 @@ export class CommunicationService {
     meta: { page: number; limit: number; total: number }
   }> {
     const where: Prisma.ConversationWhereInput = {
+      orderId: { not: null },
       ...(query.status ? { status: query.status } : {}),
       ...(query.unreadOnly
         ? { messages: { some: { senderRole: 'CUSTOMER', readByAdmin: false } } }
@@ -466,7 +536,10 @@ export class CommunicationService {
       this.prisma.conversation.count({ where }),
     ])
 
-    const convIds = rows.map((row) => row.id)
+    const orderRows = rows.filter(
+      (row): row is typeof row & { order: NonNullable<typeof row.order> } => row.order !== null,
+    )
+    const convIds = orderRows.map((row) => row.id)
     const unreadGroups =
       convIds.length > 0
         ? await this.prisma.message.groupBy({
@@ -485,7 +558,7 @@ export class CommunicationService {
       unreadByConvId.set(group.conversationId, group._count._all)
     }
 
-    const conversations: AdminConversationSummaryDto[] = rows.map((row) => {
+    const conversations: AdminConversationSummaryDto[] = orderRows.map((row) => {
       const latest = row.messages[0]
       return {
         conversationId: row.id,
@@ -550,12 +623,14 @@ export class CommunicationService {
       },
     })
 
-    if (!conversation) {
+    if (!conversation || !conversation.order) {
       throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Utas percakapan tidak ditemukan.')
     }
 
+    const targetOrder = conversation.order
+
     if (
-      LOCKED_CHAT_ORDER_STATUSES.has(conversation.order.status) ||
+      LOCKED_CHAT_ORDER_STATUSES.has(targetOrder.status) ||
       conversation.status === 'CLOSED'
     ) {
       throw new AppError(
@@ -567,10 +642,10 @@ export class CommunicationService {
 
     const sentAt = new Date()
     const chatWindow = resolveOrderChatWindow({
-      status: conversation.order.status,
+      status: targetOrder.status,
       conversationStatus: conversation.status,
-      publishedAt: conversation.order.statusLogs[0]?.createdAt ?? null,
-      updatedAt: conversation.order.updatedAt,
+      publishedAt: targetOrder.statusLogs[0]?.createdAt ?? null,
+      updatedAt: targetOrder.updatedAt,
       nowMs: sentAt.getTime(),
     })
     if (chatWindow.chatLocked) {
@@ -588,7 +663,7 @@ export class CommunicationService {
       // Atomic optimistic lock prevents TOCTOU race with concurrent order cancellation/expiry or thread closure
       const unlocked = await tx.order.updateMany({
         where: {
-          id: conversation.order.id,
+          id: targetOrder.id,
           status: { notIn: ['CANCELLED', 'EXPIRED'] },
           conversation: { is: { id: conversationId, status: 'OPEN' } },
         },
@@ -635,15 +710,15 @@ export class CommunicationService {
       return msg
     })
 
-    const dto = mapMessageRow(createdMessage, conversation.order.customer.fullName)
+    const dto = mapMessageRow(createdMessage, targetOrder.customer.fullName)
     const eventPayload = {
       conversationId,
-      orderId: conversation.order.id,
-      orderCode: conversation.order.orderCode,
+      orderId: targetOrder.id,
+      orderCode: targetOrder.orderCode,
       message: dto,
     }
 
-    this.eventHub.publishToUser(conversation.order.customerId, 'chat.message', eventPayload)
+    this.eventHub.publishToUser(targetOrder.customerId, 'chat.message', eventPayload)
     this.eventHub.publishToAdmins('chat.message', eventPayload)
 
     const unreadCount = await this.prisma.message.count({
@@ -651,25 +726,25 @@ export class CommunicationService {
         senderRole: 'ADMIN',
         readByCustomer: false,
         conversation: {
-          order: { customerId: conversation.order.customerId },
+          order: { customerId: targetOrder.customerId },
         },
       },
     })
 
     // Minimal non-PII push notification to the owning Customer
-    await this.dispatchPushToUserIds([conversation.order.customerId], {
+    await this.dispatchPushToUserIds([targetOrder.customerId], {
       title: 'Balasan Admin · Hallopedia',
-      body: `Admin Operasional mengirim balasan baru pada pesanan ${conversation.order.orderCode}.`,
-      orderId: conversation.order.id,
-      targetPath: `/dashboard/orders/${encodeURIComponent(conversation.order.id)}`,
-      tag: `hallopedia-chat-${conversation.order.id}`,
+      body: `Admin Operasional mengirim balasan baru pada pesanan ${targetOrder.orderCode}.`,
+      orderId: targetOrder.id,
+      targetPath: `/dashboard/orders/${encodeURIComponent(targetOrder.id)}`,
+      tag: `hallopedia-chat-${targetOrder.id}`,
       unreadCount,
     })
 
     return {
       conversationId,
-      orderId: conversation.order.id,
-      orderCode: conversation.order.orderCode,
+      orderId: targetOrder.id,
+      orderCode: targetOrder.orderCode,
       message: dto,
     }
   }
@@ -688,10 +763,11 @@ export class CommunicationService {
       },
     })
 
-    if (!conversation) {
+    if (!conversation || !conversation.order) {
       throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Utas percakapan tidak ditemukan.')
     }
 
+    const targetOrder = conversation.order
     const readAt = new Date()
     const updated = await this.prisma.message.updateMany({
       where: {
@@ -708,17 +784,17 @@ export class CommunicationService {
     if (updated.count > 0) {
       const payload = {
         conversationId,
-        orderId: conversation.order.id,
+        orderId: targetOrder.id,
         readerRole: 'ADMIN' as const,
         readAt: readAt.toISOString(),
       }
-      this.eventHub.publishToUser(conversation.order.customerId, 'chat.read', payload)
+      this.eventHub.publishToUser(targetOrder.customerId, 'chat.read', payload)
       this.eventHub.publishToAdmins('chat.read', payload)
     }
 
     return {
       conversationId,
-      orderId: conversation.order.id,
+      orderId: targetOrder.id,
       markedCount: updated.count,
       readAt: readAt.toISOString(),
     }
@@ -726,46 +802,201 @@ export class CommunicationService {
 
   async createPublicInquiry(
     input: CreateInquiryInput,
-    customerId?: string | null,
+    options?: { customerId?: string | null; signedInquiryIds?: readonly string[] },
   ): Promise<PreTransactionInquiryDto> {
+    const customerId = options?.customerId ?? null
+    const signedInquiryIds = options?.signedInquiryIds ?? []
+    const now = new Date()
+
     // Anti-bot honeypot: silently accept without writing to DB or notifying Admin
     if (input.website && input.website.trim().length > 0) {
-      const now = new Date()
+      const fakeId = randomUUID()
+      const fakeConvId = randomUUID()
       return {
-        id: randomUUID(),
-        contact: input.contact,
+        id: fakeId,
+        conversationId: fakeConvId,
+        customerId: null,
+        customerName: null,
+        isRegisteredCustomer: false,
+        contact: input.contact?.trim() || 'tamu@hallopedia.id',
         packageContext: input.packageContext ?? null,
         message: input.message,
         adminReply: null,
         status: 'WAITING_ADMIN',
+        unreadByAdminCount: 1,
+        unreadByCustomerCount: 0,
+        lastMessageAt: now.toISOString(),
         createdAt: now.toISOString(),
         resolvedAt: null,
         createdAtLabel: formatWitaClock(now),
         resolvedAtLabel: null,
+        messages: [
+          {
+            id: randomUUID(),
+            senderRole: 'CUSTOMER',
+            senderName: input.contact?.trim() || 'Pengunjung',
+            text: input.message,
+            sentAt: now.toISOString(),
+            readByCustomer: true,
+            readByAdmin: false,
+          },
+        ],
       }
     }
 
-    const created = await this.prisma.preTransactionInquiry.create({
-      data: {
-        customerId: customerId ?? null,
-        contact: input.contact,
-        packageContext: input.packageContext?.trim() || null,
-        message: input.message,
-        status: 'WAITING_ADMIN',
-      },
+    const customerProfile = customerId
+      ? await this.prisma.profile.findUnique({
+          where: { id: customerId },
+          select: { id: true, fullName: true, email: true, whatsappNumber: true },
+        })
+      : null
+
+    // Consolidate into existing active thread for this logged-in customer or signed-cookie guest
+    const existingThread = customerId
+      ? await this.prisma.preTransactionInquiry.findFirst({
+          where: { customerId },
+          orderBy: { updatedAt: 'desc' },
+          include: INQUIRY_THREAD_INCLUDE,
+        })
+      : signedInquiryIds.length > 0
+        ? await this.prisma.preTransactionInquiry.findFirst({
+            where: { id: { in: [...signedInquiryIds] }, customerId: null },
+            orderBy: { updatedAt: 'desc' },
+            include: INQUIRY_THREAD_INCLUDE,
+          })
+        : null
+
+    if (existingThread) {
+      const result = await this.appendCustomerMessageToInquiry({
+        thread: existingThread,
+        content: input.message,
+        customerId,
+        contactOverride: input.contact?.trim() || undefined,
+        packageContextOverride:
+          input.packageContext !== undefined ? input.packageContext?.trim() || null : undefined,
+      })
+      return result.inquiry
+    }
+
+    const resolvedContact =
+      input.contact?.trim() ||
+      customerProfile?.whatsappNumber?.trim() ||
+      customerProfile?.email?.trim() ||
+      ''
+    if (resolvedContact.length < 3) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Masukkan nomor WhatsApp atau email aktif (minimal 3 karakter) untuk memulai chat Admin.',
+      )
+    }
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const inq = await tx.preTransactionInquiry.create({
+        data: {
+          customerId,
+          contact: resolvedContact,
+          packageContext: input.packageContext?.trim() || null,
+          message: input.message,
+          status: 'WAITING_ADMIN',
+          conversation: {
+            create: {
+              status: 'OPEN',
+              lastMessageAt: now,
+              messages: {
+                create: {
+                  senderId: customerId,
+                  senderRole: 'CUSTOMER',
+                  content: input.message,
+                  readByCustomer: true,
+                  readByAdmin: false,
+                  createdAt: now,
+                },
+              },
+            },
+          },
+        },
+        include: INQUIRY_THREAD_INCLUDE,
+      })
+      return inq
     })
 
     const dto = mapInquiryRow(created)
     this.eventHub.publishToAdmins('inquiry.created', { inquiry: dto })
 
     await this.dispatchPushToAdmins({
-      title: 'Pertanyaan Katalog Baru · Hallopedia',
-      body: 'Ada pertanyaan pra-transaksi baru menunggu tanggapan Admin.',
+      title: 'Chat Katalog Baru · Hallopedia',
+      body: 'Ada pesan konsultasi pra-transaksi baru menunggu tanggapan Admin.',
       targetPath: '/admin/conversations?channel=PRE_INQUIRIES',
-      tag: 'hallopedia-pre-inquiry',
+      tag: `hallopedia-pre-inquiry-${dto.id}`,
     })
 
     return dto
+  }
+
+  async sendInquiryMessage(
+    inquiryId: string,
+    input: SendInquiryMessageInput,
+    owner: { customerId: string | null; signedInquiryIds: readonly string[] },
+  ): Promise<SendInquiryMessageResultDto> {
+    const thread = await this.findOwnedInquiryOr404(inquiryId, owner)
+    return this.appendCustomerMessageToInquiry({
+      thread,
+      content: input.content,
+      customerId: owner.customerId,
+      contactOverride: input.contact?.trim() || undefined,
+      packageContextOverride:
+        input.packageContext !== undefined ? input.packageContext?.trim() || null : undefined,
+    })
+  }
+
+  async markCustomerInquiryRead(
+    inquiryId: string,
+    owner: { customerId: string | null; signedInquiryIds: readonly string[] },
+  ): Promise<MarkInquiryReadResultDto> {
+    const thread = await this.findOwnedInquiryOr404(inquiryId, owner)
+    const convId = thread.conversation?.id
+    if (!convId) {
+      return {
+        inquiryId: thread.id,
+        conversationId: thread.id,
+        markedCount: 0,
+        readAt: new Date().toISOString(),
+      }
+    }
+
+    const readAt = new Date()
+    const updated = await this.prisma.message.updateMany({
+      where: {
+        conversationId: convId,
+        senderRole: 'ADMIN',
+        readByCustomer: false,
+      },
+      data: {
+        readByCustomer: true,
+        readAt,
+      },
+    })
+
+    if (updated.count > 0) {
+      const payload = {
+        inquiryId: thread.id,
+        conversationId: convId,
+        readerRole: 'CUSTOMER' as const,
+        readAt: readAt.toISOString(),
+      }
+      this.eventHub.publishToAdmins('inquiry.read', payload)
+      if (thread.customerId) {
+        this.eventHub.publishToUser(thread.customerId, 'inquiry.read', payload)
+      }
+    }
+
+    return {
+      inquiryId: thread.id,
+      conversationId: convId,
+      markedCount: updated.count,
+      readAt: readAt.toISOString(),
+    }
   }
 
   async listMyInquiries(params: {
@@ -789,7 +1020,8 @@ export class CommunicationService {
 
     const rows = await this.prisma.preTransactionInquiry.findMany({
       where: { OR: orClauses },
-      orderBy: { createdAt: 'desc' },
+      include: INQUIRY_THREAD_INCLUDE,
+      orderBy: { updatedAt: 'desc' },
       take: 20,
     })
 
@@ -807,15 +1039,27 @@ export class CommunicationService {
     const [rows, total] = await Promise.all([
       this.prisma.preTransactionInquiry.findMany({
         where,
-        orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+        include: INQUIRY_THREAD_INCLUDE,
+        orderBy: [{ status: 'asc' }, { updatedAt: 'desc' }],
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
       this.prisma.preTransactionInquiry.count({ where }),
     ])
 
+    const inquiries = rows.map(mapInquiryRow)
+    inquiries.sort((a, b) => {
+      if ((a.unreadByAdminCount > 0) !== (b.unreadByAdminCount > 0)) {
+        return a.unreadByAdminCount > 0 ? -1 : 1
+      }
+      if ((a.status === 'WAITING_ADMIN') !== (b.status === 'WAITING_ADMIN')) {
+        return a.status === 'WAITING_ADMIN' ? -1 : 1
+      }
+      return Date.parse(b.lastMessageAt) - Date.parse(a.lastMessageAt)
+    })
+
     return {
-      inquiries: rows.map(mapInquiryRow),
+      inquiries,
       meta: {
         page: query.page,
         limit: query.limit,
@@ -824,44 +1068,459 @@ export class CommunicationService {
     }
   }
 
+  async sendAdminInquiryMessage(
+    adminId: string,
+    inquiryId: string,
+    input: SendChatMessageInput,
+  ): Promise<SendInquiryMessageResultDto> {
+    const existing = await this.prisma.preTransactionInquiry.findUnique({
+      where: { id: inquiryId },
+      include: INQUIRY_THREAD_INCLUDE,
+    })
+
+    if (!existing) {
+      throw new AppError(404, 'INQUIRY_NOT_FOUND', 'Utas pertanyaan pra-transaksi tidak ditemukan.')
+    }
+
+    const sentAt = new Date()
+    const { refreshed, createdMsg } = await this.prisma.$transaction(async (tx) => {
+      const convId =
+        existing.conversation?.id ??
+        (
+          await tx.conversation.create({
+            data: { inquiryId: existing.id, status: 'OPEN', lastMessageAt: sentAt },
+            select: { id: true },
+          })
+        ).id
+
+      await tx.message.updateMany({
+        where: {
+          conversationId: convId,
+          senderRole: 'CUSTOMER',
+          readByAdmin: false,
+        },
+        data: {
+          readByAdmin: true,
+          readAt: sentAt,
+        },
+      })
+
+      const msg = await tx.message.create({
+        data: {
+          conversationId: convId,
+          senderId: adminId,
+          senderRole: 'ADMIN',
+          content: input.content,
+          readByCustomer: false,
+          readByAdmin: true,
+          createdAt: sentAt,
+        },
+        include: { sender: { select: { fullName: true } } },
+      })
+
+      await tx.conversation.update({
+        where: { id: convId },
+        data: { status: 'OPEN', lastMessageAt: sentAt },
+      })
+
+      const updatedInq = await tx.preTransactionInquiry.update({
+        where: { id: inquiryId },
+        data: {
+          adminReply: input.content,
+          resolvedAt: sentAt,
+        },
+        include: INQUIRY_THREAD_INCLUDE,
+      })
+
+      return { refreshed: updatedInq, createdMsg: msg }
+    })
+
+    const inquiryDto = mapInquiryRow(refreshed)
+    const messageDto = mapMessageRow(createdMsg, refreshed.customer?.fullName || refreshed.contact)
+    const payload = { inquiry: inquiryDto, message: messageDto }
+
+    this.eventHub.publishToAdmins('inquiry.message', payload)
+    if (refreshed.customerId) {
+      this.eventHub.publishToUser(refreshed.customerId, 'inquiry.message', payload)
+      await this.dispatchPushToUserIds([refreshed.customerId], {
+        title: 'Balasan Admin · Hallopedia',
+        body: 'Admin Operasional membalas pesan Anda di widget Chat Admin.',
+        targetPath: '/?openAssistant=admin',
+        tag: `hallopedia-inquiry-${refreshed.id}`,
+      })
+    }
+
+    return payload
+  }
+
+  async markAdminInquiryRead(inquiryId: string): Promise<MarkInquiryReadResultDto> {
+    const existing = await this.prisma.preTransactionInquiry.findUnique({
+      where: { id: inquiryId },
+      select: {
+        id: true,
+        customerId: true,
+        conversation: { select: { id: true } },
+      },
+    })
+
+    if (!existing) {
+      throw new AppError(404, 'INQUIRY_NOT_FOUND', 'Utas pertanyaan pra-transaksi tidak ditemukan.')
+    }
+
+    const convId = existing.conversation?.id
+    if (!convId) {
+      return {
+        inquiryId: existing.id,
+        conversationId: existing.id,
+        markedCount: 0,
+        readAt: new Date().toISOString(),
+      }
+    }
+
+    const readAt = new Date()
+    const updated = await this.prisma.message.updateMany({
+      where: {
+        conversationId: convId,
+        senderRole: 'CUSTOMER',
+        readByAdmin: false,
+      },
+      data: {
+        readByAdmin: true,
+        readAt,
+      },
+    })
+
+    if (updated.count > 0) {
+      const payload = {
+        inquiryId: existing.id,
+        conversationId: convId,
+        readerRole: 'ADMIN' as const,
+        readAt: readAt.toISOString(),
+      }
+      this.eventHub.publishToAdmins('inquiry.read', payload)
+      if (existing.customerId) {
+        this.eventHub.publishToUser(existing.customerId, 'inquiry.read', payload)
+      }
+    }
+
+    return {
+      inquiryId: existing.id,
+      conversationId: convId,
+      markedCount: updated.count,
+      readAt: readAt.toISOString(),
+    }
+  }
+
   async resolveAdminInquiry(
     inquiryId: string,
     input: ResolveInquiryInput,
+    adminId?: string | null,
   ): Promise<PreTransactionInquiryDto> {
     const existing = await this.prisma.preTransactionInquiry.findUnique({
       where: { id: inquiryId },
+      include: INQUIRY_THREAD_INCLUDE,
     })
 
     if (!existing) {
       throw new AppError(404, 'INQUIRY_NOT_FOUND', 'Pertanyaan pra-transaksi tidak ditemukan.')
     }
 
-    const replyText =
-      input.adminReply && input.adminReply.length > 0
-        ? input.adminReply
-        : existing.adminReply || DEFAULT_INQUIRY_REPLY
+    const targetStatus: InquiryStatus = input.status ?? 'RESOLVED'
+    const now = new Date()
+    const customReply = input.adminReply?.trim() ?? ''
 
-    const updated = await this.prisma.preTransactionInquiry.update({
-      where: { id: inquiryId },
-      data: {
-        status: 'RESOLVED',
-        adminReply: replyText,
-        resolvedAt: new Date(),
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const convId =
+        existing.conversation?.id ??
+        (
+          await tx.conversation.create({
+            data: { inquiryId: existing.id, status: 'OPEN', lastMessageAt: now },
+            select: { id: true },
+          })
+        ).id
+
+      if (targetStatus === 'RESOLVED') {
+        await tx.message.updateMany({
+          where: { conversationId: convId, senderRole: 'CUSTOMER', readByAdmin: false },
+          data: { readByAdmin: true, readAt: now },
+        })
+        if (customReply.length > 0) {
+          await tx.message.create({
+            data: {
+              conversationId: convId,
+              senderId: adminId ?? null,
+              senderRole: 'ADMIN',
+              content: customReply,
+              readByCustomer: false,
+              readByAdmin: true,
+              createdAt: now,
+            },
+          })
+          await tx.conversation.update({
+            where: { id: convId },
+            data: { lastMessageAt: now },
+          })
+        }
+      } else {
+        await tx.conversation.update({
+          where: { id: convId },
+          data: { status: 'OPEN' },
+        })
+      }
+
+      const nextAdminReply =
+        targetStatus === 'RESOLVED'
+          ? customReply || existing.adminReply || DEFAULT_INQUIRY_REPLY
+          : existing.adminReply
+
+      return tx.preTransactionInquiry.update({
+        where: { id: inquiryId },
+        data: {
+          status: targetStatus,
+          adminReply: nextAdminReply,
+          resolvedAt: targetStatus === 'RESOLVED' ? now : null,
+        },
+        include: INQUIRY_THREAD_INCLUDE,
+      })
     })
 
     const dto = mapInquiryRow(updated)
     this.eventHub.publishToAdmins('inquiry.resolved', { inquiry: dto })
     if (updated.customerId) {
       this.eventHub.publishToUser(updated.customerId, 'inquiry.resolved', { inquiry: dto })
-      await this.dispatchPushToUserIds([updated.customerId], {
-        title: 'Balasan Admin · Hallopedia',
-        body: 'Pertanyaan Anda pada widget Tanya Admin telah ditanggapi.',
-        targetPath: '/?openAssistant=admin',
-        tag: `hallopedia-inquiry-${updated.id}`,
-      })
+      if (targetStatus === 'RESOLVED') {
+        await this.dispatchPushToUserIds([updated.customerId], {
+          title: 'Balasan Admin · Hallopedia',
+          body: 'Pertanyaan Anda pada widget Chat Admin telah ditanggapi.',
+          targetPath: '/?openAssistant=admin',
+          tag: `hallopedia-inquiry-${updated.id}`,
+        })
+      }
     }
     return dto
+  }
+
+  async emitCustomerOrderTyping(
+    customerId: string,
+    orderId: string,
+    isTyping: boolean,
+  ): Promise<void> {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, customerId },
+      select: {
+        id: true,
+        status: true,
+        customer: { select: { fullName: true } },
+        conversation: { select: { id: true, status: true } },
+      },
+    })
+    if (!order || !order.conversation) {
+      throw new AppError(404, 'ORDER_NOT_FOUND', 'Pesanan tidak ditemukan.')
+    }
+    if (LOCKED_CHAT_ORDER_STATUSES.has(order.status) || order.conversation.status === 'CLOSED') {
+      return
+    }
+    const payload: TypingBroadcastDto = {
+      channel: 'ORDER',
+      conversationId: order.conversation.id,
+      orderId: order.id,
+      senderRole: 'CUSTOMER',
+      senderName: order.customer.fullName,
+      isTyping,
+      sentAt: new Date().toISOString(),
+    }
+    this.eventHub.publishToAdmins('chat.typing', payload)
+  }
+
+  async emitCustomerInquiryTyping(
+    customerId: string,
+    inquiryId: string,
+    isTyping: boolean,
+  ): Promise<void> {
+    const inquiry = await this.prisma.preTransactionInquiry.findFirst({
+      where: { id: inquiryId, customerId },
+      select: {
+        id: true,
+        contact: true,
+        customer: { select: { fullName: true } },
+        conversation: { select: { id: true } },
+      },
+    })
+    if (!inquiry || !inquiry.conversation) {
+      throw new AppError(404, 'INQUIRY_NOT_FOUND', 'Utas pertanyaan tidak ditemukan.')
+    }
+    const payload: TypingBroadcastDto = {
+      channel: 'INQUIRY',
+      conversationId: inquiry.conversation.id,
+      inquiryId: inquiry.id,
+      senderRole: 'CUSTOMER',
+      senderName: inquiry.customer?.fullName || inquiry.contact,
+      isTyping,
+      sentAt: new Date().toISOString(),
+    }
+    this.eventHub.publishToAdmins('chat.typing', payload)
+  }
+
+  async emitAdminConversationTyping(
+    adminId: string,
+    conversationId: string,
+    isTyping: boolean,
+  ): Promise<void> {
+    const [conversation, admin] = await Promise.all([
+      this.prisma.conversation.findUnique({
+        where: { id: conversationId },
+        select: {
+          id: true,
+          status: true,
+          order: { select: { id: true, customerId: true, status: true } },
+          inquiry: { select: { id: true, customerId: true } },
+        },
+      }),
+      this.prisma.profile.findUnique({
+        where: { id: adminId },
+        select: { fullName: true },
+      }),
+    ])
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Utas percakapan tidak ditemukan.')
+    }
+
+    const senderName = admin?.fullName || 'Admin Hallopedia'
+    if (conversation.order) {
+      if (LOCKED_CHAT_ORDER_STATUSES.has(conversation.order.status) || conversation.status === 'CLOSED') {
+        return
+      }
+      const payload: TypingBroadcastDto = {
+        channel: 'ORDER',
+        conversationId: conversation.id,
+        orderId: conversation.order.id,
+        senderRole: 'ADMIN',
+        senderName,
+        isTyping,
+        sentAt: new Date().toISOString(),
+      }
+      this.eventHub.publishToUser(conversation.order.customerId, 'chat.typing', payload)
+      return
+    }
+
+    // Opsi B: only emit SSE typing to authenticated registered customers (never open guest SSE)
+    if (conversation.inquiry && conversation.inquiry.customerId) {
+      const payload: TypingBroadcastDto = {
+        channel: 'INQUIRY',
+        conversationId: conversation.id,
+        inquiryId: conversation.inquiry.id,
+        senderRole: 'ADMIN',
+        senderName,
+        isTyping,
+        sentAt: new Date().toISOString(),
+      }
+      this.eventHub.publishToUser(conversation.inquiry.customerId, 'chat.typing', payload)
+    }
+  }
+
+  private async findOwnedInquiryOr404(
+    inquiryId: string,
+    owner: { customerId: string | null; signedInquiryIds: readonly string[] },
+  ): Promise<InquiryThreadRow> {
+    const row = await this.prisma.preTransactionInquiry.findUnique({
+      where: { id: inquiryId },
+      include: INQUIRY_THREAD_INCLUDE,
+    })
+    if (!row) {
+      throw new AppError(404, 'INQUIRY_NOT_FOUND', 'Utas pertanyaan tidak ditemukan.')
+    }
+    const isCustomerOwner = Boolean(owner.customerId && row.customerId === owner.customerId)
+    const isGuestOwner = row.customerId === null && owner.signedInquiryIds.includes(row.id)
+    if (!isCustomerOwner && !isGuestOwner) {
+      throw new AppError(404, 'INQUIRY_NOT_FOUND', 'Utas pertanyaan tidak ditemukan.')
+    }
+    return row
+  }
+
+  private async appendCustomerMessageToInquiry(params: {
+    thread: InquiryThreadRow
+    content: string
+    customerId: string | null
+    contactOverride?: string | undefined
+    packageContextOverride?: string | null | undefined
+  }): Promise<SendInquiryMessageResultDto> {
+    const sentAt = new Date()
+    const { refreshed, createdMsg } = await this.prisma.$transaction(async (tx) => {
+      const convId =
+        params.thread.conversation?.id ??
+        (
+          await tx.conversation.create({
+            data: { inquiryId: params.thread.id, status: 'OPEN', lastMessageAt: sentAt },
+            select: { id: true },
+          })
+        ).id
+
+      await tx.message.updateMany({
+        where: {
+          conversationId: convId,
+          senderRole: 'ADMIN',
+          readByCustomer: false,
+        },
+        data: {
+          readByCustomer: true,
+          readAt: sentAt,
+        },
+      })
+
+      const msg = await tx.message.create({
+        data: {
+          conversationId: convId,
+          senderId: params.customerId,
+          senderRole: 'CUSTOMER',
+          content: params.content,
+          readByCustomer: true,
+          readByAdmin: false,
+          createdAt: sentAt,
+        },
+        include: { sender: { select: { fullName: true } } },
+      })
+
+      await tx.conversation.update({
+        where: { id: convId },
+        data: { status: 'OPEN', lastMessageAt: sentAt },
+      })
+
+      const updatedInq = await tx.preTransactionInquiry.update({
+        where: { id: params.thread.id },
+        data: {
+          status: 'WAITING_ADMIN',
+          message: params.content,
+          ...(params.contactOverride && params.contactOverride.length >= 3
+            ? { contact: params.contactOverride }
+            : {}),
+          ...(params.packageContextOverride !== undefined
+            ? { packageContext: params.packageContextOverride }
+            : {}),
+        },
+        include: INQUIRY_THREAD_INCLUDE,
+      })
+
+      return { refreshed: updatedInq, createdMsg: msg }
+    })
+
+    const inquiryDto = mapInquiryRow(refreshed)
+    const messageDto = mapMessageRow(createdMsg, refreshed.customer?.fullName || refreshed.contact)
+    const payload = { inquiry: inquiryDto, message: messageDto }
+
+    this.eventHub.publishToAdmins('inquiry.message', payload)
+    if (refreshed.customerId) {
+      this.eventHub.publishToUser(refreshed.customerId, 'inquiry.message', payload)
+    }
+
+    await this.dispatchPushToAdmins({
+      title: 'Pesan Chat Katalog · Hallopedia',
+      body: 'Ada pesan balasan baru di kanal Tanya Katalog menunggu Admin.',
+      targetPath: '/admin/conversations?channel=PRE_INQUIRIES',
+      tag: `hallopedia-pre-inquiry-${refreshed.id}`,
+    })
+
+    return payload
   }
 
   getVapidPublicKey(): { enabled: boolean; publicKey: string | null } {

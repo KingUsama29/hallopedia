@@ -102,7 +102,7 @@ export class AdminAnalyticsService {
         where: {
           senderRole: 'CUSTOMER',
           readByAdmin: false,
-          conversation: { order: orderWhere },
+          conversation: { orderId: { not: null }, order: { is: orderWhere } },
         },
         _count: { _all: true },
       }),

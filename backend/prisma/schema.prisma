@@ -443,16 +443,19 @@ model PublicationSchedule {
 
 model Conversation {
   id            String             @id @default(uuid()) @db.Uuid
-  orderId       String             @map("order_id") @db.Uuid
+  orderId       String?            @map("order_id") @db.Uuid
+  inquiryId     String?            @map("inquiry_id") @db.Uuid
   status        ConversationStatus @default(OPEN)
   lastMessageAt DateTime           @default(now()) @map("last_message_at") @db.Timestamptz(6)
   createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  order    Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  order    Order?                 @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  inquiry  PreTransactionInquiry? @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
   messages Message[]
 
   @@unique([orderId])
+  @@unique([inquiryId])
   @@index([lastMessageAt])
   @@map("conversations")
 }
@@ -521,7 +524,8 @@ model PreTransactionInquiry {
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  customer Profile? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customer     Profile?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  conversation Conversation?
 
   @@index([status, createdAt])
   @@index([customerId, createdAt])

@@ -56,8 +56,8 @@ export const CreateInquirySchema = z
     contact: z
       .string()
       .trim()
-      .min(3, 'Kontak WhatsApp atau email minimal 3 karakter.')
-      .max(120, 'Kontak maksimal 120 karakter.'),
+      .max(120, 'Kontak maksimal 120 karakter.')
+      .optional(),
     packageContext: z
       .string()
       .trim()
@@ -67,10 +67,32 @@ export const CreateInquirySchema = z
     message: z
       .string()
       .trim()
-      .min(5, 'Pertanyaan minimal 5 karakter.')
+      .min(2, 'Pertanyaan minimal 2 karakter.')
       .max(1500, 'Pertanyaan maksimal 1.500 karakter.'),
     // Hidden anti-bot honeypot field — human clients always leave empty/undefined
     website: z.string().max(200).optional(),
+  })
+  .strict()
+
+export const SendInquiryMessageSchema = z
+  .object({
+    content: z
+      .string()
+      .trim()
+      .min(1, 'Isi pesan tidak boleh kosong.')
+      .max(1500, 'Isi pesan maksimal 1.500 karakter.'),
+    contact: z
+      .string()
+      .trim()
+      .min(3, 'Kontak WhatsApp atau email minimal 3 karakter.')
+      .max(120, 'Kontak maksimal 120 karakter.')
+      .optional(),
+    packageContext: z
+      .string()
+      .trim()
+      .max(160, 'Konteks paket maksimal 160 karakter.')
+      .nullable()
+      .optional(),
   })
   .strict()
 
@@ -81,6 +103,13 @@ export const ResolveInquirySchema = z
       .trim()
       .max(1500, 'Catatan balasan Admin maksimal 1.500 karakter.')
       .optional(),
+    status: z.enum(['WAITING_ADMIN', 'RESOLVED']).optional(),
+  })
+  .strict()
+
+export const TypingIndicatorSchema = z
+  .object({
+    isTyping: z.boolean(),
   })
   .strict()
 
@@ -163,7 +192,9 @@ export const AskChatbotSchema = z
 
 export type SendChatMessageInput = z.infer<typeof SendChatMessageSchema>
 export type CreateInquiryInput = z.infer<typeof CreateInquirySchema>
+export type SendInquiryMessageInput = z.infer<typeof SendInquiryMessageSchema>
 export type ResolveInquiryInput = z.infer<typeof ResolveInquirySchema>
+export type TypingIndicatorInput = z.infer<typeof TypingIndicatorSchema>
 export type PushSubscriptionInput = z.infer<typeof PushSubscriptionSchema>
 export type DeletePushSubscriptionInput = z.infer<typeof DeletePushSubscriptionSchema>
 export type AdminConversationsQueryInput = z.infer<typeof AdminConversationsQuerySchema>
