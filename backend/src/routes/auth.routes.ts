@@ -4,6 +4,7 @@ import { noStoreResponse } from '../middlewares/auth.middleware.js'
 import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
 import {
+  ChangePasswordSchema,
   LoginSchema,
   LogoutSchema,
   RegisterCustomerSchema,
@@ -48,8 +49,17 @@ export function createAuthRouter({ controller, requireAuth, rateLimiters }: Auth
   router.patch(
     '/me',
     requireAuth,
+    rateLimiters.updateProfile,
     validate({ body: UpdateMeSchema }),
     controller.updateMe,
+  )
+
+  router.patch(
+    '/me/password',
+    requireAuth,
+    rateLimiters.changePassword,
+    validate({ body: ChangePasswordSchema }),
+    controller.changePassword,
   )
 
   return router

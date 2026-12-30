@@ -11,6 +11,7 @@ import {
   type AuthUser,
 } from '../middlewares/auth.middleware.js'
 import type {
+  ChangePasswordInput,
   LoginInput,
   RegisterCustomerInput,
   UpdateMeInput,
@@ -343,17 +344,24 @@ export class AuthService {
     allDevices: boolean,
   ): Promise<void> {
     if (!allDevices && actor.role !== 'ADMIN') return
-    const updated = await this.prisma.profile.updateMany({
-      where: {
-        id: actor.id,
-        role: actor.role,
-        tokenVersion: actor.tokenVersion,
-      },
-      data: {
-        tokenVersion: { increment: 1 },
-      },
+    const revoked = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.profile.updateMany({
+        where: {
+          id: actor.id,
+          role: actor.role,
+          tokenVersion: actor.tokenVersion,
+        },
+        data: {
+          tokenVersion: { increment: 1 },
+        },
+      })
+      if (updated.count === 0) return false
+      await tx.pushSubscription.deleteMany({
+        where: { userId: actor.id },
+      })
+      return true
     })
-    if (updated.count > 0) {
+    if (revoked) {
       this.onSessionsRevoked?.(actor.id)
     }
   }
@@ -389,6 +397,69 @@ export class AuthService {
     })
 
     return toAuthProfileDto(updated)
+  }
+
+  async changePassword(userId: string, input: ChangePasswordInput): Promise<AuthSessionResult> {
+    const profile = await this.prisma.profile.findUnique({
+      where: { id: userId },
+      select: {
+        ...SAFE_PROFILE_SELECT,
+        passwordHash: true,
+        tokenVersion: true,
+      },
+    })
+
+    if (!profile) {
+      throw new AppError(404, 'PROFILE_NOT_FOUND', 'Profil pengguna tidak ditemukan.')
+    }
+
+    const isCurrentValid = await bcrypt.compare(input.currentPassword, profile.passwordHash)
+    if (!isCurrentValid) {
+      throw new AppError(422, 'INVALID_CURRENT_PASSWORD', 'Kata sandi saat ini tidak sesuai.')
+    }
+
+    const nextPasswordHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS)
+    const nextTokenVersion = profile.tokenVersion + 1
+
+    await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.profile.updateMany({
+        where: {
+          id: profile.id,
+          tokenVersion: profile.tokenVersion,
+        },
+        data: {
+          passwordHash: nextPasswordHash,
+          tokenVersion: nextTokenVersion,
+          failedLoginCount: 0,
+          lockedUntil: null,
+        },
+      })
+
+      if (updated.count !== 1) {
+        throw new AppError(
+          409,
+          'CONCURRENT_STATE_CONFLICT',
+          'Status akun berubah secara bersamaan. Silakan muat ulang dan coba lagi.',
+        )
+      }
+
+      await tx.pushSubscription.deleteMany({
+        where: { userId: profile.id },
+      })
+    })
+
+    this.onSessionsRevoked?.(profile.id)
+
+    const tokens = this.signTokenPair({
+      id: profile.id,
+      role: profile.role,
+      tokenVersion: nextTokenVersion,
+    })
+
+    return {
+      profile: toAuthProfileDto(profile),
+      tokens,
+    }
   }
 
   async isTokenVersionValid(user: AuthUser): Promise<boolean> {

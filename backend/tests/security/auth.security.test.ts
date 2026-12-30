@@ -89,6 +89,8 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     adminLoginLimit?: number
     refreshLimit?: number
     logoutLimit?: number
+    updateProfileLimit?: number
+    changePasswordLimit?: number
   }) {
     return createApp(env, {
       prisma,
@@ -99,6 +101,8 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
         adminLoginLimit: overrides?.adminLoginLimit ?? 100,
         refreshLimit: overrides?.refreshLimit ?? 100,
         logoutLimit: overrides?.logoutLimit ?? 100,
+        updateProfileLimit: overrides?.updateProfileLimit ?? 100,
+        changePasswordLimit: overrides?.changePasswordLimit ?? 100,
       },
     })
   }
@@ -550,5 +554,267 @@ describe('Stage 2 — Auth JWT Cookies, RBAC, Lockout & Security', () => {
     expect(refreshStillNotLimited.status).toBe(401)
     expect(refreshStillNotLimited.body.code).toBe('MISSING_REFRESH_TOKEN')
   }, 15_000)
+
+  it('supports Customer & Admin profile updates and secure password change with cross-device token_version revocation', async () => {
+    const app = makeApp({ changePasswordLimit: 4 })
+
+    // 1. Setup Customer with two active device sessions (Device 1 & Device 2)
+    const reg = await request(app)
+      .post('/api/auth/register')
+      .set('Origin', TEST_ORIGIN)
+      .send({
+        fullName: 'Nadia Putri',
+        email: 'nadia-profile@auth-stage2.test',
+        whatsappNumber: '081234560001',
+        brandName: 'Nadia Studio',
+        password: 'OldPassword2026!',
+      })
+    expect(reg.status).toBe(201)
+    const device1Cookies = toCookieHeader(reg.headers['set-cookie'])
+
+    const login2 = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', TEST_ORIGIN)
+      .send({ email: 'nadia-profile@auth-stage2.test', password: 'OldPassword2026!' })
+    expect(login2.status).toBe(200)
+    const device2Cookies = toCookieHeader(login2.headers['set-cookie'])
+
+    // Rejects empty payload, forbidden email/role fields, and invalid WA format on PATCH /api/auth/me
+    const emptyPatch = await request(app)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', device2Cookies)
+      .send({})
+    expect(emptyPatch.status).toBe(400)
+    expect(emptyPatch.body.code).toBe('VALIDATION_ERROR')
+
+    const forbiddenEmail = await request(app)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', device2Cookies)
+      .send({ email: 'hijack@auth-stage2.test' })
+    expect(forbiddenEmail.status).toBe(400)
+
+    const badWa = await request(app)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', device2Cookies)
+      .send({ whatsappNumber: '12345' })
+    expect(badWa.status).toBe(400)
+
+    // Updates all 3 allowed fields cleanly
+    const patchCust = await request(app)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', device2Cookies)
+      .send({
+        fullName: 'Nadia Putri Mahakam',
+        whatsappNumber: '0812-9999-8888',
+        brandName: 'Studio Kreatif Kaltim',
+      })
+    expect(patchCust.status).toBe(200)
+    expect(patchCust.body.data).toMatchObject({
+      fullName: 'Nadia Putri Mahakam',
+      whatsappNumber: '081299998888',
+      brandName: 'Studio Kreatif Kaltim',
+      role: 'CUSTOMER',
+    })
+    expect(patchCust.body.data.passwordHash).toBeUndefined()
+
+    // 2. Password change guards: unauthenticated 401, CSRF 403, same password 400, >72 bytes 400, wrong current 422
+    const unauthPwd = await request(app)
+      .patch('/api/auth/me/password')
+      .set('Origin', TEST_ORIGIN)
+      .send({ currentPassword: 'OldPassword2026!', newPassword: 'NewPassword2026!' })
+    expect(unauthPwd.status).toBe(401)
+
+    const csrfPwd = await request(app)
+      .patch('/api/auth/me/password')
+      .set('Origin', 'https://evil.example')
+      .set('Cookie', device2Cookies)
+      .send({ currentPassword: 'OldPassword2026!', newPassword: 'NewPassword2026!' })
+    expect(csrfPwd.status).toBe(403)
+    expect(csrfPwd.body.code).toBe('CSRF_ORIGIN_REJECTED')
+
+    const samePwd = await request(app)
+      .patch('/api/auth/me/password')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', device2Cookies)
+      .send({ currentPassword: 'OldPassword2026!', newPassword: 'OldPassword2026!' })
+    expect(samePwd.status).toBe(400)
+
+    const over72Pwd = await request(app)
+      .patch('/api/auth/me/password')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', device2Cookies)
+      .send({ currentPassword: 'OldPassword2026!', newPassword: `Aa1${'x'.repeat(70)}` })
+    expect(over72Pwd.status).toBe(400)
+
+    const wrongCurrent = await request(app)
+      .patch('/api/auth/me/password')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', device2Cookies)
+      .send({ currentPassword: 'WrongCurrent999!', newPassword: 'NewPassword2026!' })
+    expect(wrongCurrent.status).toBe(422)
+    expect(wrongCurrent.body.code).toBe('INVALID_CURRENT_PASSWORD')
+
+    // 3. Valid password change rotates cookies, revokes Device 1, and clears stale cross-device push_subscriptions (M1-04F)
+    const custId = reg.body.data.id as string
+    await prisma.pushSubscription.create({
+      data: {
+        userId: custId,
+        endpoint: 'https://fcm.googleapis.com/fcm/send/stale-device1-pwd-test',
+        p256dhKey: 'BStaleDevice1Key0123456789012345',
+        authKey: 'StaleAuthKey1234',
+      },
+    })
+
+    const changed = await request(app)
+      .patch('/api/auth/me/password')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', device2Cookies)
+      .send({ currentPassword: 'OldPassword2026!', newPassword: 'NewPassword2026!' })
+    expect(changed.status).toBe(200)
+    expect(changed.headers['cache-control']).toBe('no-store')
+    expect(changed.body.data.passwordHash).toBeUndefined()
+    const rotatedDevice2Cookies = toCookieHeader(changed.headers['set-cookie'])
+    expect(rotatedDevice2Cookies).toContain(`${ACCESS_COOKIE_NAME}=`)
+
+    const remainingCustPush = await prisma.pushSubscription.count({ where: { userId: custId } })
+    expect(remainingCustPush).toBe(0)
+
+    // Device 1 is revoked immediately (401 SESSION_REVOKED)
+    const dev1Probe = await request(app).get('/api/auth/me').set('Cookie', device1Cookies)
+    expect(dev1Probe.status).toBe(401)
+    expect(dev1Probe.body.code).toBe('SESSION_REVOKED')
+
+    // Rotated Device 2 stays authenticated seamlessly
+    const dev2Probe = await request(app).get('/api/auth/me').set('Cookie', rotatedDevice2Cookies)
+    expect(dev2Probe.status).toBe(200)
+    expect(dev2Probe.body.data.fullName).toBe('Nadia Putri Mahakam')
+
+    // Old password rejected, new password accepted
+    const oldLogin = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', TEST_ORIGIN)
+      .send({ email: 'nadia-profile@auth-stage2.test', password: 'OldPassword2026!' })
+    expect(oldLogin.status).toBe(401)
+
+    const newLogin = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', TEST_ORIGIN)
+      .send({ email: 'nadia-profile@auth-stage2.test', password: 'NewPassword2026!' })
+    expect(newLogin.status).toBe(200)
+
+    // 4. Admin can also update profile & change password cleanly with session rotation
+    const adminHash = await bcrypt.hash('AdminOldPass2026!', 12)
+    await prisma.profile.create({
+      data: {
+        email: 'admin-profile@auth-stage2.test',
+        passwordHash: adminHash,
+        fullName: 'Admin Awal',
+        whatsappNumber: '081100002222',
+        brandName: 'PT Hallopedia',
+        role: 'ADMIN',
+      },
+    })
+    const adminLogin = await request(app)
+      .post('/api/admin/auth/login')
+      .set('Origin', TEST_ORIGIN)
+      .send({ email: 'admin-profile@auth-stage2.test', password: 'AdminOldPass2026!' })
+    expect(adminLogin.status).toBe(200)
+    const adminCookies = toCookieHeader(adminLogin.headers['set-cookie'])
+
+    const adminPatch = await request(app)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookies)
+      .send({ fullName: 'Admin Keuangan Hallopedia', whatsappNumber: '081122334455' })
+    expect(adminPatch.status).toBe(200)
+    expect(adminPatch.body.data).toMatchObject({
+      fullName: 'Admin Keuangan Hallopedia',
+      whatsappNumber: '081122334455',
+      role: 'ADMIN',
+    })
+
+    const adminPwd = await request(app)
+      .patch('/api/auth/me/password')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookies)
+      .send({ currentPassword: 'AdminOldPass2026!', newPassword: 'AdminNewPass2026!' })
+    expect(adminPwd.status).toBe(200)
+    const adminRotatedCookies = toCookieHeader(adminPwd.headers['set-cookie'])
+
+    const oldAdminSession = await request(app).get('/api/admin/session').set('Cookie', adminCookies)
+    expect(oldAdminSession.status).toBe(401)
+
+    const newAdminSession = await request(app)
+      .get('/api/admin/session')
+      .set('Cookie', adminRotatedCookies)
+    expect(newAdminSession.status).toBe(200)
+    expect(newAdminSession.body.data.fullName).toBe('Admin Keuangan Hallopedia')
+
+    // 5. Dedicated updateProfile & changePassword rate limits return 429 after limit exceeded
+    const limitedApp = makeApp({ updateProfileLimit: 2, changePasswordLimit: 2 })
+    await request(limitedApp)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ fullName: 'Admin Limit 1' })
+      .expect(200)
+    await request(limitedApp)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ fullName: 'Admin Limit 2' })
+      .expect(200)
+    const thirdProfile = await request(limitedApp)
+      .patch('/api/auth/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ fullName: 'Admin Limit 3' })
+    expect(thirdProfile.status).toBe(429)
+    expect(thirdProfile.body.code).toBe('RATE_LIMIT_EXCEEDED')
+
+    await request(limitedApp)
+      .patch('/api/auth/me/password')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ currentPassword: 'Wrong1!', newPassword: 'ValidNewPass99!' })
+    await request(limitedApp)
+      .patch('/api/auth/me/password')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ currentPassword: 'Wrong2!', newPassword: 'ValidNewPass99!' })
+    const thirdPwd = await request(limitedApp)
+      .patch('/api/auth/me/password')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ currentPassword: 'Wrong3!', newPassword: 'ValidNewPass99!' })
+    expect(thirdPwd.status).toBe(429)
+    expect(thirdPwd.body.code).toBe('RATE_LIMIT_EXCEEDED')
+
+    // 6. All-device logout also clears persisted push_subscriptions atomically (M1-04F)
+    const adminRow = await prisma.profile.findUniqueOrThrow({
+      where: { email: 'admin-profile@auth-stage2.test' },
+      select: { id: true },
+    })
+    await prisma.pushSubscription.create({
+      data: {
+        userId: adminRow.id,
+        endpoint: 'https://fcm.googleapis.com/fcm/send/admin-logout-all-test',
+        p256dhKey: 'BAdminLogoutKey0123456789012345',
+        authKey: 'AdminLogoutAuth1',
+      },
+    })
+    await request(app)
+      .post('/api/auth/logout')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminRotatedCookies)
+      .send({ allDevices: true })
+      .expect(200)
+    const remainingAdminPush = await prisma.pushSubscription.count({ where: { userId: adminRow.id } })
+    expect(remainingAdminPush).toBe(0)
+  }, 20_000)
 })
 

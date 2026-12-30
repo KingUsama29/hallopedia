@@ -15,6 +15,8 @@ export interface RateLimitOverrides {
   adminLoginLimit?: number
   refreshLimit?: number
   logoutLimit?: number
+  updateProfileLimit?: number
+  changePasswordLimit?: number
   orderQuoteLimit?: number
   createOrderLimit?: number
   paymentInitLimit?: number
@@ -81,6 +83,18 @@ export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
       windowMs: 15 * 60_000,
       limit: overrides?.logoutLimit ?? 30,
       message: 'Terlalu banyak permintaan keluar sesi. Coba lagi nanti.',
+    }),
+    updateProfile: createRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: overrides?.updateProfileLimit ?? 20,
+      message: 'Terlalu banyak pembaruan profil. Coba lagi dalam beberapa menit.',
+      keyByUser: true,
+    }),
+    changePassword: createRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: overrides?.changePasswordLimit ?? 5,
+      message: 'Terlalu banyak percobaan ubah kata sandi. Coba lagi setelah 15 menit.',
+      keyByUser: true,
     }),
     orderQuote: createRateLimiter({
       windowMs: 60_000,
