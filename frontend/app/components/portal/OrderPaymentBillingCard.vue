@@ -186,7 +186,7 @@ async function handleRecreateNota() {
         </span>
         <span
           class="rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums"
-          :class="remainingWindow.isUrgent ? 'bg-[#c81e2b] text-white' : 'border border-black/15 bg-white text-[#0b0b0b]'"
+          :class="remainingWindow.isUrgent ? 'bg-[#c81e2b] text-white print:border print:border-black/30 print:bg-white print:text-[#0b0b0b]' : 'border border-black/15 bg-white text-[#0b0b0b]'"
         >
           {{ remainingWindow.label }}
         </span>

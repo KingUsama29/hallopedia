@@ -375,7 +375,7 @@ async function openUnreadAdminChat() {
                 <li v-for="log in order.statusLogs" :key="log.id" class="rounded-xl border-l-4 border-l-[#c81e2b] bg-[#f4f3ef] py-3 pr-3.5 pl-4">
                   <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
                     <span class="text-[#0b0b0b]">{{ ORDER_STATUS_LABELS[log.status] }}</span>
-                    <span class="text-[#737373] tabular-nums">{{ formatShortDateTime(log.createdAt) }}</span>
+                    <span class="text-[#525252] tabular-nums">{{ formatShortDateTime(log.createdAt) }}</span>
                   </div>
                   <p class="mt-1 mb-0 text-[13px] leading-[1.55] text-[#404040]">{{ log.note }}</p>
                 </li>

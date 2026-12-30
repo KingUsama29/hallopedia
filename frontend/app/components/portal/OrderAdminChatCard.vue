@@ -144,14 +144,14 @@ async function handleSendChat() {
           <button
             v-if="unreadCount > 0 && isChatOpen"
             type="button"
-            class="inline-flex min-h-[32px] cursor-pointer items-center rounded-full bg-[#ed3541] px-3 py-1 text-[11px] font-bold text-white transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
+            class="inline-flex min-h-[32px] cursor-pointer items-center rounded-full bg-[#c81e2b] px-3 py-1 text-[11px] font-bold text-white transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
             @click="handleAcknowledgeUnread"
           >
             {{ unreadCount }} Baru · Tandai Dibaca
           </button>
           <span
             v-else-if="unreadCount > 0"
-            class="inline-flex items-center rounded-full bg-[#ed3541] px-2.5 py-0.5 text-[11px] font-bold text-white tabular-nums"
+            class="inline-flex items-center rounded-full bg-[#c81e2b] px-2.5 py-0.5 text-[11px] font-bold text-white tabular-nums"
           >
             {{ unreadCount }} Pesan Baru
           </span>
@@ -200,7 +200,7 @@ async function handleSendChat() {
         :aria-expanded="false"
         :aria-controls="`order-admin-chat-panel-${order.id}`"
         class="inline-flex min-h-[46px] w-full cursor-pointer items-center justify-between rounded-full px-5 py-2.5 text-[13px] font-bold text-white transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-        :class="unreadCount > 0 ? 'bg-[#ed3541] hover:bg-[#d92633]' : 'bg-[#0b0b0b] hover:bg-[#ed3541]'"
+        :class="unreadCount > 0 ? 'bg-[#c81e2b] hover:bg-[#ed3541]' : 'bg-[#0b0b0b] hover:bg-[#c81e2b]'"
         @click="openChat()"
       >
         <span class="inline-flex items-center gap-2">
@@ -301,7 +301,7 @@ async function handleSendChat() {
             </span>
             <span
               v-if="msg.senderRole === 'ADMIN' && !msg.readByCustomer"
-              class="rounded-full bg-[#ed3541] px-2 py-0.5 text-[10px] font-bold text-white"
+              class="rounded-full bg-[#c81e2b] px-2 py-0.5 text-[10px] font-bold text-white"
             >
               Baru
             </span>

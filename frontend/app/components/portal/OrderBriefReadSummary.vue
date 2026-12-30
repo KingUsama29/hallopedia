@@ -183,7 +183,7 @@ function safeHttps(raw: string | null | undefined): string | null {
           <button
             v-else-if="mat.hasDownload && orderId"
             type="button"
-            class="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full bg-[var(--adm-pill-active-bg,#0b0b0b)] px-3.5 py-1.5 text-[12px] font-bold text-[var(--adm-pill-active-text,#ffffff)] transition-colors hover:bg-[#c81e2b] hover:text-white max-lg:min-h-[44px]"
+            class="no-print inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full bg-[var(--adm-pill-active-bg,#0b0b0b)] px-3.5 py-1.5 text-[12px] font-bold text-[var(--adm-pill-active-text,#ffffff)] transition-colors hover:bg-[#c81e2b] hover:text-white max-lg:min-h-[44px]"
             @click="previewMaterial = mat"
           >
             <Eye v-if="isPreviewableImageMaterial(mat)" class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />

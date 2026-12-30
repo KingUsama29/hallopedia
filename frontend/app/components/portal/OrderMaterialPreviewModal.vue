@@ -228,7 +228,7 @@ async function handleExplicitDownload() {
               </p>
               <button
                 type="button"
-                class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-[#ed3541] px-5 py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-[#c81e2b] px-5 py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 @click="openExternalUrl(state.downloadUrl)"
               >
                 <Download class="h-4 w-4" aria-hidden="true" />
@@ -271,7 +271,7 @@ async function handleExplicitDownload() {
                 v-if="allowDownload && state.status === 'image'"
                 type="button"
                 :disabled="isDownloading"
-                class="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-full bg-[#ed3541] px-5 py-2 text-[12px] font-bold text-white transition-colors hover:bg-[#ff4754] disabled:cursor-wait disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
+                class="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-full bg-[#c81e2b] px-5 py-2 text-[12px] font-bold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-wait disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
                 @click="handleExplicitDownload"
               >
                 <Download class="h-4 w-4" aria-hidden="true" />

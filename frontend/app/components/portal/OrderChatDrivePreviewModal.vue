@@ -86,7 +86,7 @@ useModalAccessibility({
               :href="attachment.url"
               target="_blank"
               rel="noopener noreferrer"
-              class="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#ed3541] px-5 py-2 text-[12px] font-bold tracking-[0.03em] text-white no-underline transition-colors hover:bg-[#ff4754] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
+              class="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-[#c81e2b] px-5 py-2 text-[12px] font-bold tracking-[0.03em] text-white no-underline transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:min-h-[44px]"
             >
               <span>BUKA DI GOOGLE DRIVE</span>
               <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />

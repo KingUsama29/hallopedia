@@ -309,6 +309,12 @@ body:has(.admin-theme-root[data-admin-theme='dark']) {
   cursor: not-allowed;
 }
 
+/* Global WCAG 2.4.7 keyboard focus ring fallback (low specificity so explicit rings win) */
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid #ed3541;
+  outline-offset: 2px;
+}
+
 @media (max-width: 700px) {
   .portal-input {
     font-size: 16px;

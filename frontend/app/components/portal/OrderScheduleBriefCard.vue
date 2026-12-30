@@ -189,7 +189,7 @@ async function handleSubmitBrief() {
 
       <OrderBriefReadSummary v-if="order.brief && !isEditing" :order-id="order.id" :brief="order.brief" :materials="order.materials" />
 
-      <div v-else-if="!canSubmit" class="rounded-xl border border-white/15 border-l-4 border-l-[#ed3541] bg-[#0b0b0b] p-5 text-[13px] text-white">
+      <div v-else-if="!canSubmit" class="no-print rounded-xl border border-white/15 border-l-4 border-l-[#ed3541] bg-[#0b0b0b] p-5 text-[13px] text-white">
         <div class="inline-flex items-center gap-2 text-[12px] font-extrabold text-[#ff6b74]">
           <Lock class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
           <span>{{ order.status === 'PENDING_PAYMENT' ? 'Menunggu Konfirmasi Pembayaran Awal' : order.status === 'WAITING_INVOICE_APPROVAL' ? 'Menunggu Persetujuan Invoice Admin' : 'Pengiriman Brief Ditutup' }}</span>
