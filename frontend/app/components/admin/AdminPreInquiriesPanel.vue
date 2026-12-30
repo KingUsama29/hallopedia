@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { CheckCircle2, ExternalLink, Phone } from '@lucide/vue'
+import { useAppToast } from '~/composables/useAppToast'
 import { buildWhatsappDirectUrl } from '~/data/admin-analytics'
 import type { AdminInquiryItem } from '~/data/assistant-widget'
 
@@ -9,6 +10,7 @@ defineProps<{
 }>()
 
 const { replyAndResolveInquiry } = useAdminPortal()
+const { toastSuccess, toastError } = useAppToast()
 const replyDrafts = reactive<Record<string, string>>({})
 const inquiryFeedback = ref('')
 const inquiryError = ref('')
@@ -23,10 +25,12 @@ async function handleResolveInquiry(inquiryId: string) {
     const res = await replyAndResolveInquiry(inquiryId, replyDrafts[inquiryId])
     if (!res.ok) {
       inquiryError.value = res.error
+      toastError(res.error)
       return
     }
     replyDrafts[inquiryId] = ''
     inquiryFeedback.value = 'Pertanyaan pra-transaksi ditandai sudah ditanggapi dan tersimpan di server.'
+    toastSuccess('Balasan Admin terkirim dan langsung muncul di widget pengunjung.')
   } finally {
     resolvingId.value = null
   }

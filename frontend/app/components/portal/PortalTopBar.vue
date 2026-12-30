@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { Building2, ClipboardList, LayoutGrid, LogIn, LogOut, UserPlus } from '@lucide/vue'
 import NotificationBell from '~/components/portal/NotificationBell.vue'
+import { useAssistantWidget } from '~/composables/useAssistantWidget'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { useRealtimeEvents } from '~/composables/useRealtimeEvents'
@@ -10,6 +11,7 @@ import { useWebPush } from '~/composables/useWebPush'
 const route = useRoute()
 const { currentCustomer, isAuthHydrated, hydrateAuth, logoutCustomer } = useCustomerAuth()
 const { applyIncomingChatMessage, applyIncomingChatRead } = useOrderPortal()
+const { applyRealtimeInquiryResolved } = useAssistantWidget()
 const { subscribeRealtimeEvents } = useRealtimeEvents()
 const { syncWebPushSubscription } = useWebPush()
 
@@ -25,6 +27,7 @@ function attachRealtimeIfAuthenticated() {
     stopRealtime = subscribeRealtimeEvents({
       onChatMessage: applyIncomingChatMessage,
       onChatRead: applyIncomingChatRead,
+      onInquiryResolved: (payload) => applyRealtimeInquiryResolved(payload.inquiry),
     })
   }
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {

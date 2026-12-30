@@ -1,5 +1,6 @@
 import { computed } from 'vue'
 import { ApiClientError, useApiClient } from '~/composables/useApiClient'
+import { useAppToast } from '~/composables/useAppToast'
 import {
   ASSISTANT_TEMPLATE_CHIPS,
   type AdminInquiryItem,
@@ -33,6 +34,7 @@ interface StarterPromptsApiPayload {
 }
 
 const LEGACY_INQUIRY_STORAGE_KEY = 'hallopedia:admin-inquiries:v1'
+const SEEN_RESOLVED_STORAGE_KEY = 'hallopedia:assistant:seen-resolved:v1'
 
 const INITIAL_AI_MESSAGES: AiChatMessage[] = [
   {
@@ -44,6 +46,7 @@ const INITIAL_AI_MESSAGES: AiChatMessage[] = [
 ]
 
 let starterPromptsInFlight: Promise<void> | null = null
+let myInquiriesInFlight: Promise<AdminInquiryItem[]> | null = null
 let legacyInquiryCleaned = false
 
 function clearLegacyInquiryStorage() {
@@ -57,8 +60,30 @@ function clearLegacyInquiryStorage() {
   }
 }
 
+function readSeenResolvedIds(): string[] {
+  if (!import.meta.client) return []
+  try {
+    const raw = window.localStorage.getItem(SEEN_RESOLVED_STORAGE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string').slice(0, 50) : []
+  } catch {
+    return []
+  }
+}
+
+function writeSeenResolvedIds(ids: readonly string[]) {
+  if (!import.meta.client) return
+  try {
+    window.localStorage.setItem(SEEN_RESOLVED_STORAGE_KEY, JSON.stringify(ids.slice(0, 50)))
+  } catch {
+    // Abaikan jika storage penuh/diblokir
+  }
+}
+
 export function useAssistantWidget() {
   const { apiFetch } = useApiClient()
+  const { toastInfo } = useAppToast()
   const isOpen = useState<boolean>('hallopedia:assistant:open', () => false)
   const activeTab = useState<AssistantTab>('hallopedia:assistant:tab', () => 'AI_CHAT')
   const aiInput = useState<string>('hallopedia:assistant:ai-input', () => '')
@@ -66,6 +91,8 @@ export function useAssistantWidget() {
   const adminMessageInput = useState<string>('hallopedia:assistant:admin-msg', () => '')
   const aiMessages = useState<AiChatMessage[]>('hallopedia:assistant:ai-messages', () => [...INITIAL_AI_MESSAGES])
   const adminInquiries = useState<AdminInquiryItem[]>('hallopedia:assistant:session-inquiries', () => [])
+  const isInquiriesHydrated = useState<boolean>('hallopedia:assistant:inquiries-hydrated', () => false)
+  const seenResolvedIds = useState<string[]>('hallopedia:assistant:seen-resolved', () => [])
   const starterPrompts = useState<AssistantTemplateChip[]>(
     'hallopedia:assistant:starter-prompts',
     () => [...ASSISTANT_TEMPLATE_CHIPS],
@@ -78,9 +105,36 @@ export function useAssistantWidget() {
   const focusRequestCounter = useState<number>('hallopedia:assistant:focus-seq', () => 0)
   const focusRequestTarget = useState<AssistantFocusTarget>('hallopedia:assistant:focus-target', () => null)
 
-  const unreadBadgeCount = computed(
-    () => adminInquiries.value.filter((item) => item.status === 'WAITING_ADMIN').length,
+  const unreadReplyCount = computed(() => {
+    const seen = new Set(seenResolvedIds.value)
+    return adminInquiries.value.filter(
+      (item) => item.status === 'RESOLVED' && !seen.has(item.id),
+    ).length
+  })
+
+  const hasWaitingInquiries = computed(() =>
+    adminInquiries.value.some((item) => item.status === 'WAITING_ADMIN'),
   )
+
+  const unreadBadgeCount = computed(() => unreadReplyCount.value)
+
+  function syncSeenFromStorage() {
+    if (!import.meta.client) return
+    if (seenResolvedIds.value.length === 0) {
+      seenResolvedIds.value = readSeenResolvedIds()
+    }
+  }
+
+  function markResolvedInquiriesSeen() {
+    syncSeenFromStorage()
+    const resolvedIds = adminInquiries.value
+      .filter((item) => item.status === 'RESOLVED')
+      .map((item) => item.id)
+    if (resolvedIds.length === 0) return
+    const merged = Array.from(new Set([...resolvedIds, ...seenResolvedIds.value])).slice(0, 50)
+    seenResolvedIds.value = merged
+    writeSeenResolvedIds(merged)
+  }
 
   function requestFocus(target: Exclude<AssistantFocusTarget, null>) {
     focusRequestTarget.value = target
@@ -135,9 +189,74 @@ export function useAssistantWidget() {
     return starterPromptsInFlight
   }
 
-  function hydrateAdminInquiries() {
+  async function fetchMyInquiries(options?: {
+    force?: boolean
+    notifyNewReplies?: boolean
+  }): Promise<AdminInquiryItem[]> {
+    if (!import.meta.client) return []
+    clearLegacyInquiryStorage()
+    syncSeenFromStorage()
+    if (isInquiriesHydrated.value && !options?.force) return adminInquiries.value
+    if (myInquiriesInFlight && !options?.force) return myInquiriesInFlight
+
+    const prevResolvedIds = new Set(
+      adminInquiries.value.filter((i) => i.status === 'RESOLVED').map((i) => i.id),
+    )
+
+    myInquiriesInFlight = apiFetch<AdminInquiryItem[]>('/inquiries/mine', { retryOn401: false })
+      .then((res) => {
+        const nextItems = res.data ?? []
+        const seen = new Set(seenResolvedIds.value)
+        const newlyResolved = nextItems.filter(
+          (item) => item.status === 'RESOLVED' && !prevResolvedIds.has(item.id) && !seen.has(item.id),
+        )
+        adminInquiries.value = nextItems
+        isInquiriesHydrated.value = true
+        if (isOpen.value && activeTab.value === 'ADMIN_CHAT') {
+          markResolvedInquiriesSeen()
+        } else if (options?.notifyNewReplies && newlyResolved.length > 0) {
+          toastInfo(
+            'Admin Hallopedia telah membalas pertanyaan Anda. Buka tab Chat Admin di widget kanan bawah.',
+            'Balasan Admin Masuk',
+          )
+        }
+        return nextItems
+      })
+      .catch(() => {
+        isInquiriesHydrated.value = true
+        return adminInquiries.value
+      })
+      .finally(() => {
+        myInquiriesInFlight = null
+      })
+
+    return myInquiriesInFlight
+  }
+
+  function applyRealtimeInquiryResolved(inquiry: AdminInquiryItem) {
+    syncSeenFromStorage()
+    const idx = adminInquiries.value.findIndex((item) => item.id === inquiry.id)
+    if (idx === -1) {
+      adminInquiries.value = [inquiry, ...adminInquiries.value]
+    } else {
+      const next = [...adminInquiries.value]
+      next[idx] = inquiry
+      adminInquiries.value = next
+    }
+    if (isOpen.value && activeTab.value === 'ADMIN_CHAT') {
+      markResolvedInquiriesSeen()
+    } else {
+      toastInfo(
+        'Admin Hallopedia telah membalas pertanyaan Anda di widget Tanya Admin.',
+        'Balasan Admin Masuk',
+      )
+    }
+  }
+
+  function hydrateAdminInquiries(forceReload = false) {
     clearLegacyInquiryStorage()
     void hydrateStarterPrompts()
+    void fetchMyInquiries({ force: forceReload, notifyNewReplies: forceReload })
   }
 
   function openWidget(options: OpenAssistantOptions = {}) {
@@ -152,6 +271,10 @@ export function useAssistantWidget() {
     }
     isOpen.value = true
     void hydrateStarterPrompts()
+    void fetchMyInquiries({ force: true })
+    if (activeTab.value === 'ADMIN_CHAT') {
+      markResolvedInquiriesSeen()
+    }
     requestFocus(activeTab.value === 'ADMIN_CHAT' ? 'ADMIN_TEXTAREA' : 'AI_INPUT')
   }
 
@@ -202,7 +325,10 @@ export function useAssistantWidget() {
         },
         retryOn401: false,
       })
-      adminInquiries.value = [res.data, ...adminInquiries.value]
+      adminInquiries.value = [
+        res.data,
+        ...adminInquiries.value.filter((item) => item.id !== res.data.id),
+      ]
       return { ok: true, inquiry: res.data }
     } catch (error) {
       return {
@@ -223,6 +349,7 @@ export function useAssistantWidget() {
     adminMessageInput,
     aiMessages,
     adminInquiries,
+    hasWaitingInquiries,
     starterPrompts,
     faqItems,
     unreadBadgeCount,
@@ -231,6 +358,9 @@ export function useAssistantWidget() {
     requestFocus,
     hydrateStarterPrompts,
     hydrateAdminInquiries,
+    fetchMyInquiries,
+    markResolvedInquiriesSeen,
+    applyRealtimeInquiryResolved,
     openWidget,
     closeWidget,
     toggleWidget,

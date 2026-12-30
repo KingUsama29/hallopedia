@@ -269,11 +269,33 @@ export function useAdminPortal() {
     }
   }
 
-  async function markOrderPublished(orderId: string, instagramUrl: string) {
+  async function markOrderPublished(
+    orderId: string,
+    payload:
+      | string
+      | {
+          instagramUrl?: string
+          slotPermalinks?: Array<{ scheduleId: string; instagramUrl: string }>
+        },
+  ) {
+    const body =
+      typeof payload === 'string'
+        ? { instagramUrl: payload.trim() }
+        : {
+            ...(payload.instagramUrl?.trim() ? { instagramUrl: payload.instagramUrl.trim() } : {}),
+            ...(payload.slotPermalinks?.length
+              ? {
+                  slotPermalinks: payload.slotPermalinks.map((entry) => ({
+                    scheduleId: entry.scheduleId,
+                    instagramUrl: entry.instagramUrl.trim(),
+                  })),
+                }
+              : {}),
+          }
     try {
       const res = await apiFetch<OrderRecord>(`/admin/orders/${encodeURIComponent(orderId)}/publication`, {
         method: 'PATCH',
-        body: { instagramUrl: instagramUrl.trim() },
+        body,
       })
       upsertOrder(res.data)
       void fetchAdminAnalytics('ALL')

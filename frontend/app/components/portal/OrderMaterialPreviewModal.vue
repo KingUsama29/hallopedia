@@ -187,7 +187,10 @@ async function handleExplicitDownload() {
             </button>
           </header>
 
-          <div class="relative flex min-h-[280px] max-h-[72vh] items-center justify-center overflow-auto bg-[#141414] p-4 sm:p-6">
+          <div
+            data-lenis-prevent
+            class="relative flex min-h-[280px] max-h-[72vh] items-center justify-center overflow-auto overscroll-contain bg-[#141414] p-4 sm:p-6"
+          >
             <div
               v-if="state.status === 'loading'"
               role="status"

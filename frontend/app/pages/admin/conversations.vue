@@ -231,7 +231,7 @@ function selectThread(orderId: string, unreadCount: number) {
             Tidak ada utas yang cocok dengan filter ini.
           </p>
 
-          <ul v-else class="m-0 max-h-[600px] list-none divide-y divide-[var(--adm-border)] overflow-y-auto p-0">
+          <ul v-else data-lenis-prevent class="m-0 max-h-[600px] list-none divide-y divide-[var(--adm-border)] overflow-y-auto overscroll-contain p-0">
             <li v-for="thread in filteredThreads" :key="thread.orderId">
               <button
                 type="button"
@@ -239,7 +239,7 @@ function selectThread(orderId: string, unreadCount: number) {
                 :class="
                   selectedOrderId === thread.orderId
                     ? 'border-l-4 border-[#c81e2b] bg-[var(--adm-surface-muted)]'
-                    : 'bg-transparent hover:bg-[var(--adm-surface-muted)]/60'
+                    : 'bg-transparent hover:bg-[var(--adm-surface-muted)]'
                 "
                 @click="selectThread(thread.orderId, thread.unreadByAdminCount)"
               >

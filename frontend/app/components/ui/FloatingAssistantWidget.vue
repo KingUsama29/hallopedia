@@ -4,7 +4,9 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AssistantAdminTab from '~/components/ui/AssistantAdminTab.vue'
 import { useAssistantWidget } from '~/composables/useAssistantWidget'
 import { useCatalogData } from '~/composables/useCatalogData'
+import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
+import { useRealtimeEvents } from '~/composables/useRealtimeEvents'
 import {
   formatCurrentClock,
   resolveLocalAiReply,
@@ -18,6 +20,7 @@ const {
   aiInput,
   adminMessageInput,
   aiMessages,
+  hasWaitingInquiries,
   starterPrompts,
   faqItems,
   unreadBadgeCount,
@@ -25,9 +28,19 @@ const {
   focusRequestTarget,
   requestFocus,
   hydrateAdminInquiries,
+  fetchMyInquiries,
+  markResolvedInquiriesSeen,
+  applyRealtimeInquiryResolved,
+  openWidget,
   closeWidget,
   toggleWidget,
 } = useAssistantWidget()
+
+const route = useRoute()
+const { currentCustomer, hydrateAuth } = useCustomerAuth()
+const { subscribeRealtimeEvents } = useRealtimeEvents()
+let inquiryPollTimer: ReturnType<typeof setInterval> | null = null
+let stopRealtime: (() => void) | null = null
 
 const aiInputRef = ref<HTMLInputElement | null>(null)
 const triggerButtonRef = ref<HTMLButtonElement | null>(null)
@@ -64,6 +77,10 @@ watch(focusRequestCounter, () => {
 
 function selectTab(tab: AssistantTab) {
   activeTab.value = tab
+  if (tab === 'ADMIN_CHAT') {
+    void fetchMyInquiries({ force: true })
+    markResolvedInquiriesSeen()
+  }
   requestFocus(tab === 'AI_CHAT' ? 'AI_INPUT' : 'ADMIN_TEXTAREA')
 }
 
@@ -72,6 +89,10 @@ function handleTabKeydown(event: KeyboardEvent) {
   event.preventDefault()
   const nextTab: AssistantTab = activeTab.value === 'AI_CHAT' ? 'ADMIN_CHAT' : 'AI_CHAT'
   activeTab.value = nextTab
+  if (nextTab === 'ADMIN_CHAT') {
+    void fetchMyInquiries({ force: true })
+    markResolvedInquiriesSeen()
+  }
   nextTick(() => {
     const tabBtn = nextTab === 'AI_CHAT' ? aiTabButtonRef.value : adminTabButtonRef.value
     tabBtn?.focus()
@@ -112,15 +133,51 @@ function handleEscapeKey(event: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
+function syncGuestInquiryPolling() {
+  if (inquiryPollTimer) {
+    clearInterval(inquiryPollTimer)
+    inquiryPollTimer = null
+  }
+  if (!import.meta.client || !hasWaitingInquiries.value) return
+  inquiryPollTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      void fetchMyInquiries({ force: true, notifyNewReplies: true })
+    }
+  }, 20_000)
+}
+
+function handleVisibilityRefresh() {
+  if (document.visibilityState === 'visible' && hasWaitingInquiries.value) {
+    void fetchMyInquiries({ force: true, notifyNewReplies: true })
+  }
+}
+
+watch(hasWaitingInquiries, syncGuestInquiryPolling)
+
+onMounted(async () => {
   hydrateCatalogOverrides()
   hydrateOrderDraft(accounts.value, packages.value)
-  hydrateAdminInquiries()
+  await hydrateAuth()
+  hydrateAdminInquiries(true)
+  if (currentCustomer.value) {
+    stopRealtime = subscribeRealtimeEvents({
+      onInquiryResolved: (payload) => applyRealtimeInquiryResolved(payload.inquiry),
+    })
+  }
+  if (route.query.openAssistant === 'admin') {
+    openWidget({ tab: 'ADMIN_CHAT' })
+  }
+  syncGuestInquiryPolling()
   window.addEventListener('keydown', handleEscapeKey)
+  document.addEventListener('visibilitychange', handleVisibilityRefresh)
 })
 
 onBeforeUnmount(() => {
+  if (inquiryPollTimer) clearInterval(inquiryPollTimer)
+  stopRealtime?.()
+  stopRealtime = null
   window.removeEventListener('keydown', handleEscapeKey)
+  document.removeEventListener('visibilitychange', handleVisibilityRefresh)
 })
 </script>
 
@@ -311,7 +368,7 @@ onBeforeUnmount(() => {
         <span>{{ isOpen ? 'Tutup Bantuan' : 'Tanya AI / Admin' }}</span>
         <span
           v-if="!isOpen && unreadBadgeCount > 0"
-          class="rounded-full bg-[#ed3541] px-2 py-0.5 text-[11px] font-black text-white tabular-nums"
+          class="rounded-full bg-[#c81e2b] px-2 py-0.5 text-[11px] font-black text-white tabular-nums"
         >
           {{ unreadBadgeCount }}
         </span>

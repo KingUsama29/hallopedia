@@ -4,6 +4,7 @@ import { ArrowRight, Building2, CheckCircle2, CreditCard, Phone, ReceiptText, Sh
 import CheckoutOrderSummary from '~/components/checkout/CheckoutOrderSummary.vue'
 import CheckoutScheduleSection from '~/components/checkout/CheckoutScheduleSection.vue'
 import PortalTopBar from '~/components/portal/PortalTopBar.vue'
+import { useAppToast } from '~/composables/useAppToast'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
@@ -18,6 +19,7 @@ const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { orderDraft, recreateNotice, clearRecreateNotice, hydrateOrderDraft } = useOrderDraft()
 const { currentCustomer, isAuthHydrated, hydrateAuth } = useCustomerAuth()
 const { fetchOrderQuote, submitCheckoutOrder } = useOrderPortal()
+const { toastError, toastSuccess } = useAppToast()
 
 const brandName = ref('')
 const contactWhatsapp = ref('')
@@ -109,6 +111,7 @@ function schemeSubtitle(scheme: PaymentScheme): string {
 
 async function setFormError(message: string) {
   formError.value = message
+  if (message) toastError(message)
   if (!message || !import.meta.client) return
   await nextTick()
   formErrorRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -144,6 +147,7 @@ async function handleCheckoutSubmit() {
       await setFormError(result.error)
       return
     }
+    toastSuccess(`Pesanan ${result.order.orderCode} berhasil dibuat.`)
     await navigateTo(`/dashboard/orders/${result.order.id}`)
   } finally {
     isSubmitting.value = false

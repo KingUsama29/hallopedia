@@ -5,6 +5,7 @@ import AdminAccountEditorModal from '~/components/admin/AdminAccountEditorModal.
 import AdminCatalogAccountsPanel from '~/components/admin/AdminCatalogAccountsPanel.vue'
 import AdminCatalogPackagesPanel from '~/components/admin/AdminCatalogPackagesPanel.vue'
 import AdminPackageEditorModal from '~/components/admin/AdminPackageEditorModal.vue'
+import { useAppToast } from '~/composables/useAppToast'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { ADMIN_REGION_OPTIONS } from '~/data/admin-catalog'
 import type { CatalogPackage, MediaAccount } from '~/data/catalog'
@@ -32,6 +33,7 @@ const {
   deleteCustomPackage,
 } = useCatalogData()
 
+const { toastSuccess, toastError } = useAppToast()
 const activeTab = ref<'ACCOUNTS' | 'PACKAGES'>('ACCOUNTS')
 const regionFilter = ref<string>('ALL')
 const accountStatusFilter = ref<'ALL' | 'SELLABLE' | 'HUB' | 'INACTIVE'>('ALL')
@@ -54,9 +56,7 @@ const packageModal = ref<{ isOpen: boolean; pkg: CatalogPackage | null }>({ isOp
 
 onMounted(async () => {
   const res = await loadAdminCatalog(true)
-  if (!res.ok) {
-    feedbackError.value = res.error
-  }
+  if (!res.ok) { feedbackError.value = res.error; toastError(res.error) }
 })
 
 const hallopediaHubAccount = computed(
@@ -123,11 +123,13 @@ async function handleToggleAccount(acc: MediaAccount) {
     const res = await toggleAccountActive(acc.id)
     if (!res.ok) {
       feedbackError.value = res.error
+      toastError(res.error)
       return
     }
     feedbackMessage.value = acc.isActive
       ? `Akun ${acc.handle} dinonaktifkan dari Storefront (riwayat pesanan lama tetap aman).`
       : `Akun ${acc.handle} diaktifkan kembali ke jaringan publik.`
+    toastSuccess(feedbackMessage.value)
   } finally {
     isMutating.value = false
   }
@@ -157,11 +159,13 @@ async function handleTogglePackage(pkg: CatalogPackage) {
     const res = await togglePackageActive(pkg.id)
     if (!res.ok) {
       feedbackError.value = res.error
+      toastError(res.error)
       return
     }
     feedbackMessage.value = wasActive
       ? `Paket ${pkg.sku} diarsipkan dari Storefront.`
       : `Paket ${pkg.sku} diaktifkan kembali ke Storefront.`
+    toastSuccess(feedbackMessage.value)
   } finally {
     isMutating.value = false
   }
@@ -182,15 +186,17 @@ async function handleConfirmPendingDelete() {
       const target = pendingDelete.value.item
       const res = await deleteCustomAccount(target.id)
       pendingDelete.value = null
-      if (!res.ok) { feedbackError.value = res.error; return }
+      if (!res.ok) { feedbackError.value = res.error; toastError(res.error); return }
       feedbackMessage.value = `Akun kustom ${target.handle} dihapus permanen dari katalog.`
+      toastSuccess(feedbackMessage.value)
       return
     }
     const target = pendingDelete.value.item
     const res = await deleteCustomPackage(target.id)
     pendingDelete.value = null
-    if (!res.ok) { feedbackError.value = res.error; return }
+    if (!res.ok) { feedbackError.value = res.error; toastError(res.error); return }
     feedbackMessage.value = `Paket kustom ${target.sku} dihapus permanen dari katalog.`
+    toastSuccess(feedbackMessage.value)
   } finally {
     isMutating.value = false
   }
@@ -372,7 +378,7 @@ function handleCatalogTabKeydown(event: KeyboardEvent) {
       <AdminCatalogPackagesPanel :packages="filteredPackages" :all-accounts="allManagedAccounts" :has-active-filters="hasActivePackageFilters" @edit="openPackageEditor($event)" @toggle-active="handleTogglePackage" @delete-custom="handleDeletePackage" @reset-filters="resetFilters" />
     </div>
 
-    <AdminAccountEditorModal :is-open="accountModal.isOpen" :account="accountModal.account" :force-sellable="accountModal.forceSellable" @close="accountModal = { isOpen: false, account: null, forceSellable: false }" @saved="accountModal = { isOpen: false, account: null, forceSellable: false }; feedbackMessage = $event" />
-    <AdminPackageEditorModal :is-open="packageModal.isOpen" :pkg="packageModal.pkg" @close="packageModal = { isOpen: false, pkg: null }" @saved="packageModal = { isOpen: false, pkg: null }; feedbackMessage = $event" />
+    <AdminAccountEditorModal :is-open="accountModal.isOpen" :account="accountModal.account" :force-sellable="accountModal.forceSellable" @close="accountModal = { isOpen: false, account: null, forceSellable: false }" @saved="accountModal = { isOpen: false, account: null, forceSellable: false }; feedbackMessage = $event; toastSuccess($event)" />
+    <AdminPackageEditorModal :is-open="packageModal.isOpen" :pkg="packageModal.pkg" @close="packageModal = { isOpen: false, pkg: null }" @saved="packageModal = { isOpen: false, pkg: null }; feedbackMessage = $event; toastSuccess($event)" />
   </div>
 </template>

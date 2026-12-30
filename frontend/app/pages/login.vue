@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ArrowRight, CheckCircle2, Lock, LogIn, Mail } from '@lucide/vue'
 import CheckoutDraftPreviewCard from '~/components/checkout/CheckoutDraftPreviewCard.vue'
 import PortalTopBar from '~/components/portal/PortalTopBar.vue'
+import { useAppToast } from '~/composables/useAppToast'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
@@ -11,6 +12,7 @@ const route = useRoute()
 const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { orderDraft, hydrateOrderDraft } = useOrderDraft()
 const { currentCustomer, hydrateAuth, loginCustomer } = useCustomerAuth()
+const { toastError, toastSuccess } = useAppToast()
 
 const email = ref('')
 const secretInput = ref('')
@@ -48,8 +50,10 @@ async function handleSubmit() {
     })
     if (!result.ok) {
       errorMessage.value = result.error
+      toastError(result.error)
       return
     }
+    toastSuccess('Berhasil masuk ke Portal Hallopedia.')
     await navigateTo(safeRedirectPath.value)
   } finally {
     isSubmitting.value = false

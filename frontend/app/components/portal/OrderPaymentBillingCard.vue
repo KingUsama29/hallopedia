@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowRight, Ban, Building2, CheckCircle2, Clock, CreditCard, Printer, ReceiptText, RotateCcw } from '@lucide/vue'
+import { useAppToast } from '~/composables/useAppToast'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { PAYMENT_SCHEME_LABELS, formatIdr } from '~/data/catalog'
@@ -25,6 +26,7 @@ const emit = defineEmits<{
 
 const { accounts, packages, hydrateCatalogOverrides } = useCatalogData()
 const { cancelCustomerOrder, recreateDraftFromOrder } = useOrderPortal()
+const { toastSuccess, toastError } = useAppToast()
 
 const isCancelConfirmOpen = ref(false)
 const cancelReason = ref('')
@@ -89,11 +91,13 @@ async function handleConfirmCancel() {
   const res = await cancelCustomerOrder(props.order.id, cancelReason.value)
   if (!res.ok) {
     actionError.value = res.error
+    toastError(res.error)
     return
   }
   isCancelConfirmOpen.value = false
   cancelReason.value = ''
   actionSuccess.value = 'Pesanan dibatalkan sebelum pembayaran diproses.'
+  toastSuccess(actionSuccess.value)
 }
 
 async function handleRecreateNota() {
@@ -103,6 +107,7 @@ async function handleRecreateNota() {
   const res = await recreateDraftFromOrder(props.order.id, accounts.value, packages.value)
   if (!res.ok) {
     actionError.value = res.error
+    toastError(res.error)
     return
   }
   await navigateTo('/checkout')
@@ -131,6 +136,7 @@ async function handleRecreateNota() {
           <span>DP + Lunas 100%</span>
         </span>
         <button
+          v-if="!isClosedOrder"
           type="button"
           class="no-print inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full border border-black/15 bg-[#f4f3ef] px-4 py-2 text-[12px] font-bold text-[#0b0b0b] transition-colors hover:border-[#0b0b0b] hover:bg-[#0b0b0b] hover:text-white max-lg:min-h-[44px]"
           @click="handlePrintReceipt"

@@ -4,6 +4,7 @@ import { ArrowRight, CalendarClock, CheckCircle2, ExternalLink, FileText, Lock, 
 import OrderBriefReadSummary from '~/components/portal/OrderBriefReadSummary.vue'
 import OrderMaterialsEditor from '~/components/portal/OrderMaterialsEditor.vue'
 import WitaDateTimePicker from '~/components/portal/WitaDateTimePicker.vue'
+import { useAppToast } from '~/composables/useAppToast'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { formatIndonesianFullDateTime, getLocalTodayIsoDate, sanitizeGoogleDriveOrHttpsUrl, type OrderBriefSpec, type OrderRecord } from '~/data/orders'
 import { buildInitialBriefDraft, canSubmitOrderBrief } from '~/data/order-workspace'
@@ -13,6 +14,7 @@ const props = defineProps<{
 }>()
 
 const { saveOrderBrief } = useOrderPortal()
+const { toastSuccess, toastError } = useAppToast()
 
 const todayIsoDate = computed(() => getLocalTodayIsoDate())
 const canSubmit = computed(() => canSubmitOrderBrief(props.order) && props.order.status !== 'WAITING_INVOICE_APPROVAL')
@@ -69,6 +71,7 @@ const safeInitialVisitMaps = computed(() =>
 
 async function showValidationError(message: string) {
   briefError.value = message
+  toastError(message)
   await nextTick()
   briefErrorRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   briefErrorRef.value?.focus({ preventScroll: true })
@@ -86,6 +89,7 @@ async function handleSubmitBrief() {
     if (!result.ok) return showValidationError(result.error)
     isEditing.value = false
     briefSuccessNotice.value = 'Brief & materi kampanye berhasil disimpan ke pesanan Anda.'
+    toastSuccess(briefSuccessNotice.value)
   } finally {
     isSubmitting.value = false
   }

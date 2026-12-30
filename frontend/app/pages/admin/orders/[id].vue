@@ -148,12 +148,13 @@ function handlePrintOrder() {
           <ExternalLink class="h-3 w-3" :stroke-width="2" aria-hidden="true" />
         </a>
         <button
+          v-if="(order.status !== 'CANCELLED' && order.status !== 'EXPIRED') || order.hasReconciliationFlag"
           type="button"
           class="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-4 text-[11px] font-bold text-[var(--adm-text)] transition-colors hover:bg-[var(--adm-pill-active-bg)] hover:text-[var(--adm-pill-active-text)] max-lg:min-h-[44px]"
           @click="handlePrintOrder"
         >
           <Printer class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
-          <span>Cetak Nota / Invoice</span>
+          <span>{{ order.status === 'CANCELLED' || order.status === 'EXPIRED' ? 'Cetak Bukti Rekonsiliasi' : 'Cetak Nota / Invoice' }}</span>
         </button>
       </div>
     </div>

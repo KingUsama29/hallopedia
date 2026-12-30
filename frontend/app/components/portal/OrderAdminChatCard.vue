@@ -2,6 +2,7 @@
 import {
   ArrowRight,
   CheckCheck,
+  Clock,
   ExternalLink,
   Film,
   Lock,
@@ -12,12 +13,14 @@ import {
 } from '@lucide/vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import OrderChatDrivePreviewModal from '~/components/portal/OrderChatDrivePreviewModal.vue'
+import { useAppToast } from '~/composables/useAppToast'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import {
   extractGoogleDriveLinks,
   parseChatMessageSegments,
   type GoogleDriveLinkAttachment,
 } from '~/data/order-chat-preview'
+import { resolveOrderChatAccessState } from '~/data/order-chat-sync'
 import { formatShortDateTime, type OrderRecord } from '~/data/orders'
 
 const props = defineProps<{
@@ -25,6 +28,7 @@ const props = defineProps<{
 }>()
 
 const { sendOrderChatMessage, markOrderMessagesAsRead } = useOrderPortal()
+const { toastError } = useAppToast()
 
 const isChatOpen = ref(false)
 const isSending = ref(false)
@@ -41,8 +45,9 @@ const QUICK_ORDER_PROMPTS = [
   'Mohon konfirmasi slot jadwal tayang / pertemuan WITA.',
 ] as const
 
+const chatAccess = computed(() => resolveOrderChatAccessState(props.order))
 const isOrderLocked = computed(
-  () => props.order.status === 'CANCELLED' || props.order.status === 'EXPIRED',
+  () => chatAccess.value.kind === 'LOCKED_CLOSED' || chatAccess.value.kind === 'LOCKED_PUBLISHED_EXPIRED',
 )
 
 const unreadCount = computed(
@@ -121,6 +126,7 @@ async function handleSendChat() {
     const res = await sendOrderChatMessage(props.order.id, textToSend)
     if (!res.ok) {
       chatError.value = res.error
+      toastError(res.error)
       return
     }
     chatInput.value = ''
@@ -220,7 +226,8 @@ async function handleSendChat() {
         role="log"
         aria-live="polite"
         aria-label="Riwayat Live Chat Admin pesanan"
-        class="editorial-scrollbar max-h-[360px] space-y-3.5 overflow-y-auto bg-[#f6f5f2] p-4 sm:p-5"
+        data-lenis-prevent
+        class="editorial-scrollbar max-h-[360px] space-y-3.5 overflow-y-auto overscroll-contain bg-[#f6f5f2] p-4 sm:p-5"
       >
         <div
           v-for="msg in order.messages"
@@ -312,14 +319,23 @@ async function handleSendChat() {
       <!-- Template Pesan Cepat & Input -->
       <div class="space-y-3 border-t border-black/10 bg-white p-4 sm:p-5">
         <div
-          v-if="isOrderLocked"
+          v-if="chatAccess.kind === 'LOCKED_CLOSED' || chatAccess.kind === 'LOCKED_PUBLISHED_EXPIRED'"
           class="flex items-start gap-2.5 rounded-xl border border-black/10 bg-[#f6f5f2] px-3.5 py-3 text-[13px] text-[#525252]"
         >
           <Lock class="mt-0.5 h-4 w-4 shrink-0 text-[#525252]" aria-hidden="true" />
-          <span>Percakapan dikunci karena pesanan berstatus {{ order.status === 'EXPIRED' ? 'Kedaluwarsa' : 'Dibatalkan' }}.</span>
+          <span>{{ chatAccess.message }}</span>
         </div>
 
         <template v-else>
+          <div
+            v-if="chatAccess.kind === 'OPEN_GRACE_PERIOD'"
+            class="flex items-start gap-2 rounded-xl border border-amber-600/25 bg-[#fef3c7] px-3.5 py-2.5 text-[12px] font-medium text-[#78350f]"
+          >
+            <Clock class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              Pesanan sudah tayang. Ruang chat tetap terbuka sementara (<strong>{{ chatAccess.remainingLabel }}</strong>) untuk koordinasi akhir sebelum diarsipkan.
+            </span>
+          </div>
           <div class="flex flex-wrap gap-1.5">
             <button
               v-for="(prompt, idx) in QUICK_ORDER_PROMPTS"

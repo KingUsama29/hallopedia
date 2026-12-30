@@ -6,9 +6,11 @@ import {
   MessageSquare,
   Phone,
   ReceiptText,
+  RefreshCw,
   Send,
 } from '@lucide/vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useAppToast } from '~/composables/useAppToast'
 import { useAssistantWidget } from '~/composables/useAssistantWidget'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { useOrderDraft } from '~/composables/useOrderDraft'
@@ -20,14 +22,18 @@ const {
   adminInquiries,
   focusRequestCounter,
   focusRequestTarget,
+  fetchMyInquiries,
+  markResolvedInquiriesSeen,
   submitAdminInquiry,
 } = useAssistantWidget()
+const { toastSuccess, toastError } = useAppToast()
 
 const { accounts, packages } = useCatalogData()
 const { orderDraft } = useOrderDraft()
 const adminTextareaRef = ref<HTMLTextAreaElement | null>(null)
 const honeypotWebsite = ref('')
 const isSubmitting = ref(false)
+const isRefreshing = ref(false)
 const submitError = ref('')
 const submitSuccess = ref('')
 
@@ -57,18 +63,34 @@ async function handleSubmitAdminInquiry() {
     })
     if (!res.ok) {
       submitError.value = res.error
+      toastError(res.error)
       return
     }
     adminMessageInput.value = ''
     submitSuccess.value =
-      'Pertanyaan Anda masuk ke Inbox Admin Hallopedia. Tim kami akan menghubungi Anda melalui kontak yang tercantum.'
+      'Pertanyaan Anda masuk ke Inbox Admin Hallopedia. Balasan Admin akan otomatis muncul di riwayat bawah ini.'
+    toastSuccess('Pertanyaan terkirim ke Admin Hallopedia.')
   } finally {
     isSubmitting.value = false
   }
 }
 
+async function handleManualRefresh() {
+  if (isRefreshing.value) return
+  isRefreshing.value = true
+  try {
+    await fetchMyInquiries({ force: true })
+    markResolvedInquiriesSeen()
+  } finally {
+    isRefreshing.value = false
+  }
+}
+
 watch(focusRequestCounter, focusAdminInputIfRequested)
-onMounted(focusAdminInputIfRequested)
+onMounted(() => {
+  focusAdminInputIfRequested()
+  void fetchMyInquiries({ force: true }).then(() => markResolvedInquiriesSeen())
+})
 </script>
 
 <template>
@@ -110,8 +132,19 @@ onMounted(focusAdminInputIfRequested)
     </div>
 
     <div v-if="adminInquiries.length > 0" class="mb-4 border-b border-white/10 pb-3.5">
-      <div class="mb-2 text-[11px] font-bold text-[#a3a3a3]">
-        Pertanyaan terkirim sesi ini ({{ adminInquiries.length }})
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <span class="text-[11px] font-bold text-[#a3a3a3]">
+          Riwayat &amp; Balasan Admin ({{ adminInquiries.length }})
+        </span>
+        <button
+          type="button"
+          :disabled="isRefreshing"
+          class="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2.5 text-[11px] font-semibold text-[#d4d4d4] transition-colors hover:border-[#ed3541] hover:text-white disabled:opacity-50 max-lg:min-h-[44px]"
+          @click="handleManualRefresh"
+        >
+          <RefreshCw class="h-3 w-3" :class="isRefreshing ? 'animate-spin' : ''" aria-hidden="true" />
+          <span>{{ isRefreshing ? 'Memuat...' : 'Cek Balasan' }}</span>
+        </button>
       </div>
       <div class="space-y-2">
         <div

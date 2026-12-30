@@ -205,7 +205,10 @@ onBeforeUnmount(() => {
               </button>
             </header>
 
-            <div class="editorial-scrollbar max-h-[320px] divide-y divide-black/[0.07] overflow-y-auto">
+            <div
+              data-lenis-prevent
+              class="editorial-scrollbar max-h-[320px] divide-y divide-black/[0.07] overflow-y-auto overscroll-contain"
+            >
               <div v-if="unreadNotifications.length === 0" class="flex flex-col items-center gap-2 px-5 py-8 text-center">
                 <MessageSquareMore class="h-7 w-7 text-black/25" :stroke-width="1.75" aria-hidden="true" />
                 <p class="m-0 text-[13px] font-medium text-[#525252]">

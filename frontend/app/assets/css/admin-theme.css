@@ -8,6 +8,7 @@
 [data-admin-theme='light'] {
   color-scheme: light;
   --adm-canvas: #f4f3ef;
+  --adm-header-bg: rgba(244, 243, 239, 0.92);
   --adm-surface: #ffffff;
   --adm-surface-muted: #eceae4;
   --adm-surface-hover: #e5e2da;
@@ -44,6 +45,7 @@
 [data-admin-theme='dark'] {
   color-scheme: dark;
   --adm-canvas: #0d0d0f;
+  --adm-header-bg: rgba(13, 13, 15, 0.92);
   --adm-surface: #161619;
   --adm-surface-muted: #1f1f24;
   --adm-surface-hover: #28282f;

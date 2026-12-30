@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { CheckCircle2, X } from '@lucide/vue'
 import { useAdminPreferences } from '~/composables/useAdminPreferences'
+import { useAppToast } from '~/composables/useAppToast'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { useModalAccessibility } from '~/composables/useModalAccessibility'
 import { ALL_PAYMENT_SCHEMES, formatIdr, getSellableAccounts, PAYMENT_SCHEME_LABELS, type CatalogPackage, type ContentFormat, type PaymentScheme } from '~/data/catalog'
@@ -10,6 +11,7 @@ const props = defineProps<{ isOpen: boolean; pkg: CatalogPackage | null }>()
 const emit = defineEmits<{ close: []; saved: [message: string] }>()
 
 const { adminTheme } = useAdminPreferences()
+const { toastError } = useAppToast()
 const { allManagedAccounts, saveManagedPackage } = useCatalogData()
 
 const panelRef = ref<HTMLElement | null>(null)
@@ -146,7 +148,7 @@ async function handleSubmit() {
       },
       props.pkg?.id ?? null,
     )
-    if (!res.ok) { errorMessage.value = res.error; return }
+    if (!res.ok) { errorMessage.value = res.error; toastError(res.error); return }
     emit('saved', props.pkg ? `Paket ${res.pkg.sku} berhasil diperbarui dan tersinkron ke Storefront.` : `Paket baru ${res.pkg.sku} berhasil ditambahkan ke katalog Storefront.`)
   } finally {
     isSubmitting.value = false
@@ -165,7 +167,7 @@ async function handleSubmit() {
       aria-labelledby="admin-package-modal-title"
       @click.self="emit('close')"
     >
-      <div ref="panelRef" class="admin-card editorial-scrollbar max-h-[90vh] w-full max-w-[680px] overflow-y-auto rounded-2xl p-5 sm:p-6">
+      <div ref="panelRef" data-lenis-prevent class="admin-card editorial-scrollbar overscroll-contain max-h-[90vh] w-full max-w-[680px] overflow-y-auto rounded-2xl p-5 sm:p-6">
         <header class="flex items-start justify-between gap-3 border-b border-[var(--adm-border)] pb-4">
           <div>
             <div class="text-[10px] font-bold tracking-[1.4px] text-[var(--adm-accent-text)] uppercase">

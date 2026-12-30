@@ -183,7 +183,7 @@ async function handleLogout() {
   >
     <!-- Collapsible Obsidian Sidebar Rail (Desktop) -->
     <aside
-      class="no-print relative hidden shrink-0 flex-col justify-between border-r border-[var(--adm-rail-border)] bg-[var(--adm-rail-bg)] text-white transition-[width] duration-300 ease-out lg:sticky lg:top-0 lg:flex lg:h-screen"
+      class="no-print relative hidden shrink-0 flex-col justify-between border-r border-[var(--adm-rail-border)] bg-[var(--adm-rail-bg)] text-white transition-[width] duration-300 ease-out lg:sticky lg:top-0 lg:z-40 lg:flex lg:h-screen"
       :class="isSidebarCollapsed ? 'w-[80px]' : 'w-[254px]'"
       aria-label="Navigasi operasional Admin"
     >
@@ -192,7 +192,7 @@ async function handleLogout() {
         type="button"
         :aria-label="isSidebarCollapsed ? 'Perlebar sidebar Admin' : 'Ciutkan sidebar Admin'"
         :aria-expanded="!isSidebarCollapsed"
-        class="absolute top-14 -right-3.5 z-40 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] text-[var(--adm-text)] shadow-sm transition-transform hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+        class="absolute top-[54px] -right-3.5 z-40 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] text-[var(--adm-text)] shadow-sm transition-colors hover:border-[#ed3541] hover:text-[#c81e2b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
         @click="toggleSidebarCollapsed"
       >
         <ChevronRight v-if="isSidebarCollapsed" class="h-3.5 w-3.5" :stroke-width="2.4" aria-hidden="true" />
@@ -300,7 +300,7 @@ async function handleLogout() {
 
     <!-- Main Content Column -->
     <div class="flex min-w-0 flex-1 flex-col">
-      <header class="no-print sticky top-0 z-30 flex min-h-[68px] items-center justify-between gap-3 border-b border-[var(--adm-border)] bg-[var(--adm-canvas)]/90 px-4 py-3 backdrop-blur-md sm:px-6 lg:px-8">
+      <header class="no-print sticky top-0 z-30 flex min-h-[68px] items-center justify-between gap-3 border-b border-[var(--adm-border)] bg-[var(--adm-header-bg)] px-4 py-3 backdrop-blur-md sm:px-6 lg:px-8">
         <div class="flex min-w-0 items-center gap-3">
           <button
             type="button"
@@ -314,7 +314,7 @@ async function handleLogout() {
           </button>
           <div class="flex min-w-0 items-center gap-2 text-[11px] font-semibold">
             <span class="hidden text-[var(--adm-text-muted)] sm:inline">Hallopedia Admin</span>
-            <span class="hidden text-[var(--adm-text-muted)]/50 sm:inline" aria-hidden="true">/</span>
+            <span class="hidden text-[var(--adm-text-muted)] opacity-50 sm:inline" aria-hidden="true">/</span>
             <span class="truncate font-bold text-[var(--adm-text)]">{{ activeSectionTitle }}</span>
           </div>
         </div>
