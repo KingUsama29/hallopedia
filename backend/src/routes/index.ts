@@ -22,6 +22,7 @@ export interface ApiRouterDeps {
   postTransactionController: ReturnType<typeof createPostTransactionController>
   communicationController: ReturnType<typeof createCommunicationController>
   requireAuth: RequestHandler
+  optionalAuth: RequestHandler
   rateLimiters: AppRateLimiters
 }
 
@@ -33,6 +34,7 @@ export function createApiRouter({
   postTransactionController,
   communicationController,
   requireAuth,
+  optionalAuth,
   rateLimiters,
 }: ApiRouterDeps): Router {
   const router = Router()
@@ -56,6 +58,7 @@ export function createApiRouter({
     createCommunicationRouter({
       controller: communicationController,
       requireAuth,
+      optionalAuth,
       rateLimiters,
     }),
   )

@@ -10,6 +10,7 @@ import {
   TrendingUp,
 } from '@lucide/vue'
 import { useAdminAuth } from '~/composables/useAdminAuth'
+import { useAppToast } from '~/composables/useAppToast'
 
 definePageMeta({
   layout: false,
@@ -22,6 +23,7 @@ useSeoMeta({
 
 const route = useRoute()
 const { isAuthenticatedAdmin, hydrateAdminAuth, loginAdmin } = useAdminAuth()
+const { toastSuccess, toastError } = useAppToast()
 
 const email = ref('')
 const secretInput = ref('')
@@ -54,8 +56,10 @@ async function handleSubmit() {
     })
     if (!res.ok) {
       errorMessage.value = res.error
+      toastError(res.error, 'Gagal Masuk Admin')
       return
     }
+    toastSuccess('Berhasil masuk ke Portal Admin Hallopedia.')
     await navigateTo(redirectTarget.value)
   } finally {
     isSubmitting.value = false

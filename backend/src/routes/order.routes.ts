@@ -8,7 +8,7 @@ import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { optionalMaterialUpload } from '../middlewares/upload.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
 import { UuidParamSchema } from '../validators/catalog.validator.js'
-import { SendChatMessageSchema } from '../validators/communication.validator.js'
+import { SendChatMessageSchema, TypingIndicatorSchema } from '../validators/communication.validator.js'
 import {
   CancelOrderSchema,
   CreateOrderSchema,
@@ -148,6 +148,13 @@ export function createOrderRouter({
     '/:id/messages/read',
     validate({ params: UuidParamSchema, body: EmptyBodySchema }),
     communicationController.markCustomerMessagesRead,
+  )
+
+  customerRouter.post(
+    '/:id/typing',
+    rateLimiters.typing,
+    validate({ params: UuidParamSchema, body: TypingIndicatorSchema }),
+    communicationController.emitCustomerOrderTyping,
   )
 
   router.use(customerRouter)

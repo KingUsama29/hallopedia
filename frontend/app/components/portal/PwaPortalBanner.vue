@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { Bell, BellRing, CheckCircle2, Download, HelpCircle, Smartphone } from '@lucide/vue'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { usePwaStatus } from '~/composables/usePwaStatus'
 import { useWebPush } from '~/composables/useWebPush'
@@ -73,31 +74,35 @@ async function handleInstallApp() {
 <template>
   <section
     aria-label="Status Aplikasi PWA dan Notifikasi Browser"
-    class="no-print mt-6 border border-black/15 bg-[#0b0b0b] px-5 py-4 text-white"
+    class="no-print mt-6 rounded-2xl border border-white/15 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] px-5 py-5 text-white shadow-[0_8px_24px_rgba(11,11,11,0.14)] sm:px-6"
   >
-    <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+    <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
       <div class="min-w-0 flex-1">
-        <div class="flex flex-wrap items-center gap-2 text-[9px] font-bold tracking-[1.6px] text-[#a3a3a3] uppercase">
-          <span class="h-[6px] w-[6px] rounded-full bg-[#ed3541]" aria-hidden="true"></span>
-          <span>APLIKASI WEB (PWA) &amp; NOTIFIKASI</span>
-          <span v-if="isStandalone" class="bg-[#ed3541] px-2 py-0.5 text-white">
-            TERPASANG DI PERANGKAT
+        <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+          <span class="inline-flex items-center gap-1.5 text-[#ff6b74]">
+            <Smartphone class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+            <span>Aplikasi Web (PWA) &amp; Notifikasi</span>
           </span>
-          <span v-else class="border border-[#292929] bg-[#141414] px-2 py-0.5 text-white">
-            BISA DIPASANG DI HP &amp; LAPTOP
+          <span
+            v-if="isStandalone"
+            class="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300"
+          >
+            <CheckCircle2 class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <span>Terpasang di Perangkat</span>
+          </span>
+          <span v-else class="rounded-full border border-white/15 bg-white/[0.08] px-2.5 py-0.5 text-[11px] font-semibold text-[#e5e5ea]">
+            Bisa Dipasang di HP &amp; Laptop
           </span>
           <span
             v-if="notificationPermission === 'granted'"
-            class="border border-[#292929] bg-[#141414] px-2 py-0.5 text-[#ccc]"
+            class="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300"
           >
-            NOTIFIKASI AKTIF
-          </span>
-          <span v-else class="border border-[#292929] bg-[#141414] px-2 py-0.5 text-[#ccc]">
-            NOTIFIKASI BALASAN ADMIN
+            <Bell class="h-3 w-3" :stroke-width="2.2" aria-hidden="true" />
+            <span>Notifikasi Aktif</span>
           </span>
         </div>
 
-        <p class="mt-2 mb-0 text-[12px] leading-[1.55] text-[#ccc]">
+        <p class="mt-2 mb-0 text-[13px] leading-[1.6] text-[#d4d4dc]">
           <template v-if="notificationPermission === 'granted'">
             Notifikasi browser aktif. Balasan Admin dan konfirmasi jadwal dapat muncul langsung di perangkat Anda.
           </template>
@@ -112,7 +117,7 @@ async function handleInstallApp() {
           </template>
         </p>
 
-        <p v-if="feedbackText" role="status" class="mt-1.5 mb-0 text-[11px] font-semibold text-[#ed3541]">
+        <p v-if="feedbackText" role="status" class="mt-2 mb-0 text-[12px] font-semibold text-[#ff8a92]">
           {{ feedbackText }}
         </p>
       </div>
@@ -123,38 +128,42 @@ async function handleInstallApp() {
           data-pwa-spotlight="install-cta"
           type="button"
           :disabled="isWorking"
-          class="min-h-[44px] cursor-pointer border border-white/30 bg-white px-4 py-2 text-[10px] font-extrabold tracking-[1.3px] text-[#0b0b0b] uppercase transition-colors hover:bg-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60"
+          class="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-full bg-white px-4 py-2 text-[12px] font-extrabold text-[#0b0b0b] transition-colors hover:bg-[#ed3541] hover:text-white disabled:opacity-60 max-lg:min-h-[44px]"
           @click="handleInstallApp"
         >
-          PASANG APLIKASI →
+          <Download class="h-4 w-4" :stroke-width="2.2" aria-hidden="true" />
+          <span>PASANG APLIKASI</span>
         </button>
 
         <button
           v-if="notificationPermission === 'default'"
           type="button"
           :disabled="isWorking"
-          class="min-h-[44px] cursor-pointer bg-[#c81e2b] px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:bg-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60"
+          class="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-full bg-[#c81e2b] px-4 py-2 text-[12px] font-bold text-white transition-colors hover:bg-[#ed3541] disabled:opacity-60 max-lg:min-h-[44px]"
           @click="handleEnableNotifications"
         >
-          AKTIFKAN NOTIFIKASI BROWSER
+          <BellRing class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+          <span>Aktifkan Notifikasi</span>
         </button>
 
         <button
           v-else-if="notificationPermission === 'granted'"
           type="button"
           :disabled="isWorking"
-          class="min-h-[44px] cursor-pointer border border-[#292929] bg-[#141414] px-4 py-2 text-[10px] font-bold tracking-[1.3px] text-white uppercase transition-colors hover:border-[#ed3541] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] disabled:opacity-60"
+          class="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-4 py-2 text-[12px] font-bold text-white transition-colors hover:border-[#ed3541] hover:bg-white/15 disabled:opacity-60 max-lg:min-h-[44px]"
           @click="handleSendPreviewNotification"
         >
-          KIRIM PRATINJAU NOTIFIKASI
+          <Bell class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+          <span>Uji Notifikasi</span>
         </button>
 
         <button
           type="button"
-          class="min-h-[44px] cursor-pointer border border-[#292929] bg-[#141414] px-3.5 py-2 text-[10px] font-bold tracking-[1.2px] text-[#ccc] uppercase transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+          class="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-[12px] font-semibold text-[#d4d4dc] transition-colors hover:border-white/40 hover:text-white max-lg:min-h-[44px]"
           @click="openInstallGuide('SUMMARY')"
         >
-          INFO &amp; CARA PASANG ?
+          <HelpCircle class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+          <span>Info &amp; Cara Pasang</span>
         </button>
       </div>
     </div>

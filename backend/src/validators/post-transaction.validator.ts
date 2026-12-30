@@ -244,6 +244,7 @@ export const OrderMaterialParamSchema = z
 export const MaterialUrlQuerySchema = z
   .object({
     download: z.enum(['0', '1']).optional(),
+    disposition: z.enum(['inline', 'attachment']).optional(),
   })
   .strict()
 
@@ -290,27 +291,68 @@ export const AdminConfirmScheduleSchema = z
     }
   })
 
-export const AdminPublishOrderSchema = z
+const InstagramUrlSchema = z
+  .string()
+  .trim()
+  .min(20, 'Tautan bukti tayang Instagram wajib diisi.')
+  .max(255, 'Tautan bukti tayang maksimal 255 karakter.')
+  .refine((raw) => {
+    try {
+      const parsed = new URL(raw)
+      return (
+        parsed.protocol === 'https:' &&
+        ALLOWED_INSTAGRAM_HOSTS.has(parsed.hostname.toLowerCase()) &&
+        parsed.pathname.length > 2
+      )
+    } catch {
+      return false
+    }
+  }, 'Tautan bukti tayang wajib berupa tautan https://www.instagram.com/... yang valid.')
+
+const SlotPermalinkItemSchema = z
   .object({
-    instagramUrl: z
-      .string()
-      .trim()
-      .min(20, 'Tautan bukti tayang Instagram wajib diisi.')
-      .max(255, 'Tautan bukti tayang maksimal 255 karakter.')
-      .refine((raw) => {
-        try {
-          const parsed = new URL(raw)
-          return (
-            parsed.protocol === 'https:' &&
-            ALLOWED_INSTAGRAM_HOSTS.has(parsed.hostname.toLowerCase()) &&
-            parsed.pathname.length > 2
-          )
-        } catch {
-          return false
-        }
-      }, 'Tautan bukti tayang wajib berupa tautan https://www.instagram.com/... yang valid.'),
+    scheduleId: z.string().uuid('ID slot jadwal harus berupa UUID yang valid.'),
+    instagramUrl: InstagramUrlSchema,
   })
   .strict()
+
+export const AdminPublishOrderSchema = z
+  .object({
+    instagramUrl: InstagramUrlSchema.optional(),
+    slotPermalinks: z
+      .array(SlotPermalinkItemSchema)
+      .min(1, 'Minimal 1 tautan bukti tayang per akun wajib diisi.')
+      .max(50, 'Maksimal 50 slot bukti tayang per pesanan.')
+      .optional(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    const hasSharedUrl = Boolean(data.instagramUrl)
+    const hasSlots = Boolean(data.slotPermalinks && data.slotPermalinks.length > 0)
+    if (!hasSharedUrl && !hasSlots) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['instagramUrl'],
+        message: 'Isi tautan bukti tayang Instagram utama atau tautan per akun media.',
+      })
+      return
+    }
+    if (data.slotPermalinks) {
+      const seen = new Set<string>()
+      for (let i = 0; i < data.slotPermalinks.length; i += 1) {
+        const id = data.slotPermalinks[i]!.scheduleId
+        if (seen.has(id)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['slotPermalinks', i, 'scheduleId'],
+            message: 'Terdapat duplikasi ID slot jadwal pada daftar tautan.',
+          })
+          return
+        }
+        seen.add(id)
+      }
+    }
+  })
 
 export const AdminCancelOrderSchema = z
   .object({

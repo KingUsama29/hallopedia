@@ -814,4 +814,362 @@ describe('Stage 7A — Live Chat SSE, Tanya Admin, VAPID Web Push & DB FAQ Start
       (faqRes.body.data.faqs as Array<{ id: string }>).some((f) => f.id === 'faq-dp-invoice'),
     ).toBe(true)
   })
+
+  it('enforces 72-hour post-publish chat grace window and auto-locks expired PUBLISHED conversations', async () => {
+    const order = await createOrderForCustomerA()
+    await prisma.order.update({
+      where: { id: order.id },
+      data: { status: 'PUBLISHED' },
+    })
+
+    // 1. Fresh PUBLISHED log (within 72h grace period) -> chat allowed + chatClosesAt exposed
+    const freshLog = await prisma.orderStatusLog.create({
+      data: {
+        orderId: order.id,
+        actorRole: 'ADMIN',
+        previousStatus: 'SCHEDULED',
+        newStatus: 'PUBLISHED',
+        note: 'Tayang hari ini.',
+        createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+      },
+    })
+
+    const freshConv = await request(app)
+      .get(`/api/orders/${order.id}/conversation`)
+      .set('Cookie', customerACookie)
+    expect(freshConv.status).toBe(200)
+    expect(freshConv.body.data.chatLocked).toBe(false)
+    expect(typeof freshConv.body.data.chatClosesAt).toBe('string')
+
+    const freshSend = await request(app)
+      .post(`/api/orders/${order.id}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({ content: 'Terima kasih Admin, link tayangnya sudah saya cek!' })
+    expect(freshSend.status).toBe(201)
+
+    // 2. Backdate PUBLISHED log past 72 hours (73h ago) -> rejected with 409 CHAT_LOCKED and auto-closes thread
+    await prisma.orderStatusLog.update({
+      where: { id: freshLog.id },
+      data: { createdAt: new Date(Date.now() - 73 * 60 * 60 * 1000) },
+    })
+
+    const expiredCustSend = await request(app)
+      .post(`/api/orders/${order.id}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({ content: 'Pesan setelah 72 jam tayang' })
+    expect(expiredCustSend.status).toBe(409)
+    expect(expiredCustSend.body.code).toBe('CHAT_LOCKED')
+
+    const convRow = await prisma.conversation.findUnique({ where: { id: order.conversationId } })
+    expect(convRow?.status).toBe('CLOSED')
+
+    const expiredAdminSend = await request(app)
+      .post(`/api/admin/conversations/${order.conversationId}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', adminCookie)
+      .send({ content: 'Admin coba kirim setelah 72 jam' })
+    expect(expiredAdminSend.status).toBe(409)
+    expect(expiredAdminSend.body.code).toBe('CHAT_LOCKED')
+  })
+
+  it('persists Tanya Admin inquiries via signed HttpOnly cookie + customerId with anti-IDOR GET /api/inquiries/mine and customer reply delivery', async () => {
+    const freshPush = new MemoryWebPushAdapter()
+    const freshHub = new EventHub()
+    const inquiryApp = createApp(env, {
+      prisma,
+      eventHub: freshHub,
+      webPushAdapter: freshPush,
+      rateLimitOverrides: { generalLimit: 500, inquirySubmitLimit: 20, inquiryReadLimit: 60 },
+    })
+
+    // 1. Guest submits inquiry -> receives signed HttpOnly hp_inq cookie
+    const guestPost = await request(inquiryApp)
+      .post('/api/inquiries')
+      .set('Origin', TEST_ORIGIN)
+      .send({
+        contact: '0812-guest-mine@test.id',
+        packageContext: 'Paket Visit + Talent',
+        message: 'Apakah bisa liputan di Balikpapan minggu depan?',
+      })
+    expect(guestPost.status).toBe(201)
+    const guestInquiryId = guestPost.body.data.id as string
+    const guestCookie = toCookieHeader(guestPost.headers['set-cookie'])
+    expect(guestCookie).toContain('hp_inq=')
+
+    // 2. Admin resolves guest inquiry
+    const resolveGuest = await request(inquiryApp)
+      .patch(`/api/admin/inquiries/${guestInquiryId}`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ adminReply: 'Halo Kak, bisa sekali! Tim Visit kami siap ke Balikpapan.' })
+    expect(resolveGuest.status).toBe(200)
+
+    // 3. Guest fetches GET /api/inquiries/mine with signed cookie -> sees inquiry + adminReply
+    const guestMine = await request(inquiryApp)
+      .get('/api/inquiries/mine')
+      .set('Cookie', guestCookie)
+    expect(guestMine.status).toBe(200)
+    const guestItems = guestMine.body.data as Array<{ id: string; status: string; adminReply: string | null }>
+    const foundGuest = guestItems.find((i) => i.id === guestInquiryId)
+    expect(foundGuest).toBeDefined()
+    expect(foundGuest?.status).toBe('RESOLVED')
+    expect(foundGuest?.adminReply).toContain('Balikpapan')
+
+    // 4. Anti-IDOR: Stranger without cookie or with tampered cookie sees ZERO inquiries
+    const strangerMine = await request(inquiryApp).get('/api/inquiries/mine')
+    expect(strangerMine.status).toBe(200)
+    expect(strangerMine.body.data).toEqual([])
+
+    const tamperedMine = await request(inquiryApp)
+      .get('/api/inquiries/mine')
+      .set('Cookie', `hp_inq=${Buffer.from(JSON.stringify([guestInquiryId])).toString('base64url')}.fakesignature`)
+    expect(tamperedMine.status).toBe(200)
+    expect(tamperedMine.body.data).toEqual([])
+
+    // 5. Logged-in Customer A submits inquiry -> linked to customerId & receives push + GET /api/inquiries/mine even without hp_inq cookie
+    const custSubRes = await request(inquiryApp)
+      .post('/api/push/subscriptions')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({
+        endpoint: 'https://fcm.googleapis.com/fcm/send/inquiry-cust-a-push',
+        keys: { p256dh: 'BTestKeyValidLength0123456789', auth: 'AuthKey12345' },
+      })
+    expect(custSubRes.status).toBe(201)
+
+    const custPost = await request(inquiryApp)
+      .post('/api/inquiries')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({
+        contact: '0812-cust-a@test.id',
+        message: 'Apakah All In 3 bisa dibagi dua minggu penayangannya?',
+      })
+    expect(custPost.status).toBe(201)
+    expect(toCookieHeader(custPost.headers['set-cookie'])).not.toContain('hp_inq=')
+    const custInquiryId = custPost.body.data.id as string
+
+    freshPush.deliveries.length = 0
+    const resolveCust = await request(inquiryApp)
+      .patch(`/api/admin/inquiries/${custInquiryId}`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ adminReply: 'Bisa Kak, jadwal bisa dibagi fleksibel sesuai kesepakatan.' })
+    expect(resolveCust.status).toBe(200)
+
+    // Customer A receives Web Push reply notification
+    expect(
+      freshPush.deliveries.some(
+        (d) => d.target.endpoint === 'https://fcm.googleapis.com/fcm/send/inquiry-cust-a-push',
+      ),
+    ).toBe(true)
+
+    // Customer A retrieves own inquiry across devices using only auth cookie (no hp_inq needed)
+    const custAMine = await request(inquiryApp)
+      .get('/api/inquiries/mine')
+      .set('Cookie', customerACookie)
+    expect(custAMine.status).toBe(200)
+    expect(
+      (custAMine.body.data as Array<{ id: string; adminReply: string | null }>).some(
+        (i) => i.id === custInquiryId && i.adminReply?.includes('fleksibel'),
+      ),
+    ).toBe(true)
+
+    // Anti-IDOR: Customer B must NOT see Customer A's or Guest's inquiry
+    const custBMine = await request(inquiryApp)
+      .get('/api/inquiries/mine')
+      .set('Cookie', customerBCookie)
+    expect(custBMine.status).toBe(200)
+    expect(
+      (custBMine.body.data as Array<{ id: string }>).some(
+        (i) => i.id === custInquiryId || i.id === guestInquiryId,
+      ),
+    ).toBe(false)
+
+    freshHub.closeAll()
+  })
+
+  it('supports threaded 2-way Tanya Admin Live Chat, auto-contact for logged-in customer, read receipts, Anti-IDOR, and Opsi B SSE typing', async () => {
+    const freshPush = new MemoryWebPushAdapter()
+    const freshHub = new EventHub()
+    const liveApp = createApp(env, {
+      prisma,
+      eventHub: freshHub,
+      webPushAdapter: freshPush,
+      rateLimitOverrides: {
+        generalLimit: 500,
+        inquirySubmitLimit: 20,
+        inquiryReadLimit: 60,
+        inquiryMessageLimit: 30,
+        typingLimit: 60,
+      },
+    })
+
+    // Ensure clean inquiry state for Customer A so thread consolidation is deterministic
+    await prisma.preTransactionInquiry.deleteMany({
+      where: { customer: { email: CUSTOMER_A_EMAIL } },
+    })
+
+    // 1. Logged-in Customer A starts chat WITHOUT sending contact -> auto-filled from profile
+    const firstMsg = await request(liveApp)
+      .post('/api/inquiries')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({ message: 'Halo Admin, saya mau tanya paket Visit untuk bulan depan.' })
+    expect(firstMsg.status).toBe(201)
+    const threadId = firstMsg.body.data.id as string
+    const threadConvId = firstMsg.body.data.conversationId as string
+    expect(firstMsg.body.data.isRegisteredCustomer).toBe(true)
+    expect(firstMsg.body.data.messages).toHaveLength(1)
+
+    // 2. Follow-up message via POST /api/inquiries/:id/messages consolidates into SAME thread (2 messages, 1 thread)
+    const secondMsg = await request(liveApp)
+      .post(`/api/inquiries/${threadId}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({ content: 'Lokasinya di Samarinda kota, apakah sudah termasuk talent?' })
+    expect(secondMsg.status).toBe(201)
+    expect(secondMsg.body.data.inquiry.id).toBe(threadId)
+    expect(secondMsg.body.data.inquiry.messages).toHaveLength(2)
+    expect(secondMsg.body.data.inquiry.unreadByAdminCount).toBe(2)
+
+    // 3. Anti-IDOR: Customer B cannot post or mark read on Customer A's thread -> 404
+    const idorMsg = await request(liveApp)
+      .post(`/api/inquiries/${threadId}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerBCookie)
+      .send({ content: 'Menyusup ke chat orang lain' })
+    expect(idorMsg.status).toBe(404)
+
+    const idorRead = await request(liveApp)
+      .patch(`/api/inquiries/${threadId}/read`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerBCookie)
+      .send({})
+    expect(idorRead.status).toBe(404)
+
+    // 4. Admin marks Customer A messages read (✓✓) & sends multi-turn reply
+    const adminReadRes = await request(liveApp)
+      .patch(`/api/admin/inquiries/${threadId}/read`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({})
+    expect(adminReadRes.status).toBe(200)
+    expect(adminReadRes.body.data.markedCount).toBe(2)
+
+    const adminReplyRes = await request(liveApp)
+      .post(`/api/admin/inquiries/${threadId}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ content: 'Sudah termasuk talent & tim produksi Kak! Harga resmi Rp 2.500.000.' })
+    expect(adminReplyRes.status).toBe(201)
+    expect(adminReplyRes.body.data.inquiry.messages).toHaveLength(3)
+    expect(adminReplyRes.body.data.inquiry.unreadByAdminCount).toBe(0)
+    expect(adminReplyRes.body.data.inquiry.unreadByCustomerCount).toBe(1)
+
+    // 5. Customer A marks Admin reply read -> readByCustomer becomes true
+    const custReadRes = await request(liveApp)
+      .patch(`/api/inquiries/${threadId}/read`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({})
+    expect(custReadRes.status).toBe(200)
+    expect(custReadRes.body.data.markedCount).toBe(1)
+
+    // 6. Guest thread consolidation with signed hp_inq cookie (contact entered ONCE) + Opsi B typing denied 401
+    const guestStart = await request(liveApp)
+      .post('/api/inquiries')
+      .set('Origin', TEST_ORIGIN)
+      .send({ contact: '0812-guest-thread', message: 'Halo, saya tamu baru mau tanya All In 5 akun.' })
+    expect(guestStart.status).toBe(201)
+    const guestThreadId = guestStart.body.data.id as string
+    const guestCookie = toCookieHeader(guestStart.headers['set-cookie'])
+
+    const guestFollowUp = await request(liveApp)
+      .post(`/api/inquiries/${guestThreadId}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', guestCookie)
+      .send({ content: 'Bisa bayar DP 50% dulu?' })
+    expect(guestFollowUp.status).toBe(201)
+    expect(guestFollowUp.body.data.inquiry.messages).toHaveLength(2)
+
+    const guestTypingDenied = await request(liveApp)
+      .post(`/api/inquiries/${guestThreadId}/typing`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', guestCookie)
+      .send({ isTyping: true })
+    expect(guestTypingDenied.status).toBe(401)
+
+    // 7. Opsi B live SSE typing delivery between authenticated Customer A and Admin (isolated from Customer B)
+    const server = http.createServer(liveApp)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const address = server.address() as AddressInfo
+    const baseUrl = `http://127.0.0.1:${address.port}`
+
+    const streamA = await openSseStream(baseUrl, customerACookie)
+    const streamB = await openSseStream(baseUrl, customerBCookie)
+    const streamAdmin = await openSseStream(baseUrl, adminCookie)
+
+    try {
+      await Promise.all([
+        streamA.waitForEvent('connected'),
+        streamB.waitForEvent('connected'),
+        streamAdmin.waitForEvent('connected'),
+      ])
+
+      const adminWaitTyping = streamAdmin.waitForEvent('chat.typing')
+      await request(liveApp)
+        .post(`/api/inquiries/${threadId}/typing`)
+        .set('Origin', TEST_ORIGIN)
+        .set('Cookie', customerACookie)
+        .send({ isTyping: true })
+        .expect(200)
+
+      const custTypingEv = await adminWaitTyping
+      expect(custTypingEv.data).toMatchObject({
+        channel: 'INQUIRY',
+        inquiryId: threadId,
+        senderRole: 'CUSTOMER',
+        isTyping: true,
+      })
+
+      const custAWaitTyping = streamA.waitForEvent('chat.typing')
+      await request(liveApp)
+        .post(`/api/admin/conversations/${threadConvId}/typing`)
+        .set('Origin', TEST_ORIGIN)
+        .set('Cookie', adminCookie)
+        .send({ isTyping: true })
+        .expect(200)
+
+      const adminTypingEv = await custAWaitTyping
+      expect(adminTypingEv.data).toMatchObject({
+        channel: 'INQUIRY',
+        inquiryId: threadId,
+        senderRole: 'ADMIN',
+        isTyping: true,
+      })
+
+      // Customer B must NEVER receive Customer A's typing events
+      expect(streamB.events.filter((e) => e.event === 'chat.typing')).toHaveLength(0)
+
+      // Customer B cannot emit typing for Customer A's inquiry -> 404
+      await request(liveApp)
+        .post(`/api/inquiries/${threadId}/typing`)
+        .set('Origin', TEST_ORIGIN)
+        .set('Cookie', customerBCookie)
+        .send({ isTyping: true })
+        .expect(404)
+    } finally {
+      streamA.close()
+      streamB.close()
+      streamAdmin.close()
+      freshHub.closeAll()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
 })

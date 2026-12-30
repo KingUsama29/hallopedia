@@ -144,10 +144,11 @@ model Profile {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  orders            Order[]
-  statusLogs        OrderStatusLog[]
-  messages          Message[]
-  pushSubscriptions PushSubscription[]
+  orders                  Order[]
+  statusLogs              OrderStatusLog[]
+  messages                Message[]
+  pushSubscriptions       PushSubscription[]
+  preTransactionInquiries PreTransactionInquiry[]
 
   @@index([role])
   @@map("profiles")
@@ -442,16 +443,19 @@ model PublicationSchedule {
 
 model Conversation {
   id            String             @id @default(uuid()) @db.Uuid
-  orderId       String             @map("order_id") @db.Uuid
+  orderId       String?            @map("order_id") @db.Uuid
+  inquiryId     String?            @map("inquiry_id") @db.Uuid
   status        ConversationStatus @default(OPEN)
   lastMessageAt DateTime           @default(now()) @map("last_message_at") @db.Timestamptz(6)
   createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  order    Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  order    Order?                 @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  inquiry  PreTransactionInquiry? @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
   messages Message[]
 
   @@unique([orderId])
+  @@unique([inquiryId])
   @@index([lastMessageAt])
   @@map("conversations")
 }
@@ -510,6 +514,7 @@ model ChatbotFaq {
 
 model PreTransactionInquiry {
   id             String        @id @default(uuid()) @db.Uuid
+  customerId     String?       @map("customer_id") @db.Uuid
   contact        String        @db.VarChar(120)
   packageContext String?       @map("package_context") @db.VarChar(160)
   message        String        @db.Text
@@ -519,7 +524,11 @@ model PreTransactionInquiry {
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  customer     Profile?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  conversation Conversation?
+
   @@index([status, createdAt])
+  @@index([customerId, createdAt])
   @@map("pre_transaction_inquiries")
 }
 

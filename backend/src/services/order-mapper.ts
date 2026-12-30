@@ -1,6 +1,7 @@
 import type {
   ActorRole,
   ContentFormat,
+  ConversationStatus,
   InvoiceApprovalStatus,
   MaterialKind,
   OrderItemKind,
@@ -16,6 +17,48 @@ import type {
   ServiceType,
 } from '@prisma/client'
 import { calculatePayNowDecimal } from './order-pricing.service.js'
+
+export const PUBLISHED_CHAT_GRACE_HOURS = 72
+export const PUBLISHED_CHAT_GRACE_MS = PUBLISHED_CHAT_GRACE_HOURS * 60 * 60 * 1000
+
+export function resolveOrderChatWindow(params: {
+  status: OrderStatus
+  conversationStatus?: ConversationStatus | null
+  publishedAt?: Date | null
+  updatedAt: Date
+  nowMs?: number
+}): {
+  publishedAt: string | null
+  chatClosesAt: string | null
+  chatLocked: boolean
+} {
+  const nowMs = params.nowMs ?? Date.now()
+  if (
+    params.status === 'CANCELLED' ||
+    params.status === 'EXPIRED' ||
+    params.conversationStatus === 'CLOSED'
+  ) {
+    return {
+      publishedAt: params.status === 'PUBLISHED' ? (params.publishedAt ?? params.updatedAt).toISOString() : null,
+      chatClosesAt: null,
+      chatLocked: true,
+    }
+  }
+  if (params.status === 'PUBLISHED') {
+    const pubDate = params.publishedAt ?? params.updatedAt
+    const closesMs = pubDate.getTime() + PUBLISHED_CHAT_GRACE_MS
+    return {
+      publishedAt: pubDate.toISOString(),
+      chatClosesAt: new Date(closesMs).toISOString(),
+      chatLocked: nowMs >= closesMs,
+    }
+  }
+  return {
+    publishedAt: null,
+    chatClosesAt: null,
+    chatLocked: false,
+  }
+}
 
 export const FULL_ORDER_INCLUDE = {
   customer: {
@@ -115,6 +158,17 @@ export const ORDER_LIST_INCLUDE = {
     },
   },
   brief: true,
+  statusLogs: {
+    where: { newStatus: 'PUBLISHED' as const },
+    orderBy: { createdAt: 'desc' as const },
+    take: 1,
+    select: {
+      id: true,
+      newStatus: true,
+      note: true,
+      createdAt: true,
+    },
+  },
   conversation: {
     include: {
       messages: {
@@ -253,6 +307,9 @@ export interface OrderRecordDto {
   targetPublishDate: string | null
   initialNotes: string
   status: OrderStatus
+  publishedAt: string | null
+  chatClosesAt: string | null
+  chatLocked: boolean
   hasReconciliationFlag: boolean
   paymentExpiresAt: string | null
   paymentSummary: OrderPaymentSummaryDto
@@ -465,6 +522,14 @@ export function mapOrderRowToDto(row: MappableOrderRow): OrderRecordDto {
         }
 
   const totalIdr = toIdr(row.totalAmount)
+  const publishedLog =
+    'statusLogs' in row ? row.statusLogs.find((l) => l.newStatus === 'PUBLISHED') : undefined
+  const chatWindow = resolveOrderChatWindow({
+    status: row.status,
+    conversationStatus: row.conversation?.status ?? null,
+    publishedAt: publishedLog?.createdAt ?? null,
+    updatedAt: row.updatedAt,
+  })
 
   return {
     id: row.id,
@@ -489,6 +554,9 @@ export function mapOrderRowToDto(row: MappableOrderRow): OrderRecordDto {
     targetPublishDate: preferredDate,
     initialNotes: row.initialNotes,
     status: row.status,
+    publishedAt: chatWindow.publishedAt,
+    chatClosesAt: chatWindow.chatClosesAt,
+    chatLocked: chatWindow.chatLocked,
     hasReconciliationFlag: row.payments.some((payment) => payment.reconciliationFlag),
     paymentExpiresAt: row.paymentExpiresAt ? row.paymentExpiresAt.toISOString() : null,
     paymentSummary: buildPaymentSummary(row),

@@ -2,23 +2,18 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowRight, CalendarClock, CheckCircle2, Clock, FileCheck2, Kanban, List, MessageSquareMore, Phone, RotateCcw, Search } from '@lucide/vue'
 import AdminOrdersKanbanBoard from '~/components/admin/AdminOrdersKanbanBoard.vue'
+import { useAppToast } from '~/composables/useAppToast'
 import { ADMIN_ORDER_QUEUE_TABS, countOrderUnreadByAdmin, filterAdminOrders, getAdminStatusBadgeClass, matchesAdminOrderTab, type AdminOrderQueueTab, type AdminOrderSort } from '~/data/admin-analytics'
 import { formatIdr, PAYMENT_SCHEME_LABELS, SERVICE_TYPE_LABELS, type PaymentScheme } from '~/data/catalog'
 import { formatRemainingPaymentWindow, resolveEffectivePaymentExpiryIso } from '~/data/order-expiry'
 import { formatIndonesianFullDateTime, formatShortDateTime, ORDER_STATUS_LABELS, type OrderRecord } from '~/data/orders'
 
-definePageMeta({
-  layout: 'admin',
-  middleware: 'admin-auth',
-})
-
-useSeoMeta({
-  title: 'Manajemen Pesanan · Admin Hallopedia',
-  robots: 'noindex, nofollow',
-})
+definePageMeta({ layout: 'admin', middleware: 'admin-auth' })
+useSeoMeta({ title: 'Manajemen Pesanan · Admin Hallopedia', robots: 'noindex, nofollow' })
 
 const route = useRoute()
 const { allOrders, hydrateAdminOrders, approveOrderInvoice, settleOrderInvoice } = useAdminPortal()
+const { toastSuccess, toastError } = useAppToast()
 
 const validTabs = new Set<AdminOrderQueueTab>(ADMIN_ORDER_QUEUE_TABS.map((t) => t.value))
 function resolveTabFromQuery(raw: unknown): AdminOrderQueueTab {
@@ -89,8 +84,9 @@ async function handleQuickApprove(orderId: string, orderCode: string) {
   busyOrderId.value = orderId
   try {
     const res = await approveOrderInvoice(orderId)
-    if (!res.ok) { feedbackError.value = res.error; return }
+    if (!res.ok) { feedbackError.value = res.error; toastError(res.error); return }
     feedbackMessage.value = `Invoice ${orderCode} disetujui. Pelanggan kini dapat melengkapi brief & penjadwalan.`
+    toastSuccess(feedbackMessage.value)
   } finally { busyOrderId.value = null }
 }
 
@@ -100,8 +96,9 @@ async function handleQuickSettle(orderId: string, orderCode: string) {
   busyOrderId.value = orderId
   try {
     const res = await settleOrderInvoice(orderId)
-    if (!res.ok) { feedbackError.value = res.error; return }
+    if (!res.ok) { feedbackError.value = res.error; toastError(res.error); return }
     feedbackMessage.value = `Pembayaran Invoice ${orderCode} ditandai LUNAS.`
+    toastSuccess(feedbackMessage.value)
   } finally { busyOrderId.value = null }
 }
 

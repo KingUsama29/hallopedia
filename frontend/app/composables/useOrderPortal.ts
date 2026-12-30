@@ -1,5 +1,6 @@
 import { computed, watch } from 'vue'
 import { ApiClientError, useApiClient } from '~/composables/useApiClient'
+import { orderTypingKey, useChatTyping } from '~/composables/useChatTyping'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
 import type {
@@ -49,6 +50,7 @@ function clearLegacyOrdersLocalStorage() {
 
 export function useOrderPortal() {
   const { apiFetch } = useApiClient()
+  const { clearRemoteTyping } = useChatTyping()
   const allOrders = useState<OrderRecord[]>('hallopedia:orders:list', () => [])
   const orderDetailsById = useState<Record<string, OrderRecord>>('hallopedia:orders:details', () => ({}))
   const isOrdersHydrated = useState<boolean>('hallopedia:orders:hydrated', () => false)
@@ -331,7 +333,21 @@ export function useOrderPortal() {
     }
   }
 
+  async function sendOrderTyping(orderId: string, isTyping: boolean): Promise<void> {
+    if (!import.meta.client || !orderId) return
+    try {
+      await apiFetch(`/orders/${encodeURIComponent(orderId)}/typing`, {
+        method: 'POST',
+        body: { isTyping },
+        retryOn401: false,
+      })
+    } catch { /* ignore ephemeral typing failure */ }
+  }
+
   function applyIncomingChatMessage(payload: RealtimeChatMessagePayload) {
+    if (payload.message.senderRole === 'ADMIN') {
+      clearRemoteTyping(orderTypingKey(payload.orderId))
+    }
     const hasOrder = Boolean(orderDetailsById.value[payload.orderId]) || allOrders.value.some((o) => o.id === payload.orderId)
     if (!hasOrder) {
       void hydrateOrders(true)
@@ -357,6 +373,7 @@ export function useOrderPortal() {
     submitCheckoutOrder,
     saveOrderBrief,
     sendOrderChatMessage,
+    sendOrderTyping,
     markOrderMessagesAsRead,
     applyIncomingChatMessage,
     applyIncomingChatRead,

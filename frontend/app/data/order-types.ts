@@ -193,6 +193,7 @@ export interface OrderRecord {
   targetPublishDate: string | null
   initialNotes: string
   status: OrderStatus
+  publishedAt?: string | null; chatClosesAt?: string | null; chatLocked?: boolean
   hasReconciliationFlag?: boolean
   paymentExpiresAt?: string | null
   paymentSummary: OrderPaymentSummary
@@ -329,24 +330,12 @@ export function formatIndonesianFullDateTime(
   if (!trimmedDate || !/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)) return null
   const [y, m, d] = trimmedDate.split('-').map(Number)
   const parsed = new Date(Date.UTC(y!, m! - 1, d!, 12, 0, 0))
-  if (
-    parsed.getUTCFullYear() !== y ||
-    parsed.getUTCMonth() !== m! - 1 ||
-    parsed.getUTCDate() !== d
-  ) {
-    return null
-  }
+  if (parsed.getUTCFullYear() !== y || parsed.getUTCMonth() !== m! - 1 || parsed.getUTCDate() !== d) return null
   const fullDateLabel = new Intl.DateTimeFormat('id-ID', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
   }).format(parsed)
   const trimmedTime = (timeWita ?? '').trim()
-  if (trimmedTime && isValidTimeInput(trimmedTime)) {
-    return `${fullDateLabel} · Pukul ${trimmedTime.replace(':', '.')} WITA`
-  }
+  if (trimmedTime && isValidTimeInput(trimmedTime)) return `${fullDateLabel} · Pukul ${trimmedTime.replace(':', '.')} WITA`
   return fullDateLabel
 }
 
@@ -361,39 +350,21 @@ export function resolveCheckoutSchedulePreference(
 ): { ok: true; schedule: OrderSchedulePreference } | { ok: false; error: string } {
   const date = input.targetPublishDate.trim()
   const time = (input.targetPublishTimeWita ?? '').trim()
-  if (time && !date) {
-    return { ok: false, error: 'Pilih tanggal target terlebih dahulu sebelum menentukan jam.' }
-  }
-  if (!isValidTimeInput(time)) {
-    return { ok: false, error: 'Format jam target tidak valid (gunakan HH:mm WITA).' }
-  }
-  if (!isScheduleDateTimeInFuture(date, time)) {
-    return { ok: false, error: 'Tanggal dan jam target tidak boleh berada di masa lalu.' }
-  }
+  if (time && !date) return { ok: false, error: 'Pilih tanggal target terlebih dahulu sebelum menentukan jam.' }
+  if (!isValidTimeInput(time)) return { ok: false, error: 'Format jam target tidak valid (gunakan HH:mm WITA).' }
+  if (!isScheduleDateTimeInFuture(date, time)) return { ok: false, error: 'Tanggal dan jam target tidak boleh berada di masa lalu.' }
   if (serviceType === 'VISIT_PRODUCTION') {
     const rawMaps = (input.visitMeetingMapsUrl ?? '').trim()
     const safeMaps = rawMaps ? sanitizeGoogleDriveOrHttpsUrl(rawMaps) : null
-    if (rawMaps && !safeMaps) {
-      return { ok: false, error: 'Tautan Google Maps lokasi pertemuan harus diawali https:// yang valid.' }
-    }
+    if (rawMaps && !safeMaps) return { ok: false, error: 'Tautan Google Maps lokasi pertemuan harus diawali https:// yang valid.' }
     return {
       ok: true,
       schedule: {
-        serviceType: 'VISIT_PRODUCTION',
-        preferredDate: date || null,
-        preferredTimeWita: time || null,
-        meetingLocation: (input.visitMeetingLocation ?? '').trim(),
-        meetingMapsUrl: safeMaps,
+        serviceType: 'VISIT_PRODUCTION', preferredDate: date || null, preferredTimeWita: time || null,
+        meetingLocation: (input.visitMeetingLocation ?? '').trim(), meetingMapsUrl: safeMaps,
       },
     }
   }
-  return {
-    ok: true,
-    schedule: {
-      serviceType: 'DIRECT_POST',
-      preferredDate: date || null,
-      preferredTimeWita: time || null,
-    },
-  }
+  return { ok: true, schedule: { serviceType: 'DIRECT_POST', preferredDate: date || null, preferredTimeWita: time || null } }
 }
 

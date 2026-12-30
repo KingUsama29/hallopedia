@@ -21,9 +21,13 @@ export interface RateLimitOverrides {
   materialUploadLimit?: number
   webhookLimit?: number
   inquirySubmitLimit?: number
+  inquiryReadLimit?: number
+  inquiryMessageLimit?: number
   chatMessageLimit?: number
+  typingLimit?: number
   pushSubscriptionLimit?: number
   chatbotReadLimit?: number
+  chatbotAskLimit?: number
 }
 
 export function createRateLimiter(profile: RateLimitProfile): RateLimitRequestHandler {
@@ -110,10 +114,27 @@ export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
       limit: overrides?.inquirySubmitLimit ?? 5,
       message: 'Batas pengiriman pertanyaan pra-transaksi (5 pesan/jam) terlampaui. Coba lagi nanti.',
     }),
+    inquiryRead: createRateLimiter({
+      windowMs: 60_000,
+      limit: overrides?.inquiryReadLimit ?? 60,
+      message: 'Terlalu banyak permintaan riwayat pertanyaan. Coba lagi dalam 1 menit.',
+    }),
+    inquiryMessage: createRateLimiter({
+      windowMs: 5 * 60_000,
+      limit: overrides?.inquiryMessageLimit ?? 30,
+      message: 'Terlalu banyak pesan chat Admin dalam 5 menit. Tunggu sebentar sebelum mengirim lagi.',
+      keyByUser: true,
+    }),
     chatMessage: createRateLimiter({
       windowMs: 60_000,
       limit: overrides?.chatMessageLimit ?? 60,
       message: 'Terlalu banyak pesan chat dalam 1 menit. Tunggu sebentar sebelum mengirim lagi.',
+      keyByUser: true,
+    }),
+    typing: createRateLimiter({
+      windowMs: 60_000,
+      limit: overrides?.typingLimit ?? 60,
+      message: 'Terlalu banyak pembaruan status mengetik.',
       keyByUser: true,
     }),
     pushSubscription: createRateLimiter({
@@ -126,6 +147,12 @@ export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
       windowMs: 60_000,
       limit: overrides?.chatbotReadLimit ?? 60,
       message: 'Terlalu banyak permintaan daftar FAQ. Coba lagi dalam 1 menit.',
+    }),
+    chatbotAsk: createRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: overrides?.chatbotAskLimit ?? 20,
+      message:
+        'Batas pertanyaan Asisten AI (20 pesan per 15 menit) terlampaui. Silakan tunggu sebentar atau gunakan tab Chat Admin.',
     }),
   }
 }

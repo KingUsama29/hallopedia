@@ -4,6 +4,7 @@ import request from 'supertest'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { seedCatalog } from '../../prisma/seed.js'
 import {
+  buildContentDisposition,
   LocalDiskStorageAdapter,
   MemoryStorageAdapter,
 } from '../../src/adapters/storage.adapter.js'
@@ -473,8 +474,8 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
       .post(`/api/orders/${paidOrder.id}/materials`)
       .set('Origin', TEST_ORIGIN)
       .set('Cookie', customerACookie)
-      .attach('files', VALID_PNG_BYTES, { filename: '../../banner-promo.png', contentType: 'image/png' })
-      .attach('files', VALID_PDF_BYTES, { filename: 'brief-resmi.pdf', contentType: 'application/pdf' })
+      .attach('files', VALID_PNG_BYTES, { filename: '../../Screenshot (1).png', contentType: 'image/png' })
+      .attach('files', VALID_PDF_BYTES, { filename: 'brief-resmi (final).pdf', contentType: 'application/pdf' })
     expect(uploadRes.status).toBe(201)
     expect(uploadRes.body.data.materials).toHaveLength(2)
     expect(memoryStorage.objects.size).toBe(2)
@@ -482,13 +483,17 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
     const storedKeys = Array.from(memoryStorage.objects.keys())
     for (const key of storedKeys) {
       expect(key).toMatch(new RegExp(`^orders/${paidOrder.id}/[0-9a-f-]{36}\\.(png|pdf)$`))
-      expect(key).not.toContain('banner-promo')
+      expect(key).not.toContain('Screenshot')
     }
 
     const pngMaterial = uploadRes.body.data.materials.find(
       (m: { mimeType?: string }) => m.mimeType === 'image/png',
     ) as { id: string; urlOrFileName: string; storagePath?: string }
+    const pdfMaterial = uploadRes.body.data.materials.find(
+      (m: { mimeType?: string }) => m.mimeType === 'application/pdf',
+    ) as { id: string; urlOrFileName: string }
     expect(pngMaterial).toBeDefined()
+    expect(pdfMaterial).toBeDefined()
     expect(pngMaterial.storagePath).toBeUndefined()
     expect(pngMaterial.urlOrFileName).not.toContain('..')
 
@@ -498,13 +503,39 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
       .set('Cookie', customerBCookie)
     expect(idorUrl.status).toBe(404)
 
-    // 6. Owner AND Admin can access download descriptor + binary stream with nosniff + attachment headers
-    const ownerDesc = await request(app)
-      .get(`/api/orders/${paidOrder.id}/materials/${pngMaterial.id}/url`)
+    // 6a. Owner requests inline preview for verified PNG -> disposition='inline' + RFC 5987 %28/%29
+    const ownerInlineDesc = await request(app)
+      .get(`/api/orders/${paidOrder.id}/materials/${pngMaterial.id}/url?disposition=inline`)
       .set('Cookie', customerACookie)
-    expect(ownerDesc.status).toBe(200)
-    expect(ownerDesc.body.data.url).toContain('?download=1')
+    expect(ownerInlineDesc.status).toBe(200)
+    expect(ownerInlineDesc.body.data.disposition).toBe('inline')
+    expect(ownerInlineDesc.body.data.url).toContain('?download=1&disposition=inline')
 
+    const ownerInlineStream = await request(app)
+      .get(`/api/orders/${paidOrder.id}/materials/${pngMaterial.id}/url?download=1&disposition=inline`)
+      .set('Cookie', customerACookie)
+    expect(ownerInlineStream.status).toBe(200)
+    expect(ownerInlineStream.headers['content-type']).toContain('image/png')
+    expect(ownerInlineStream.headers['content-disposition']).toContain('inline;')
+    expect(ownerInlineStream.headers['content-disposition']).toContain("filename*=UTF-8''Screenshot%20%281%29.png")
+    expect(ownerInlineStream.headers['x-content-type-options']).toBe('nosniff')
+    expect(Buffer.compare(ownerInlineStream.body as Buffer, VALID_PNG_BYTES)).toBe(0)
+
+    // 6b. PDF MUST ALWAYS force attachment even when client asks for disposition=inline (anti-active-PDF XSS)
+    const pdfInlineAttempt = await request(app)
+      .get(`/api/orders/${paidOrder.id}/materials/${pdfMaterial.id}/url?disposition=inline`)
+      .set('Cookie', customerACookie)
+    expect(pdfInlineAttempt.status).toBe(200)
+    expect(pdfInlineAttempt.body.data.disposition).toBe('attachment')
+
+    const pdfInlineStream = await request(app)
+      .get(`/api/orders/${paidOrder.id}/materials/${pdfMaterial.id}/url?download=1&disposition=inline`)
+      .set('Cookie', customerACookie)
+    expect(pdfInlineStream.status).toBe(200)
+    expect(pdfInlineStream.headers['content-disposition']).toContain('attachment;')
+    expect(pdfInlineStream.headers['content-disposition']).toContain('brief-resmi%20%28final%29.pdf')
+
+    // 6c. Admin can access attachment download stream with nosniff + RFC 5987 headers
     const adminDownload = await request(app)
       .get(`/api/orders/${paidOrder.id}/materials/${pngMaterial.id}/url?download=1`)
       .set('Cookie', adminCookie)
@@ -523,9 +554,6 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
     expect(memoryStorage.objects.size).toBe(1)
 
     // 8. Lock deletion once SCHEDULED -> 409 MATERIAL_DELETE_LOCKED
-    const pdfMaterial = uploadRes.body.data.materials.find(
-      (m: { mimeType?: string }) => m.mimeType === 'application/pdf',
-    ) as { id: string }
     await prisma.order.update({ where: { id: paidOrder.id }, data: { status: 'SCHEDULED' } })
     const lockedDel = await request(app)
       .delete(`/api/orders/${paidOrder.id}/materials/${pdfMaterial.id}`)
@@ -534,7 +562,11 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
     expect(lockedDel.status).toBe(409)
     expect(lockedDel.body.code).toBe('MATERIAL_DELETE_LOCKED')
 
-    // 9. Unit safety checks: LocalDiskStorageAdapter rejects path traversal keys & magic detector checks
+    // 9. Unit safety checks: RFC 5987 Content-Disposition, path traversal & magic detector
+    const rfc5987Header = buildContentDisposition("Foto's! (Final) *2026*; — Kopi.png", 'inline')
+    expect(rfc5987Header).toBe(
+      `inline; filename="Foto's! (Final) *2026*_ _ Kopi.png"; filename*=UTF-8''Foto%27s%21%20%28Final%29%20%2A2026%2A%3B%20%E2%80%94%20Kopi.png`,
+    )
     const localDisk = new LocalDiskStorageAdapter('./storage')
     await expect(
       localDisk.uploadObject({ key: '../escape.png', body: VALID_PNG_BYTES, contentType: 'image/png' }),
@@ -728,5 +760,104 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
       .set('Cookie', adminCookie)
     expect(badRange.status).toBe(400)
     expect(badRange.body.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('supports per-account Instagram permalinks (slotPermalinks) for multi-account SEPARATE orders and blocks cross-order scheduleId IDOR', async () => {
+    const accounts = await prisma.mediaAccount.findMany({
+      where: { slug: { in: ['hallosamarinda', 'busamsamarinda'] } },
+      select: { id: true, slug: true, handle: true },
+    })
+    const smd = accounts.find((a) => a.slug === 'hallosamarinda')!
+    const busam = accounts.find((a) => a.slug === 'busamsamarinda')!
+
+    const createRes = await request(app)
+      .post('/api/orders')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({
+        brandName: 'Multi Slot Brand',
+        contactWhatsapp: '081234567890',
+        paymentScheme: { scheme: 'FULL' },
+        schedulePreference: {
+          serviceType: 'DIRECT_POST',
+          preferredDate: getFutureDateIso(18),
+          preferredTimeWita: '16:00',
+        },
+        items: [
+          {
+            itemKind: 'A_LA_CARTE',
+            contentFormat: 'FEED_REELS',
+            publicationStyle: 'SEPARATE',
+            accountIds: [smd.id, busam.id],
+          },
+        ],
+      })
+    expect(createRes.status).toBe(201)
+    const multiOrderId = createRes.body.data.id as string
+
+    await prisma.order.update({
+      where: { id: multiOrderId },
+      data: { status: 'PAID', paidAmount: 1_000_000, remainingAmount: 0 },
+    })
+
+    const schRes = await request(app)
+      .patch(`/api/admin/orders/${multiOrderId}/schedules`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ date: getFutureDateIso(18), timeWita: '16:00' })
+    expect(schRes.status).toBe(200)
+    const slots = schRes.body.data.schedules as Array<{ id: string; accountHandle: string }>
+    expect(slots).toHaveLength(2)
+
+    // 1. Incomplete slotPermalinks (only 1 of 2 without fallback) -> 422
+    const incompleteRes = await request(app)
+      .patch(`/api/admin/orders/${multiOrderId}/publication`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({
+        slotPermalinks: [
+          { scheduleId: slots[0]!.id, instagramUrl: 'https://www.instagram.com/reel/HallopediaSmd1/' },
+        ],
+      })
+    expect(incompleteRes.status).toBe(422)
+    expect(incompleteRes.body.code).toBe('INCOMPLETE_SLOT_PERMALINKS')
+
+    // 2. Forged/foreign scheduleId not belonging to this order -> 422 INVALID_SCHEDULE_SLOT
+    const foreignSlotRes = await request(app)
+      .patch(`/api/admin/orders/${multiOrderId}/publication`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({
+        slotPermalinks: [
+          { scheduleId: '00000000-0000-4000-8000-000000000099', instagramUrl: 'https://www.instagram.com/reel/HallopediaFake/' },
+          { scheduleId: slots[1]!.id, instagramUrl: 'https://www.instagram.com/reel/HallopediaBusam/' },
+        ],
+      })
+    expect(foreignSlotRes.status).toBe(422)
+    expect(foreignSlotRes.body.code).toBe('INVALID_SCHEDULE_SLOT')
+
+    // 3. Valid distinct permalink per account -> 200 PUBLISHED with unique links persisted per slot
+    const pubPerSlotRes = await request(app)
+      .patch(`/api/admin/orders/${multiOrderId}/publication`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({
+        slotPermalinks: [
+          { scheduleId: slots[0]!.id, instagramUrl: 'https://www.instagram.com/reel/HallopediaAkunSatu/' },
+          { scheduleId: slots[1]!.id, instagramUrl: 'https://www.instagram.com/reel/HallopediaAkunDua/' },
+        ],
+      })
+    expect(pubPerSlotRes.status).toBe(200)
+    expect(pubPerSlotRes.body.data.status).toBe('PUBLISHED')
+    const publishedSlots = pubPerSlotRes.body.data.schedules as Array<{
+      id: string
+      publishedPermalink: string
+    }>
+    expect(publishedSlots.find((s) => s.id === slots[0]!.id)?.publishedPermalink).toBe(
+      'https://www.instagram.com/reel/HallopediaAkunSatu/',
+    )
+    expect(publishedSlots.find((s) => s.id === slots[1]!.id)?.publishedPermalink).toBe(
+      'https://www.instagram.com/reel/HallopediaAkunDua/',
+    )
   })
 })

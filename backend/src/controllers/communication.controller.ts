@@ -1,23 +1,36 @@
 import type { Request, Response } from 'express'
+import type { AppEnv } from '../config/env.js'
 import { AppError, asyncHandler, sendSuccess } from '../domain/errors.js'
+import {
+  INQUIRY_COOKIE_NAME,
+  signInquiryIdsCookie,
+  verifyInquiryIdsCookie,
+} from '../middlewares/auth.middleware.js'
+import type { ChatbotService } from '../services/chatbot.service.js'
 import type { CommunicationService } from '../services/communication.service.js'
 import type { EventHub, RealtimeEventName } from '../services/event-hub.service.js'
 import type { UuidParamInput } from '../validators/catalog.validator.js'
 import type {
   AdminConversationsQueryInput,
   AdminInquiriesQueryInput,
+  AskChatbotInput,
   CreateInquiryInput,
   DeletePushSubscriptionInput,
   PushSubscriptionInput,
   ResolveInquiryInput,
   SendChatMessageInput,
+  SendInquiryMessageInput,
+  TypingIndicatorInput,
 } from '../validators/communication.validator.js'
 
 const SSE_HEARTBEAT_INTERVAL_MS = 25_000
+const INQUIRY_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
 
 export function createCommunicationController(deps: {
   communicationService: CommunicationService
+  chatbotService: ChatbotService
   eventHub: EventHub
+  env: Pick<AppEnv, 'JWT_ACCESS_SECRET' | 'NODE_ENV'>
 }) {
   return {
     streamEvents: (req: Request, res: Response): void => {
@@ -132,13 +145,81 @@ export function createCommunicationController(deps: {
 
     createPublicInquiry: asyncHandler(async (req, res) => {
       const input = req.body as CreateInquiryInput
-      const inquiry = await deps.communicationService.createPublicInquiry(input)
+      const customerId = req.user?.role === 'CUSTOMER' ? req.user.id : null
+      const cookies = req.cookies as Record<string, unknown> | undefined
+      const prevIds = verifyInquiryIdsCookie(
+        cookies?.[INQUIRY_COOKIE_NAME],
+        deps.env.JWT_ACCESS_SECRET,
+      )
+      const inquiry = await deps.communicationService.createPublicInquiry(input, {
+        customerId,
+        signedInquiryIds: prevIds,
+      })
+
+      // Issue HMAC-signed HttpOnly cookie for anonymous guest persistence only
+      // (Authenticated customers already persist via customerId FK — avoids shared-device leakage)
+      if (!customerId && (!input.website || input.website.trim().length === 0)) {
+        const signed = signInquiryIdsCookie([inquiry.id, ...prevIds], deps.env.JWT_ACCESS_SECRET)
+        res.cookie(INQUIRY_COOKIE_NAME, signed, {
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: deps.env.NODE_ENV === 'production',
+          path: '/api',
+          maxAge: INQUIRY_COOKIE_MAX_AGE_MS,
+        })
+      }
+
       sendSuccess(
         res,
         201,
-        'Pertanyaan Anda berhasil dikirim dan menunggu tanggapan Admin Hallopedia.',
+        'Pesan Anda berhasil dikirim dan menunggu tanggapan Admin Hallopedia.',
         inquiry,
       )
+    }),
+
+    sendInquiryMessage: asyncHandler(async (req, res) => {
+      const { id } = req.params as UuidParamInput
+      const input = req.body as SendInquiryMessageInput
+      const customerId = req.user?.role === 'CUSTOMER' ? req.user.id : null
+      const cookies = req.cookies as Record<string, unknown> | undefined
+      const signedInquiryIds = verifyInquiryIdsCookie(
+        cookies?.[INQUIRY_COOKIE_NAME],
+        deps.env.JWT_ACCESS_SECRET,
+      )
+      const result = await deps.communicationService.sendInquiryMessage(id, input, {
+        customerId,
+        signedInquiryIds,
+      })
+      sendSuccess(res, 201, 'Pesan balasan berhasil dikirim ke Admin Hallopedia.', result)
+    }),
+
+    markCustomerInquiryRead: asyncHandler(async (req, res) => {
+      const { id } = req.params as UuidParamInput
+      const customerId = req.user?.role === 'CUSTOMER' ? req.user.id : null
+      const cookies = req.cookies as Record<string, unknown> | undefined
+      const signedInquiryIds = verifyInquiryIdsCookie(
+        cookies?.[INQUIRY_COOKIE_NAME],
+        deps.env.JWT_ACCESS_SECRET,
+      )
+      const result = await deps.communicationService.markCustomerInquiryRead(id, {
+        customerId,
+        signedInquiryIds,
+      })
+      sendSuccess(res, 200, 'Balasan Admin telah ditandai dibaca.', result)
+    }),
+
+    listMyInquiries: asyncHandler(async (req, res) => {
+      const customerId = req.user?.role === 'CUSTOMER' ? req.user.id : null
+      const cookies = req.cookies as Record<string, unknown> | undefined
+      const signedInquiryIds = verifyInquiryIdsCookie(
+        cookies?.[INQUIRY_COOKIE_NAME],
+        deps.env.JWT_ACCESS_SECRET,
+      )
+      const inquiries = await deps.communicationService.listMyInquiries({
+        customerId,
+        signedInquiryIds,
+      })
+      sendSuccess(res, 200, 'Riwayat percakapan Anda berhasil dimuat.', inquiries)
     }),
 
     listAdminInquiries: asyncHandler(async (req, res) => {
@@ -147,17 +228,71 @@ export function createCommunicationController(deps: {
       sendSuccess(
         res,
         200,
-        'Daftar pertanyaan pra-transaksi berhasil dimuat.',
+        'Daftar percakapan pra-transaksi berhasil dimuat.',
         result.inquiries,
         result.meta,
       )
     }),
 
+    sendAdminInquiryMessage: asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new AppError(401, 'UNAUTHORIZED', 'Autentikasi Admin diperlukan.')
+      }
+      const { id } = req.params as UuidParamInput
+      const input = req.body as SendChatMessageInput
+      const result = await deps.communicationService.sendAdminInquiryMessage(
+        req.user.id,
+        id,
+        input,
+      )
+      sendSuccess(res, 201, 'Balasan Admin berhasil dikirim ke utas Tanya Katalog.', result)
+    }),
+
+    markAdminInquiryRead: asyncHandler(async (req, res) => {
+      const { id } = req.params as UuidParamInput
+      const result = await deps.communicationService.markAdminInquiryRead(id)
+      sendSuccess(res, 200, 'Pesan pengunjung pada utas ini ditandai sudah dibaca.', result)
+    }),
+
     resolveAdminInquiry: asyncHandler(async (req, res) => {
       const { id } = req.params as UuidParamInput
       const input = req.body as ResolveInquiryInput
-      const updated = await deps.communicationService.resolveAdminInquiry(id, input)
-      sendSuccess(res, 200, 'Pertanyaan pra-transaksi berhasil ditandai sudah ditanggapi.', updated)
+      const updated = await deps.communicationService.resolveAdminInquiry(
+        id,
+        input,
+        req.user?.id ?? null,
+      )
+      sendSuccess(res, 200, 'Status percakapan pra-transaksi berhasil diperbarui.', updated)
+    }),
+
+    emitCustomerOrderTyping: asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new AppError(401, 'UNAUTHORIZED', 'Autentikasi pelanggan diperlukan.')
+      }
+      const { id } = req.params as UuidParamInput
+      const { isTyping } = req.body as TypingIndicatorInput
+      await deps.communicationService.emitCustomerOrderTyping(req.user.id, id, isTyping)
+      sendSuccess(res, 200, 'Status mengetik diperbarui.', { ok: true })
+    }),
+
+    emitCustomerInquiryTyping: asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new AppError(401, 'UNAUTHORIZED', 'Autentikasi pelanggan diperlukan.')
+      }
+      const { id } = req.params as UuidParamInput
+      const { isTyping } = req.body as TypingIndicatorInput
+      await deps.communicationService.emitCustomerInquiryTyping(req.user.id, id, isTyping)
+      sendSuccess(res, 200, 'Status mengetik diperbarui.', { ok: true })
+    }),
+
+    emitAdminConversationTyping: asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new AppError(401, 'UNAUTHORIZED', 'Autentikasi Admin diperlukan.')
+      }
+      const { id } = req.params as UuidParamInput
+      const { isTyping } = req.body as TypingIndicatorInput
+      await deps.communicationService.emitAdminConversationTyping(req.user.id, id, isTyping)
+      sendSuccess(res, 200, 'Status mengetik diperbarui.', { ok: true })
     }),
 
     getVapidPublicKey: asyncHandler(async (_req, res) => {
@@ -190,6 +325,12 @@ export function createCommunicationController(deps: {
       const data = await deps.communicationService.getPublicStarterPromptsAndFaqs()
       res.setHeader('Cache-Control', 'public, max-age=300')
       sendSuccess(res, 200, 'Daftar pertanyaan cepat & FAQ resmi Hallopedia berhasil dimuat.', data)
+    }),
+
+    askChatbot: asyncHandler(async (req, res) => {
+      const input = req.body as AskChatbotInput
+      const result = await deps.chatbotService.askAssistant(input)
+      sendSuccess(res, 200, 'Jawaban Asisten AI Hallopedia berhasil dimuat.', result)
     }),
   }
 }

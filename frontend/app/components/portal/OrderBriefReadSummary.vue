@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ApiClientError, useApiClient } from '~/composables/useApiClient'
+import { CalendarClock, ExternalLink, Eye, FileText, MapPin, Paperclip, Phone } from '@lucide/vue'
+import OrderMaterialPreviewModal from '~/components/portal/OrderMaterialPreviewModal.vue'
+import {
+  formatMaterialFileSize,
+  getMaterialTypeBadge,
+  isPreviewableImageMaterial,
+} from '~/composables/useOrderMaterials'
 import {
   formatIndonesianFullDateTime,
   sanitizeGoogleDriveOrHttpsUrl,
@@ -8,36 +14,23 @@ import {
   type OrderMaterialItem,
 } from '~/data/orders'
 
-const props = defineProps<{
-  orderId?: string
-  brief: OrderBriefSpec
-  materials: readonly OrderMaterialItem[]
-}>()
+const props = withDefaults(
+  defineProps<{
+    orderId?: string
+    brief: OrderBriefSpec | null
+    materials: readonly OrderMaterialItem[]
+    allowDownload?: boolean
+  }>(),
+  {
+    orderId: undefined,
+    allowDownload: false,
+  },
+)
 
-const { apiFetch } = useApiClient()
-const downloadError = ref('')
-const downloadingId = ref<string | null>(null)
-
-async function handleDownloadFile(materialId: string) {
-  if (!props.orderId || downloadingId.value) return
-  downloadError.value = ''
-  downloadingId.value = materialId
-  try {
-    const res = await apiFetch<{ url: string }>(
-      `/orders/${encodeURIComponent(props.orderId)}/materials/${encodeURIComponent(materialId)}/url`,
-    )
-    if (import.meta.client) {
-      window.open(res.data.url, '_blank', 'noopener,noreferrer')
-    }
-  } catch (error) {
-    downloadError.value =
-      error instanceof ApiClientError ? error.message : 'Gagal menyiapkan tautan unduhan materi.'
-  } finally {
-    downloadingId.value = null
-  }
-}
+const previewMaterial = ref<OrderMaterialItem | null>(null)
 
 const formattedBriefSchedule = computed(() => {
+  if (!props.brief) return null
   if (props.brief.serviceType === 'DIRECT_POST') {
     return formatIndonesianFullDateTime(
       props.brief.preferredPublishDate,
@@ -57,111 +50,157 @@ function safeHttps(raw: string | null | undefined): string | null {
 
 <template>
   <div class="space-y-4 text-[13px]">
-    <template v-if="brief.serviceType === 'DIRECT_POST'">
+    <template v-if="brief?.serviceType === 'DIRECT_POST'">
       <div>
-        <div class="text-[10px] font-bold tracking-[1.2px] text-[var(--adm-text-muted,#525252)] uppercase">CAPTION UTAMA</div>
-        <p class="mt-1 mb-0 whitespace-pre-line border border-[var(--adm-border,rgba(11,11,11,0.1))] bg-[var(--adm-surface-muted,#f6f5f2)] p-3.5 text-[var(--adm-text,#0b0b0b)]">
+        <div class="text-[11px] font-bold tracking-[0.6px] text-[var(--adm-text-muted,#525252)] uppercase">Caption Utama</div>
+        <p class="mt-1.5 mb-0 whitespace-pre-line rounded-xl border border-[var(--adm-border,rgba(11,11,11,0.09))] bg-[var(--adm-surface-muted,#f4f3ef)] p-4 leading-[1.6] text-[var(--adm-text,#0b0b0b)]">
           {{ brief.caption }}
         </p>
       </div>
       <div class="grid gap-4 sm:grid-cols-2">
         <div>
-          <div class="text-[10px] font-bold tracking-[1.2px] text-[var(--adm-text-muted,#525252)] uppercase">TAG / MENTION</div>
+          <div class="text-[11px] font-bold tracking-[0.6px] text-[var(--adm-text-muted,#525252)] uppercase">Tag / Mention</div>
           <div class="mt-1 font-semibold text-[var(--adm-text,#0b0b0b)]">{{ brief.mentionHandles || '—' }}</div>
         </div>
         <div>
-          <div class="text-[10px] font-bold tracking-[1.2px] text-[var(--adm-text-muted,#525252)] uppercase">TARGET JADWAL TAYANG</div>
+          <div class="inline-flex items-center gap-1 text-[11px] font-bold tracking-[0.6px] text-[var(--adm-text-muted,#525252)] uppercase">
+            <CalendarClock class="h-3.5 w-3.5 text-[var(--adm-accent-text,#c81e2b)]" :stroke-width="2" aria-hidden="true" />
+            <span>Target Jadwal Tayang</span>
+          </div>
           <div class="mt-1 font-bold text-[var(--adm-text,#0b0b0b)]">{{ formattedBriefSchedule || 'Fleksibel bersama Admin' }}</div>
         </div>
       </div>
       <div v-if="safeHttps(brief.ctaLink)">
-        <div class="text-[10px] font-bold tracking-[1.2px] text-[var(--adm-text-muted,#525252)] uppercase">TAUTAN CTA</div>
+        <div class="text-[11px] font-bold tracking-[0.6px] text-[var(--adm-text-muted,#525252)] uppercase">Tautan CTA</div>
         <a
           :href="safeHttps(brief.ctaLink)!"
           target="_blank"
           rel="noopener noreferrer"
-          class="mt-1 inline-block font-semibold text-[var(--adm-accent-text,#b81d28)] no-underline hover:underline"
+          class="mt-1 inline-flex items-center gap-1 font-semibold text-[var(--adm-accent-text,#b81d28)] no-underline hover:underline"
         >
-          {{ brief.ctaLink }} ↗
+          <span>{{ brief.ctaLink }}</span>
+          <ExternalLink class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
         </a>
       </div>
       <div v-if="brief.notes">
-        <div class="text-[10px] font-bold tracking-[1.2px] text-[var(--adm-text-muted,#525252)] uppercase">CATATAN PENAYANGAN</div>
+        <div class="text-[11px] font-bold tracking-[0.6px] text-[var(--adm-text-muted,#525252)] uppercase">Catatan Penayangan</div>
         <div class="mt-1 text-[var(--adm-text,#0b0b0b)]">{{ brief.notes }}</div>
       </div>
     </template>
 
-    <template v-else-if="brief.serviceType === 'VISIT_PRODUCTION'">
+    <template v-else-if="brief?.serviceType === 'VISIT_PRODUCTION'">
       <div class="grid gap-4 sm:grid-cols-2">
         <div>
-          <div class="text-[10px] font-bold tracking-[1.2px] text-[var(--adm-text-muted,#525252)] uppercase">JADWAL PERTEMUAN VISIT</div>
+          <div class="inline-flex items-center gap-1 text-[11px] font-bold tracking-[0.6px] text-[var(--adm-text-muted,#525252)] uppercase">
+            <CalendarClock class="h-3.5 w-3.5 text-[var(--adm-accent-text,#c81e2b)]" :stroke-width="2" aria-hidden="true" />
+            <span>Jadwal Pertemuan Visit</span>
+          </div>
           <div class="mt-1 font-bold text-[var(--adm-text,#0b0b0b)]">{{ formattedBriefSchedule || brief.preferredVisitSlot }}</div>
         </div>
         <div>
-          <div class="text-[10px] font-bold tracking-[1.2px] text-[var(--adm-text-muted,#525252)] uppercase">PIC LOKASI</div>
+          <div class="inline-flex items-center gap-1 text-[11px] font-bold tracking-[0.6px] text-[var(--adm-text-muted,#525252)] uppercase">
+            <Phone class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <span>PIC Lokasi</span>
+          </div>
           <div class="mt-1 font-bold text-[var(--adm-text,#0b0b0b)]">{{ brief.picName }} · {{ brief.picPhone }}</div>
         </div>
       </div>
       <div>
-        <div class="text-[10px] font-bold tracking-[1.2px] text-[var(--adm-text-muted,#525252)] uppercase">LOKASI KETEMUAN</div>
+        <div class="inline-flex items-center gap-1 text-[11px] font-bold tracking-[0.6px] text-[var(--adm-text-muted,#525252)] uppercase">
+          <MapPin class="h-3.5 w-3.5 text-[var(--adm-accent-text,#c81e2b)]" :stroke-width="2" aria-hidden="true" />
+          <span>Lokasi Ketemuan</span>
+        </div>
         <div class="mt-1 font-semibold text-[var(--adm-text,#0b0b0b)]">{{ brief.locationAddress }}</div>
         <a
           v-if="safeHttps(brief.meetingMapsUrl)"
           :href="safeHttps(brief.meetingMapsUrl)!"
           target="_blank"
           rel="noopener noreferrer"
-          class="mt-1 inline-block text-[11px] font-bold text-[var(--adm-accent-text,#b81d28)] no-underline hover:underline"
+          class="mt-1.5 inline-flex items-center gap-1 text-[12px] font-bold text-[var(--adm-accent-text,#b81d28)] no-underline hover:underline"
         >
-          BUKA TITIK GOOGLE MAPS ↗
+          <span>Buka Titik Google Maps</span>
+          <ExternalLink class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
         </a>
       </div>
       <div v-if="brief.keyHighlights">
-        <div class="text-[10px] font-bold tracking-[1.2px] text-[var(--adm-text-muted,#525252)] uppercase">POIN PRODUKSI &amp; ARAHAN</div>
-        <p class="mt-1 mb-0 whitespace-pre-line border border-[var(--adm-border,rgba(11,11,11,0.1))] bg-[var(--adm-surface-muted,#f6f5f2)] p-3.5 text-[var(--adm-text,#0b0b0b)]">
+        <div class="text-[11px] font-bold tracking-[0.6px] text-[var(--adm-text-muted,#525252)] uppercase">Poin Produksi &amp; Arahan</div>
+        <p class="mt-1.5 mb-0 whitespace-pre-line rounded-xl border border-[var(--adm-border,rgba(11,11,11,0.09))] bg-[var(--adm-surface-muted,#f4f3ef)] p-4 leading-[1.6] text-[var(--adm-text,#0b0b0b)]">
           {{ brief.keyHighlights }}
         </p>
       </div>
     </template>
 
-    <div class="border-t border-[var(--adm-border,rgba(11,11,11,0.1))] pt-3">
-      <div class="text-[10px] font-bold tracking-[1.2px] text-[var(--adm-text-muted,#525252)] uppercase">
-        LAMPIRAN MATERI ({{ materials.length }})
+    <p v-else class="m-0 text-[13px] text-[var(--adm-text-muted,#525252)]">
+      Formulir teks brief belum dikirim; lampiran materi di bawah sudah diunggah pelanggan.
+    </p>
+
+    <div class="border-t border-[var(--adm-border,rgba(11,11,11,0.09))] pt-3.5">
+      <div class="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.6px] text-[var(--adm-text-muted,#525252)] uppercase">
+        <Paperclip class="h-3.5 w-3.5 text-[var(--adm-accent-text,#c81e2b)]" :stroke-width="2" aria-hidden="true" />
+        <span>Lampiran Materi ({{ materials.length }})</span>
       </div>
-      <p v-if="downloadError" role="alert" class="mt-2 mb-0 text-[11px] font-semibold text-[#b81d28]">
-        {{ downloadError }}
-      </p>
-      <p v-if="!materials.length" class="mt-1 mb-0 text-[12px] text-[var(--adm-text-muted,#525252)]">
+      <p v-if="!materials.length" class="mt-1.5 mb-0 text-[13px] text-[var(--adm-text-muted,#525252)]">
         Belum ada tautan Google Drive atau file terlampir.
       </p>
-      <ul v-else class="mt-2 mb-0 list-none space-y-1.5 p-0 text-[12px]">
+      <ul v-else class="mt-2.5 mb-0 list-none space-y-2 p-0 text-[13px]">
         <li
           v-for="mat in materials"
           :key="mat.id"
-          class="flex flex-wrap items-center justify-between gap-2 border border-[var(--adm-border,rgba(11,11,11,0.1))] bg-[var(--adm-surface-muted,#f6f5f2)] px-3 py-2"
+          class="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--adm-border,rgba(11,11,11,0.09))] bg-[var(--adm-surface-muted,#f4f3ef)] px-3.5 py-3"
         >
-          <span class="font-semibold text-[var(--adm-text,#0b0b0b)]">{{ mat.label }}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span
+                class="rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase"
+                :class="
+                  mat.kind === 'GOOGLE_DRIVE'
+                    ? 'border border-[var(--adm-code-border,transparent)] bg-[var(--adm-code-bg,#0b0b0b)] text-[var(--adm-code-text,#ffffff)] print:border-black/30 print:bg-white print:text-[#0b0b0b]'
+                    : 'border border-[var(--adm-border-strong,rgba(11,11,11,0.2))] bg-[var(--adm-surface,#ffffff)] text-[var(--adm-text,#0b0b0b)]'
+                "
+              >
+                {{ mat.kind === 'GOOGLE_DRIVE' ? 'Google Drive' : getMaterialTypeBadge(mat) }}
+              </span>
+              <span class="truncate font-bold text-[var(--adm-text,#0b0b0b)]">{{ mat.label }}</span>
+              <span v-if="formatMaterialFileSize(mat.fileSize)" class="text-[11px] text-[var(--adm-text-muted,#525252)] tabular-nums">
+                · {{ formatMaterialFileSize(mat.fileSize) }}
+              </span>
+            </div>
+            <div v-if="mat.kind === 'UPLOADED_FILE'" class="mt-0.5 truncate text-[12px] text-[var(--adm-text-muted,#525252)]">
+              {{ mat.urlOrFileName }}
+            </div>
+          </div>
+
           <a
             v-if="mat.kind === 'GOOGLE_DRIVE' && safeHttps(mat.urlOrFileName)"
             :href="safeHttps(mat.urlOrFileName)!"
             target="_blank"
             rel="noopener noreferrer"
-            class="text-[11px] font-bold text-[var(--adm-accent-text,#b81d28)] no-underline hover:underline"
+            class="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--adm-border-strong,rgba(11,11,11,0.2))] bg-[var(--adm-surface,#ffffff)] px-3.5 py-1.5 text-[12px] font-bold text-[var(--adm-accent-text,#b81d28)] no-underline transition-colors hover:border-[#c81e2b] hover:bg-[#c81e2b] hover:text-white max-lg:min-h-[44px]"
           >
-            BUKA DRIVE ↗
+            <span>Buka Drive</span>
+            <ExternalLink class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
           </a>
           <button
             v-else-if="mat.hasDownload && orderId"
             type="button"
-            :disabled="downloadingId === mat.id"
-            class="cursor-pointer border-0 bg-transparent p-0 text-[11px] font-bold text-[var(--adm-accent-text,#b81d28)] uppercase hover:underline disabled:opacity-50"
-            @click="handleDownloadFile(mat.id)"
+            class="no-print inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full bg-[var(--adm-pill-active-bg,#0b0b0b)] px-3.5 py-1.5 text-[12px] font-bold text-[var(--adm-pill-active-text,#ffffff)] transition-colors hover:bg-[#c81e2b] hover:text-white max-lg:min-h-[44px]"
+            @click="previewMaterial = mat"
           >
-            {{ downloadingId === mat.id ? 'MENYIAPKAN...' : `UNDUH (${mat.urlOrFileName}) ↗` }}
+            <Eye v-if="isPreviewableImageMaterial(mat)" class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <FileText v-else class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <span>{{ isPreviewableImageMaterial(mat) ? 'Lihat Gambar' : 'Lihat PDF' }}</span>
           </button>
-          <span v-else class="text-[11px] text-[var(--adm-text-muted,#525252)]">{{ mat.urlOrFileName }}</span>
+          <span v-else class="text-[12px] text-[var(--adm-text-muted,#525252)]">{{ mat.urlOrFileName }}</span>
         </li>
       </ul>
     </div>
+
+    <OrderMaterialPreviewModal
+      v-if="orderId"
+      :order-id="orderId"
+      :material="previewMaterial"
+      :allow-download="allowDownload"
+      @close="previewMaterial = null"
+    />
   </div>
 </template>
-

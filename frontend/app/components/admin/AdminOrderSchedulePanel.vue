@@ -1,61 +1,50 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import {
-  AlertTriangle,
-  CalendarCheck2,
-  CheckCircle2,
-  ExternalLink,
-  Link2,
-  Lock,
-} from '@lucide/vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { AlertTriangle, CalendarCheck2, CheckCircle2, Copy, ExternalLink, Link2, Lock } from '@lucide/vue'
 import WitaDateTimePicker from '~/components/portal/WitaDateTimePicker.vue'
+import { useAppToast } from '~/composables/useAppToast'
 import { CONTENT_FORMAT_LABELS, formatIdr, sanitizeInstagramPermalink } from '~/data/catalog'
-import {
-  getLocalTodayIsoDate,
-  isScheduleDateTimeInFuture,
-  type OrderRecord,
-} from '~/data/orders'
+import { getLocalTodayIsoDate, isScheduleDateTimeInFuture, type OrderRecord } from '~/data/orders'
 
-const props = defineProps<{
-  order: OrderRecord
-}>()
+const props = defineProps<{ order: OrderRecord }>()
 
 const { confirmOrderSchedule, markOrderPublished } = useAdminPortal()
+const { toastSuccess, toastError } = useAppToast()
 
 const todayIso = getLocalTodayIsoDate()
 const scheduleDate = ref('')
 const scheduleTimeWita = ref('')
 const instagramPermalink = ref('')
+const slotPermalinkInputs = reactive<Record<string, string>>({})
 const statusFeedback = ref('')
 const errorFeedback = ref('')
 const conflictWarning = ref('')
 const forceOverrideReason = ref('')
 const isSubmitting = ref(false)
 
-const isClosedOrder = computed(
-  () => props.order.status === 'CANCELLED' || props.order.status === 'EXPIRED',
-)
+const isClosedOrder = computed(() => props.order.status === 'CANCELLED' || props.order.status === 'EXPIRED')
 const isAwaitingPaymentOrApproval = computed(
   () => props.order.status === 'PENDING_PAYMENT' || props.order.status === 'WAITING_INVOICE_APPROVAL',
 )
 const hasUnsettledDpRemaining = computed(
-  () =>
-    !isClosedOrder.value &&
-    props.order.paymentSummary.scheme === 'DP' &&
-    props.order.paymentSummary.paidIdr > 0 &&
-    props.order.paymentSummary.remainingIdr > 0,
+  () => !isClosedOrder.value && props.order.paymentSummary.scheme === 'DP' && props.order.paymentSummary.paidIdr > 0 && props.order.paymentSummary.remainingIdr > 0,
 )
+const isPerSlotPublishMode = computed(
+  () => props.order.schedules.length > 1 && props.order.distributionMode !== 'COLLAB_POST',
+)
+
+function syncSlotPermalinkInputs() {
+  for (const key of Object.keys(slotPermalinkInputs)) delete slotPermalinkInputs[key]
+  for (const slot of props.order.schedules) slotPermalinkInputs[slot.id] = slot.publishedPermalink ?? ''
+}
 
 watch(
   () => props.order.id,
   () => {
-    scheduleDate.value =
-      props.order.schedulePreference?.preferredDate ??
-      props.order.targetPublishDate ??
-      ''
+    scheduleDate.value = props.order.schedulePreference?.preferredDate ?? props.order.targetPublishDate ?? ''
     scheduleTimeWita.value = props.order.schedulePreference?.preferredTimeWita ?? '19:00'
-    instagramPermalink.value =
-      props.order.schedules.find((s) => s.publishedPermalink)?.publishedPermalink ?? ''
+    instagramPermalink.value = props.order.schedules.find((s) => s.publishedPermalink)?.publishedPermalink ?? ''
+    syncSlotPermalinkInputs()
     statusFeedback.value = ''
     errorFeedback.value = ''
     conflictWarning.value = ''
@@ -64,24 +53,41 @@ watch(
   { immediate: true },
 )
 
+watch(
+  () => props.order.schedules.map((s) => `${s.id}:${s.publishedPermalink ?? ''}`).join('|'),
+  () => {
+    for (const slot of props.order.schedules) {
+      if (slotPermalinkInputs[slot.id] === undefined) slotPermalinkInputs[slot.id] = slot.publishedPermalink ?? ''
+    }
+  },
+)
+
+function failValidation(message: string) {
+  errorFeedback.value = message
+  toastError(message)
+}
+
+function applyFirstLinkToEmptySlots() {
+  const firstId = props.order.schedules[0]?.id
+  const firstUrl = firstId ? (slotPermalinkInputs[firstId] ?? '').trim() : ''
+  if (!firstUrl) return
+  for (const slot of props.order.schedules) {
+    if (!(slotPermalinkInputs[slot.id] ?? '').trim()) slotPermalinkInputs[slot.id] = firstUrl
+  }
+}
+
 async function handleConfirmSchedule(force = false) {
   if (isSubmitting.value) return
   statusFeedback.value = ''
   errorFeedback.value = ''
-  if (!scheduleDate.value.trim()) {
-    errorFeedback.value = 'Pilih tanggal tayang/kunjungan terlebih dahulu.'
-    return
-  }
-  if (!scheduleTimeWita.value.trim()) {
-    errorFeedback.value = 'Pilih jam konfirmasi WITA terlebih dahulu.'
-    return
-  }
+  if (!scheduleDate.value.trim()) { failValidation('Pilih tanggal tayang/kunjungan terlebih dahulu.'); return }
+  if (!scheduleTimeWita.value.trim()) { failValidation('Pilih jam konfirmasi WITA terlebih dahulu.'); return }
   if (!isScheduleDateTimeInFuture(scheduleDate.value, scheduleTimeWita.value)) {
-    errorFeedback.value = 'Tanggal dan jam WITA tidak boleh berada di masa lalu.'
+    failValidation('Tanggal dan jam WITA tidak boleh berada di masa lalu.')
     return
   }
   if (force && forceOverrideReason.value.trim().length < 5) {
-    errorFeedback.value = 'Isi alasan override bentrok minimal 5 karakter.'
+    failValidation('Isi alasan override bentrok minimal 5 karakter.')
     return
   }
   isSubmitting.value = true
@@ -92,17 +98,14 @@ async function handleConfirmSchedule(force = false) {
       ...(force ? { force: true, forceReason: forceOverrideReason.value.trim() } : {}),
     })
     if (!res.ok) {
-      if (res.isConflict) {
-        conflictWarning.value = res.error
-      } else {
-        conflictWarning.value = ''
-        errorFeedback.value = res.error
-      }
+      if (res.isConflict) { conflictWarning.value = res.error; toastError(res.error, 'Bentrok Jadwal WITA') }
+      else { conflictWarning.value = ''; failValidation(res.error) }
       return
     }
     conflictWarning.value = ''
     forceOverrideReason.value = ''
     statusFeedback.value = 'Jadwal resmi WITA berhasil dikonfirmasi dan dikirim ke pelanggan.'
+    toastSuccess(statusFeedback.value)
   } finally {
     isSubmitting.value = false
   }
@@ -112,14 +115,24 @@ async function handleMarkPublished() {
   if (isSubmitting.value) return
   statusFeedback.value = ''
   errorFeedback.value = ''
-  isSubmitting.value = true
-  try {
-    const res = await markOrderPublished(props.order.id, instagramPermalink.value)
-    if (!res.ok) {
-      errorFeedback.value = res.error
+  if (isPerSlotPublishMode.value) {
+    const missing = props.order.schedules.filter((s) => !(slotPermalinkInputs[s.id] ?? '').trim())
+    if (missing.length > 0) {
+      failValidation(`Isi tautan bukti Instagram untuk semua akun (${missing.map((s) => s.accountHandle).join(', ')}).`)
       return
     }
-    statusFeedback.value = 'Pesanan ditandai SUDAH TAYANG beserta tautan bukti Instagram.'
+  }
+  isSubmitting.value = true
+  try {
+    const payload = isPerSlotPublishMode.value
+      ? { slotPermalinks: props.order.schedules.map((s) => ({ scheduleId: s.id, instagramUrl: (slotPermalinkInputs[s.id] ?? '').trim() })) }
+      : { instagramUrl: instagramPermalink.value }
+    const res = await markOrderPublished(props.order.id, payload)
+    if (!res.ok) { failValidation(res.error); return }
+    statusFeedback.value = isPerSlotPublishMode.value
+      ? `Pesanan ditandai SUDAH TAYANG dengan ${props.order.schedules.length} tautan bukti Instagram per akun.`
+      : 'Pesanan ditandai SUDAH TAYANG beserta tautan bukti Instagram.'
+    toastSuccess(statusFeedback.value)
   } finally {
     isSubmitting.value = false
   }
@@ -242,11 +255,45 @@ function scheduleStatusLabel(status: OrderRecord['schedules'][number]['status'])
         </button>
       </form>
 
-      <form class="space-y-3 rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface-muted)] p-4" @submit.prevent="handleMarkPublished">
-        <div class="text-[11px] font-extrabold tracking-[1.1px] text-[var(--adm-text)] uppercase">
-          2. Tandai Sudah Tayang &amp; Lampirkan Permalink Instagram
+      <form novalidate class="space-y-3 rounded-xl border border-[var(--adm-border)] bg-[var(--adm-surface-muted)] p-4" @submit.prevent="handleMarkPublished">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-[11px] font-extrabold tracking-[1.1px] text-[var(--adm-text)] uppercase">
+            2. Tandai Sudah Tayang &amp; Lampirkan Permalink Instagram
+          </div>
+          <button
+            v-if="isPerSlotPublishMode"
+            type="button"
+            class="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3 text-[10px] font-bold text-[var(--adm-text)] hover:border-[#c81e2b] hover:text-[var(--adm-accent-text)] max-lg:min-h-[44px]"
+            @click="applyFirstLinkToEmptySlots"
+          >
+            <Copy class="h-3 w-3" :stroke-width="2" aria-hidden="true" />
+            <span>Salin Link Pertama ke Slot Kosong</span>
+          </button>
         </div>
-        <div>
+
+        <div v-if="isPerSlotPublishMode" class="space-y-2.5">
+          <p class="m-0 text-[12px] text-[var(--adm-text-muted)]">
+            Mode publikasi terpisah per akun ({{ order.schedules.length }} slot): masukkan tautan postingan/story Instagram masing-masing akun di bawah ini.
+          </p>
+          <div v-for="(slot, idx) in order.schedules" :key="slot.id">
+            <label :for="`admin-ig-slot-${slot.id}`" class="mb-1 flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-[var(--adm-text)]">
+              <span>{{ idx + 1 }}. {{ slot.accountHandle }}</span>
+              <span v-if="slot.contentFormat" class="rounded-full border border-[var(--adm-border)] bg-[var(--adm-surface)] px-2 py-0.5 text-[9px] font-bold text-[var(--adm-text-muted)] uppercase">
+                {{ CONTENT_FORMAT_LABELS[slot.contentFormat] }}
+              </span>
+            </label>
+            <input
+              :id="`admin-ig-slot-${slot.id}`"
+              v-model="slotPermalinkInputs[slot.id]"
+              type="url"
+              required
+              :placeholder="`https://www.instagram.com/reel/... (${slot.accountHandle})`"
+              class="min-h-[44px] w-full rounded-xl border border-[var(--adm-border-strong)] bg-[var(--adm-surface)] px-3.5 text-[13px] text-[var(--adm-text)] placeholder:text-[var(--adm-text-muted)] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
+            />
+          </div>
+        </div>
+
+        <div v-else>
           <label for="admin-ig-permalink" class="mb-1.5 block text-[10px] font-bold tracking-[1.1px] text-[var(--adm-text-muted)] uppercase">
             Tautan Bukti Tayang Utama (https://www.instagram.com/...)
           </label>

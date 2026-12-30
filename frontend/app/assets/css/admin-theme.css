@@ -8,6 +8,7 @@
 [data-admin-theme='light'] {
   color-scheme: light;
   --adm-canvas: #f4f3ef;
+  --adm-header-bg: rgba(244, 243, 239, 0.92);
   --adm-surface: #ffffff;
   --adm-surface-muted: #eceae4;
   --adm-surface-hover: #e5e2da;
@@ -44,6 +45,7 @@
 [data-admin-theme='dark'] {
   color-scheme: dark;
   --adm-canvas: #0d0d0f;
+  --adm-header-bg: rgba(13, 13, 15, 0.92);
   --adm-surface: #161619;
   --adm-surface-muted: #1f1f24;
   --adm-surface-hover: #28282f;
@@ -261,5 +263,69 @@ body:has(.admin-theme-root[data-admin-theme='dark']) {
   .admin-bento-enter,
   .admin-spline-path {
     animation: none !important;
+  }
+}
+
+/* =========================================
+   HALLOPEDIA CUSTOMER PORTAL — MODERN EDITORIAL UTILITIES
+   Matches Admin Light Mode Warmth: Warm Alabaster, Crisp White, Obsidian, Crimson
+   ========================================= */
+
+.portal-card {
+  background-color: #ffffff;
+  border: 1px solid rgba(11, 11, 11, 0.09);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(11, 11, 11, 0.04), 0 4px 14px rgba(11, 11, 11, 0.03);
+}
+
+.portal-card-muted {
+  background-color: #f4f3ef;
+  border: 1px solid rgba(11, 11, 11, 0.09);
+  border-radius: 0.75rem;
+}
+
+.portal-input {
+  min-height: 46px;
+  width: 100%;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(11, 11, 11, 0.16);
+  background-color: #ffffff;
+  padding: 0 0.875rem;
+  font-size: 14px;
+  color: #0b0b0b;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.portal-input::placeholder {
+  color: #737373;
+}
+
+.portal-input:focus {
+  border-color: #c81e2b;
+  box-shadow: 0 0 0 3px rgba(200, 30, 43, 0.12);
+  outline: none;
+}
+
+.portal-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Global WCAG 2.4.7 keyboard focus ring fallback (low specificity so explicit rings win) */
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid #ed3541;
+  outline-offset: 2px;
+}
+
+@media (max-width: 700px) {
+  .portal-input {
+    font-size: 16px;
+  }
+}
+
+@media print {
+  .portal-card {
+    box-shadow: none !important;
+    border-color: rgba(11, 11, 11, 0.25) !important;
   }
 }

@@ -406,10 +406,67 @@ export class ScheduleService {
     }
 
     const desiredSlots = buildDesiredScheduleSlots(order)
-    const note = `Kampanye ditandai SUDAH TAYANG oleh Admin. Bukti Instagram: ${input.instagramUrl}`
+    const slotPermalinkMap = new Map<string, string>()
+
+    if (input.slotPermalinks && input.slotPermalinks.length > 0) {
+      if (order.publicationSchedules.length === 0) {
+        throw new AppError(
+          422,
+          'SCHEDULE_SLOTS_NOT_READY',
+          'Slot jadwal belum terbentuk. Konfirmasi jadwal WITA terlebih dahulu atau kirim 1 tautan utama.',
+        )
+      }
+      const ownedSlotIds = new Set(order.publicationSchedules.map((s) => s.id))
+      for (const entry of input.slotPermalinks) {
+        if (!ownedSlotIds.has(entry.scheduleId)) {
+          throw new AppError(
+            422,
+            'INVALID_SCHEDULE_SLOT',
+            'Terdapat ID slot jadwal yang tidak terdaftar pada pesanan ini.',
+          )
+        }
+        slotPermalinkMap.set(entry.scheduleId, entry.instagramUrl)
+      }
+      const missingSlots = order.publicationSchedules.filter(
+        (slot) => !slotPermalinkMap.has(slot.id) && !input.instagramUrl,
+      )
+      if (missingSlots.length > 0) {
+        throw new AppError(
+          422,
+          'INCOMPLETE_SLOT_PERMALINKS',
+          `Lengkapi tautan bukti tayang Instagram untuk semua akun media (${missingSlots.map((s) => s.mediaAccount.handle).join(', ')}).`,
+        )
+      }
+    }
+
+    const uniqueLinks = new Set<string>()
+    if (slotPermalinkMap.size > 0) {
+      for (const slot of order.publicationSchedules) {
+        const resolved = slotPermalinkMap.get(slot.id) ?? input.instagramUrl
+        if (resolved) uniqueLinks.add(resolved)
+      }
+    } else if (input.instagramUrl) {
+      uniqueLinks.add(input.instagramUrl)
+    }
+
+    const note =
+      uniqueLinks.size > 1
+        ? `Kampanye ditandai SUDAH TAYANG oleh Admin pada ${order.publicationSchedules.length} slot akun media dengan bukti Instagram per akun.`
+        : `Kampanye ditandai SUDAH TAYANG oleh Admin. Bukti Instagram: ${Array.from(uniqueLinks)[0] ?? input.instagramUrl ?? ''}`
 
     await this.prisma.$transaction(async (tx) => {
-      if (order.publicationSchedules.length === 0 && desiredSlots.length > 0) {
+      if (slotPermalinkMap.size > 0) {
+        for (const slot of order.publicationSchedules) {
+          const url = slotPermalinkMap.get(slot.id) ?? input.instagramUrl!
+          await tx.publicationSchedule.update({
+            where: { id: slot.id },
+            data: {
+              status: 'PUBLISHED',
+              publishedPermalink: url,
+            },
+          })
+        }
+      } else if (order.publicationSchedules.length === 0 && desiredSlots.length > 0) {
         await tx.publicationSchedule.createMany({
           data: desiredSlots.map((slot) => ({
             orderId: order.id,
@@ -419,7 +476,7 @@ export class ScheduleService {
             scheduledTimeWita: order.targetPublishTimeWita,
             meetingLocation: order.visitMeetingLocation,
             status: 'PUBLISHED',
-            publishedPermalink: input.instagramUrl,
+            publishedPermalink: input.instagramUrl!,
           })),
         })
       } else {
@@ -427,7 +484,7 @@ export class ScheduleService {
           where: { orderId: order.id },
           data: {
             status: 'PUBLISHED',
-            publishedPermalink: input.instagramUrl,
+            publishedPermalink: input.instagramUrl!,
           },
         })
       }

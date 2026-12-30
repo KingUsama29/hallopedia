@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { CheckCircle2, X } from '@lucide/vue'
 import { useAdminPreferences } from '~/composables/useAdminPreferences'
+import { useAppToast } from '~/composables/useAppToast'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { useModalAccessibility } from '~/composables/useModalAccessibility'
 import { ADMIN_REGION_OPTIONS } from '~/data/admin-catalog'
@@ -19,6 +20,7 @@ const emit = defineEmits<{
 }>()
 
 const { adminTheme } = useAdminPreferences()
+const { toastError } = useAppToast()
 const { saveManagedAccount } = useCatalogData()
 
 const panelRef = ref<HTMLElement | null>(null)
@@ -122,6 +124,7 @@ async function handleSubmit() {
     )
     if (!res.ok) {
       errorMessage.value = res.error
+      toastError(res.error)
       return
     }
     const verb = props.forceSellable
@@ -149,7 +152,8 @@ async function handleSubmit() {
     >
       <div
         ref="panelRef"
-        class="admin-card editorial-scrollbar max-h-[90vh] w-full max-w-[600px] overflow-y-auto rounded-2xl p-5 sm:p-6"
+        data-lenis-prevent
+        class="admin-card editorial-scrollbar overscroll-contain max-h-[90vh] w-full max-w-[600px] overflow-y-auto rounded-2xl p-5 sm:p-6"
       >
         <header class="flex items-start justify-between gap-3 border-b border-[var(--adm-border)] pb-4">
           <div>

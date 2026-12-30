@@ -227,7 +227,10 @@ function buildPackageSpec(input: UpsertPackageInput): Prisma.InputJsonValue {
 }
 
 export class CatalogService {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly onCatalogChanged?: () => void,
+  ) {}
 
   async getPublicCatalog(): Promise<PublicCatalogDto> {
     const [rawAccounts, rawPackages] = await Promise.all([
@@ -314,6 +317,7 @@ export class CatalogService {
       },
     })
 
+    this.onCatalogChanged?.()
     return toMediaAccountDto(created)
   }
 
@@ -347,6 +351,7 @@ export class CatalogService {
       },
     })
 
+    this.onCatalogChanged?.()
     return toMediaAccountDto(updated)
   }
 
@@ -394,6 +399,7 @@ export class CatalogService {
       },
     })
 
+    this.onCatalogChanged?.()
     return toMediaAccountDto(updated)
   }
 
@@ -440,6 +446,7 @@ export class CatalogService {
     }
 
     await this.prisma.mediaAccount.delete({ where: { id } })
+    this.onCatalogChanged?.()
     return { deletedId: id }
   }
 
@@ -512,6 +519,7 @@ export class CatalogService {
       })
     })
 
+    this.onCatalogChanged?.()
     return toCatalogPackageDto(created)
   }
 
@@ -572,6 +580,7 @@ export class CatalogService {
       })
     })
 
+    this.onCatalogChanged?.()
     return toCatalogPackageDto(updated)
   }
 
@@ -595,6 +604,7 @@ export class CatalogService {
       },
     })
 
+    this.onCatalogChanged?.()
     return toCatalogPackageDto(updated)
   }
 
@@ -633,6 +643,7 @@ export class CatalogService {
       await tx.package.delete({ where: { id } })
     })
 
+    this.onCatalogChanged?.()
     return { deletedId: id }
   }
 

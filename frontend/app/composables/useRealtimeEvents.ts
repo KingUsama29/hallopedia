@@ -20,10 +20,36 @@ export interface RealtimeInquiryPayload {
   inquiry: AdminInquiryItem
 }
 
+export interface RealtimeInquiryMessagePayload {
+  inquiry: AdminInquiryItem
+  message: OrderChatMessage
+}
+
+export interface RealtimeInquiryReadPayload {
+  inquiryId: string
+  conversationId: string
+  readerRole: 'CUSTOMER' | 'ADMIN'
+  readAt: string
+}
+
+export interface RealtimeChatTypingPayload {
+  channel: 'ORDER' | 'INQUIRY'
+  conversationId: string
+  orderId?: string
+  inquiryId?: string
+  senderRole: 'CUSTOMER' | 'ADMIN'
+  senderName: string
+  isTyping: boolean
+  sentAt: string
+}
+
 export interface RealtimeEventHandlers {
   onChatMessage?: (payload: RealtimeChatMessagePayload) => void
   onChatRead?: (payload: RealtimeChatReadPayload) => void
+  onChatTyping?: (payload: RealtimeChatTypingPayload) => void
   onInquiryCreated?: (payload: RealtimeInquiryPayload) => void
+  onInquiryMessage?: (payload: RealtimeInquiryMessagePayload) => void
+  onInquiryRead?: (payload: RealtimeInquiryReadPayload) => void
   onInquiryResolved?: (payload: RealtimeInquiryPayload) => void
 }
 
@@ -158,11 +184,35 @@ export function connectRealtimeEvents(apiBaseOverride?: string): void {
     }
   })
 
+  source.addEventListener('chat.typing', (event) => {
+    const payload = parseJsonSafe<RealtimeChatTypingPayload>((event as MessageEvent<string>).data)
+    if (!payload) return
+    for (const handler of listeners) {
+      handler.onChatTyping?.(payload)
+    }
+  })
+
   source.addEventListener('inquiry.created', (event) => {
     const payload = parseJsonSafe<RealtimeInquiryPayload>((event as MessageEvent<string>).data)
     if (!payload) return
     for (const handler of listeners) {
       handler.onInquiryCreated?.(payload)
+    }
+  })
+
+  source.addEventListener('inquiry.message', (event) => {
+    const payload = parseJsonSafe<RealtimeInquiryMessagePayload>((event as MessageEvent<string>).data)
+    if (!payload) return
+    for (const handler of listeners) {
+      handler.onInquiryMessage?.(payload)
+    }
+  })
+
+  source.addEventListener('inquiry.read', (event) => {
+    const payload = parseJsonSafe<RealtimeInquiryReadPayload>((event as MessageEvent<string>).data)
+    if (!payload) return
+    for (const handler of listeners) {
+      handler.onInquiryRead?.(payload)
     }
   })
 

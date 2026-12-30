@@ -1,4 +1,4 @@
-import { buildContentDispositionAttachment } from '../adapters/storage.adapter.js'
+import { buildContentDisposition } from '../adapters/storage.adapter.js'
 import { AppError, asyncHandler, sendSuccess } from '../domain/errors.js'
 import { extractUploadedFiles } from '../middlewares/upload.middleware.js'
 import type { AdminAnalyticsService } from '../services/admin-analytics.service.js'
@@ -83,10 +83,12 @@ export function createPostTransactionController(deps: {
       }
       const { id, materialId } = req.params as OrderMaterialParamInput
       const query = req.query as unknown as MaterialUrlQueryInput
+      const requestedDisposition = query.disposition ?? 'attachment'
       const result = await deps.postTransactionService.getMaterialAccess(
         { id: req.user.id, role: req.user.role },
         id,
         materialId,
+        requestedDisposition,
       )
 
       if (result.kind === 'GOOGLE_DRIVE') {
@@ -100,12 +102,13 @@ export function createPostTransactionController(deps: {
           res.redirect(302, result.access.url)
           return
         }
-        sendSuccess(res, 200, 'Tautan unduhan aman Backblaze B2 berhasil dibuat.', {
+        sendSuccess(res, 200, 'Tautan akses aman Backblaze B2 berhasil dibuat.', {
           kind: 'UPLOADED_FILE',
           url: result.access.url,
           expiresInSeconds: result.access.expiresInSeconds,
           filename: result.filename,
           mimeType: result.mimeType,
+          disposition: result.disposition,
           driver: result.driver,
         })
         return
@@ -115,7 +118,7 @@ export function createPostTransactionController(deps: {
         res.setHeader('Content-Type', result.access.contentType)
         res.setHeader(
           'Content-Disposition',
-          buildContentDispositionAttachment(result.access.filename),
+          buildContentDisposition(result.access.filename, result.disposition),
         )
         res.setHeader('X-Content-Type-Options', 'nosniff')
         res.setHeader('Cache-Control', 'private, no-store')
@@ -123,12 +126,13 @@ export function createPostTransactionController(deps: {
         return
       }
 
-      sendSuccess(res, 200, 'Tautan unduhan berkas materi berhasil disiapkan.', {
+      sendSuccess(res, 200, 'Tautan akses berkas materi berhasil disiapkan.', {
         kind: 'UPLOADED_FILE',
-        url: `/api/orders/${encodeURIComponent(id)}/materials/${encodeURIComponent(materialId)}/url?download=1`,
+        url: `/api/orders/${encodeURIComponent(id)}/materials/${encodeURIComponent(materialId)}/url?download=1&disposition=${result.disposition}`,
         expiresInSeconds: 300,
         filename: result.filename,
         mimeType: result.mimeType,
+        disposition: result.disposition,
         driver: result.driver,
       })
     }),

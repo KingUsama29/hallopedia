@@ -11,6 +11,7 @@ import {
   ReceiptText,
 } from '@lucide/vue'
 import { getWitaIsoDate } from '~/data/admin-timeseries'
+import { useAppToast } from '~/composables/useAppToast'
 import { formatIdr, PAYMENT_SCHEME_LABELS } from '~/data/catalog'
 import { buildOrderPaymentMilestones, canCancelOrder } from '~/data/order-dashboard'
 import {
@@ -24,6 +25,7 @@ const props = defineProps<{
 }>()
 
 const { approveOrderInvoice, settleOrderInvoice, rejectOrCancelOrder } = useAdminPortal()
+const { toastSuccess, toastError } = useAppToast()
 
 const todayIso = getWitaIsoDate(Date.now())
 const invoiceDueDate = ref('')
@@ -67,11 +69,13 @@ async function handleApproveInvoice() {
     const res = await approveOrderInvoice(props.order.id, invoiceDueDate.value || null)
     if (!res.ok) {
       feedbackError.value = res.error
+      toastError(res.error)
       return
     }
     feedbackStatus.value = invoiceDueDate.value
       ? `Invoice resmi disetujui dengan jatuh tempo ${formatIndonesianFullDateTime(invoiceDueDate.value)}.`
       : 'Invoice resmi disetujui. Pelanggan kini dapat melengkapi brief & penjadwalan.'
+    toastSuccess(feedbackStatus.value)
   } finally {
     isSubmitting.value = false
   }
@@ -86,9 +90,11 @@ async function handleSettleInvoice() {
     const res = await settleOrderInvoice(props.order.id)
     if (!res.ok) {
       feedbackError.value = res.error
+      toastError(res.error)
       return
     }
     feedbackStatus.value = 'Pelunasan Invoice dicatat resmi. Status pembayaran kini LUNAS.'
+    toastSuccess(feedbackStatus.value)
   } finally {
     isSubmitting.value = false
   }
@@ -103,6 +109,7 @@ async function handleRejectOrCancel() {
     const res = await rejectOrCancelOrder(props.order.id, cancelReason.value)
     if (!res.ok) {
       feedbackError.value = res.error
+      toastError(res.error)
       return
     }
     isCancelConfirmOpen.value = false
@@ -111,6 +118,7 @@ async function handleRejectOrCancel() {
       invoiceSummary.value
         ? 'Pengajuan Invoice ditolak/dibatalkan dan tercatat di jejak audit.'
         : 'Pesanan yang belum dibayar berhasil dibatalkan oleh Admin.'
+    toastSuccess(feedbackStatus.value)
   } finally {
     isSubmitting.value = false
   }
