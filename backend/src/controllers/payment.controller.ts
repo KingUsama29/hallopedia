@@ -3,6 +3,7 @@ import type { PaymentService } from '../services/payment.service.js'
 import type { UuidParamInput } from '../validators/catalog.validator.js'
 import type {
   AdminInvoiceActionInput,
+  AdminInvoiceReminderInput,
   CreateOrderPaymentInput,
   MidtransNotificationInput,
   OrderPaymentParamInput,
@@ -50,6 +51,21 @@ export function createPaymentController(paymentService: PaymentService) {
       const input = req.body as AdminInvoiceActionInput
       const updated = await paymentService.handleAdminInvoiceAction(req.user.id, id, input)
       sendSuccess(res, 200, 'Status verifikasi Invoice pesanan berhasil diperbarui.', updated)
+    }),
+
+    sendAdminInvoiceReminder: asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new AppError(401, 'UNAUTHORIZED', 'Autentikasi Admin diperlukan.')
+      }
+      const { id } = req.params as UuidParamInput
+      const input = req.body as AdminInvoiceReminderInput
+      const result = await paymentService.sendManualInvoiceReminder(req.user.id, id, input)
+      sendSuccess(
+        res,
+        200,
+        'Pengingat jatuh tempo Invoice berhasil dikirim ke Live Chat & notifikasi pelanggan.',
+        result.order,
+      )
     }),
   }
 }

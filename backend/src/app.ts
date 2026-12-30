@@ -72,8 +72,12 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   const orderPricingService = new OrderPricingService(prisma)
   const orderService = new OrderService(prisma, env, orderPricingService)
   const orderController = createOrderController(orderService)
+  const webPushAdapter = options?.webPushAdapter ?? createWebPushAdapter(env)
   const midtransAdapter = options?.midtransAdapter ?? new HttpMidtransAdapter(env)
-  const paymentService = new PaymentService(prisma, env, midtransAdapter)
+  const paymentService = new PaymentService(prisma, env, midtransAdapter, {
+    eventHub,
+    webPushAdapter,
+  })
   const paymentController = createPaymentController(paymentService)
   const storageAdapter = options?.storageAdapter ?? createStorageAdapter(env, logger)
   const postTransactionService = new PostTransactionService(prisma, storageAdapter)
@@ -84,7 +88,6 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
     scheduleService,
     adminAnalyticsService,
   })
-  const webPushAdapter = options?.webPushAdapter ?? createWebPushAdapter(env)
   const communicationService = new CommunicationService(prisma, eventHub, webPushAdapter)
   const communicationController = createCommunicationController({
     communicationService,

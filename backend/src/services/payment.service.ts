@@ -12,14 +12,24 @@ import {
   type MidtransAdapter,
   type MidtransTransactionStatus,
 } from '../adapters/midtrans.adapter.js'
+import type { MinimalPushPayload, WebPushAdapter } from '../adapters/web-push.adapter.js'
 import type { AppEnv } from '../config/env.js'
 import { AppError } from '../domain/errors.js'
+import {
+  buildInvoiceReminderCopy,
+  formatIndonesianDateOnly,
+  getWitaDateIso,
+  resolveDefaultInvoiceDueDate,
+  type InvoiceReminderStage,
+} from '../domain/invoice-reminder.js'
 import { transitionOrder } from '../domain/order-state-machine.js'
 import type {
   AdminInvoiceActionInput,
+  AdminInvoiceReminderInput,
   CreateOrderPaymentInput,
   MidtransNotificationInput,
 } from '../validators/payment.validator.js'
+import type { EventHub } from './event-hub.service.js'
 import { FULL_ORDER_INCLUDE, mapOrderRowToDto, type OrderRecordDto } from './order-mapper.js'
 import { calculatePayNowDecimal } from './order-pricing.service.js'
 
@@ -72,17 +82,6 @@ function toIdr(value: Prisma.Decimal): number {
   return Math.round(value.toNumber())
 }
 
-function formatIndonesianDateOnly(isoDate: string): string {
-  const [y, m, d] = isoDate.split('-').map(Number)
-  if (!y || !m || !d) return isoDate
-  return new Intl.DateTimeFormat('id-ID', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(Date.UTC(y, m - 1, d, 12, 0, 0)))
-}
-
 function toUtcDateOrNull(isoDate: string | null | undefined): Date | null {
   if (!isoDate) return null
   return new Date(`${isoDate}T00:00:00.000Z`)
@@ -117,11 +116,17 @@ export function verifyMidtransWebhookSignature(
   return timingSafeEqual(expectedBuf, providedBuf)
 }
 
+export interface PaymentRealtimeDeps {
+  eventHub?: EventHub
+  webPushAdapter?: WebPushAdapter
+}
+
 export class PaymentService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly env: Pick<AppEnv, 'MIDTRANS_SERVER_KEY' | 'ORDER_PAYMENT_EXPIRY_HOURS'>,
     private readonly midtrans: MidtransAdapter,
+    private readonly realtime?: PaymentRealtimeDeps,
   ) {}
 
   async createCustomerPayment(
@@ -139,16 +144,9 @@ export class PaymentService {
       throw new AppError(404, 'ORDER_NOT_FOUND', 'Pesanan tidak ditemukan.')
     }
 
-    if (order.paymentScheme === 'INVOICE') {
-      throw new AppError(
-        409,
-        'INVOICE_PAYMENT_NOT_SNAP',
-        'Pesanan dengan skema Invoice diverifikasi langsung oleh Admin dan tidak menggunakan Midtrans Snap.',
-      )
-    }
-
     const now = new Date()
     if (
+      order.paymentScheme !== 'INVOICE' &&
       order.status === 'PENDING_PAYMENT' &&
       order.paidAmount.equals(0) &&
       order.paymentExpiresAt !== null &&
@@ -177,21 +175,48 @@ export class PaymentService {
     let paymentPurpose: PaymentPurpose
     let amount: Prisma.Decimal
 
-    if (order.paymentScheme === 'FULL') {
-      if (!order.paidAmount.equals(0) || order.status !== 'PENDING_PAYMENT') {
-        throw new AppError(409, 'ORDER_NOT_PAYABLE', 'Pesanan penuh ini tidak dalam status menunggu pembayaran.')
+    if (order.paymentScheme === 'INVOICE') {
+      if (order.invoiceApprovalStatus === 'SETTLED') {
+        throw new AppError(409, 'ORDER_ALREADY_PAID', 'Tagihan Invoice ini sudah lunas 100%.')
+      }
+      if (order.invoiceApprovalStatus !== 'APPROVED') {
+        throw new AppError(
+          409,
+          'INVOICE_NOT_APPROVED',
+          'Pengajuan Invoice masih menunggu persetujuan Admin sebelum dapat dilunasi melalui Midtrans Snap.',
+        )
       }
       if (input.purpose === 'DP_SETTLEMENT') {
         throw new AppError(
           409,
           'INVALID_PAYMENT_PURPOSE',
-          'Pesanan skema Penuh tidak menggunakan tahap pelunasan DP.',
+          'Pesanan skema Invoice tidak menggunakan tahap pelunasan DP.',
+        )
+      }
+      paymentPurpose = 'INVOICE_SETTLEMENT'
+      amount = order.remainingAmount
+    } else if (order.paymentScheme === 'FULL') {
+      if (!order.paidAmount.equals(0) || order.status !== 'PENDING_PAYMENT') {
+        throw new AppError(409, 'ORDER_NOT_PAYABLE', 'Pesanan penuh ini tidak dalam status menunggu pembayaran.')
+      }
+      if (input.purpose === 'DP_SETTLEMENT' || input.purpose === 'INVOICE_SETTLEMENT') {
+        throw new AppError(
+          409,
+          'INVALID_PAYMENT_PURPOSE',
+          'Pesanan skema Penuh tidak menggunakan tahap pelunasan DP atau Invoice.',
         )
       }
       paymentPurpose = 'FULL'
       amount = order.totalAmount
     } else {
       // DP scheme
+      if (input.purpose === 'INVOICE_SETTLEMENT') {
+        throw new AppError(
+          409,
+          'INVALID_PAYMENT_PURPOSE',
+          'Pesanan skema DP tidak menggunakan tahap pelunasan Invoice.',
+        )
+      }
       if (order.paidAmount.equals(0)) {
         if (input.purpose === 'DP_SETTLEMENT') {
           throw new AppError(
@@ -253,11 +278,16 @@ export class PaymentService {
       _max: { attemptNumber: true },
     })
     const attemptNumber = (latestAttempt._max.attemptNumber ?? 0) + 1
-    const suffix = paymentPurpose === 'DP_SETTLEMENT' ? `S${attemptNumber}` : `P${attemptNumber}`
+    const suffix =
+      paymentPurpose === 'DP_SETTLEMENT'
+        ? `S${attemptNumber}`
+        : paymentPurpose === 'INVOICE_SETTLEMENT'
+          ? `I${attemptNumber}`
+          : `P${attemptNumber}`
     const midtransOrderId = `${order.orderCode}-${suffix}`
 
     const expiryDate =
-      paymentPurpose === 'DP_SETTLEMENT'
+      paymentPurpose === 'DP_SETTLEMENT' || paymentPurpose === 'INVOICE_SETTLEMENT'
         ? new Date(now.getTime() + this.env.ORDER_PAYMENT_EXPIRY_HOURS * 60 * 60 * 1000)
         : (order.paymentExpiresAt ??
           new Date(now.getTime() + this.env.ORDER_PAYMENT_EXPIRY_HOURS * 60 * 60 * 1000))
@@ -269,7 +299,9 @@ export class PaymentService {
         ? `DP 50% ${order.orderCode}`
         : paymentPurpose === 'DP_SETTLEMENT'
           ? `Pelunasan Sisa DP ${order.orderCode}`
-          : `Pembayaran Penuh ${order.orderCode}`
+          : paymentPurpose === 'INVOICE_SETTLEMENT'
+            ? `Pelunasan Invoice ${order.orderCode}`
+            : `Pembayaran Penuh ${order.orderCode}`
 
     const snap = await this.midtrans.createSnapTransaction({
       midtransOrderId,
@@ -433,10 +465,9 @@ export class PaymentService {
         )
       }
 
-      const dueDate = toUtcDateOrNull(input.dueAt)
-      const note = input.dueAt
-        ? `Invoice instansi disetujui Admin dengan jatuh tempo ${formatIndonesianDateOnly(input.dueAt)}. Formulir brief dan penjadwalan telah dibuka.`
-        : 'Invoice instansi disetujui Admin. Formulir brief dan penjadwalan telah dibuka.'
+      const resolvedDueIso = input.dueAt ?? resolveDefaultInvoiceDueDate(existing.createdAt)
+      const dueDate = toUtcDateOrNull(resolvedDueIso)
+      const note = `Invoice instansi disetujui Admin dengan jatuh tempo ${formatIndonesianDateOnly(resolvedDueIso)}. Formulir brief dan penjadwalan telah dibuka; pelunasan dapat dilakukan langsung via Midtrans Snap di halaman pesanan.`
 
       await this.prisma.$transaction(async (tx) => {
         await transitionOrder(tx, {
@@ -596,13 +627,197 @@ export class PaymentService {
     return mapOrderRowToDto(updatedOrder)
   }
 
+  async sendManualInvoiceReminder(
+    adminId: string,
+    orderId: string,
+    input: AdminInvoiceReminderInput,
+  ): Promise<{ order: OrderRecordDto; stage: InvoiceReminderStage }> {
+    const existing = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: {
+        id: true,
+        orderCode: true,
+        customerId: true,
+        paymentScheme: true,
+        status: true,
+        invoiceApprovalStatus: true,
+        invoiceDueAt: true,
+        remainingAmount: true,
+        conversation: { select: { id: true } },
+      },
+    })
+
+    if (!existing) {
+      throw new AppError(404, 'ORDER_NOT_FOUND', 'Pesanan tidak ditemukan.')
+    }
+    if (existing.paymentScheme !== 'INVOICE') {
+      throw new AppError(
+        422,
+        'NOT_AN_INVOICE_ORDER',
+        'Pengingat jatuh tempo hanya berlaku untuk pesanan dengan skema Invoice Resmi.',
+      )
+    }
+    if (existing.status === 'CANCELLED' || existing.status === 'EXPIRED') {
+      throw new AppError(
+        409,
+        'INVALID_STATE_TRANSITION',
+        'Pesanan yang sudah dibatalkan atau kedaluwarsa tidak dapat dikirimi pengingat.',
+      )
+    }
+    if (existing.invoiceApprovalStatus === 'SETTLED' || existing.remainingAmount.lte(0)) {
+      throw new AppError(409, 'INVOICE_ALREADY_SETTLED', 'Tagihan Invoice ini sudah tercatat lunas.')
+    }
+    if (existing.invoiceApprovalStatus !== 'APPROVED') {
+      throw new AppError(
+        409,
+        'INVOICE_NOT_APPROVED',
+        'Setujui pengajuan Invoice terlebih dahulu sebelum mengirim pengingat tagihan.',
+      )
+    }
+
+    const now = new Date()
+    const todayWita = getWitaDateIso(now)
+    const dueDateIso = existing.invoiceDueAt ? existing.invoiceDueAt.toISOString().slice(0, 10) : null
+    const copy = buildInvoiceReminderCopy({
+      orderCode: existing.orderCode,
+      amountIdr: toIdr(existing.remainingAmount),
+      dueDateIso,
+      todayWitaIso: todayWita,
+      customNote: input.note,
+    })
+
+    const txOut = await this.prisma.$transaction(async (tx) => {
+      await tx.order.update({
+        where: { id: existing.id },
+        data: {
+          invoiceLastReminderDate: toUtcDateOrNull(todayWita),
+          invoiceReminderCount: { increment: 1 },
+        },
+      })
+
+      let messageDto: {
+        id: string
+        senderRole: 'ADMIN'
+        senderName: string
+        text: string
+        sentAt: string
+        readByCustomer: boolean
+        readByAdmin: boolean
+      } | null = null
+
+      if (existing.conversation) {
+        const msg = await tx.message.create({
+          data: {
+            conversationId: existing.conversation.id,
+            senderId: adminId,
+            senderRole: 'ADMIN',
+            content: copy.chatText,
+            readByCustomer: false,
+            readByAdmin: true,
+            createdAt: now,
+          },
+          include: { sender: { select: { fullName: true } } },
+        })
+        await tx.conversation.update({
+          where: { id: existing.conversation.id },
+          data: { lastMessageAt: now },
+        })
+        messageDto = {
+          id: msg.id,
+          senderRole: 'ADMIN',
+          senderName: msg.sender?.fullName || 'Admin Hallopedia',
+          text: msg.content,
+          sentAt: msg.createdAt.toISOString(),
+          readByCustomer: false,
+          readByAdmin: true,
+        }
+      }
+
+      return { messageDto }
+    })
+
+    if (this.realtime?.eventHub && existing.conversation && txOut.messageDto) {
+      const eventPayload = {
+        conversationId: existing.conversation.id,
+        orderId: existing.id,
+        orderCode: existing.orderCode,
+        message: txOut.messageDto,
+      }
+      this.realtime.eventHub.publishToUser(existing.customerId, 'chat.message', eventPayload)
+      this.realtime.eventHub.publishToAdmins('chat.message', eventPayload)
+    }
+
+    await this.dispatchPushSafe([existing.customerId], {
+      title: copy.customerPushTitle,
+      body: copy.customerPushBody,
+      orderId: existing.id,
+      targetPath: `/dashboard/orders/${encodeURIComponent(existing.id)}`,
+      tag: `hallopedia-invoice-due-${existing.id}-${todayWita}`,
+    })
+
+    const updatedOrder = await this.prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+      include: FULL_ORDER_INCLUDE,
+    })
+    return { order: mapOrderRowToDto(updatedOrder), stage: copy.stage }
+  }
+
+  private async dispatchPushSafe(userIds: string[], payload: MinimalPushPayload): Promise<void> {
+    const adapter = this.realtime?.webPushAdapter
+    if (!adapter || !adapter.enabled || userIds.length === 0) return
+
+    const subscriptions = await this.prisma.pushSubscription.findMany({
+      where: { userId: { in: userIds } },
+      select: { id: true, endpoint: true, p256dhKey: true, authKey: true },
+    })
+    if (subscriptions.length === 0) return
+
+    const goneIds: string[] = []
+    await Promise.all(
+      subscriptions.map(async (sub) => {
+        try {
+          const res = await adapter.send(sub, payload)
+          if (!res.ok && res.gone) goneIds.push(sub.id)
+        } catch {
+          // Best-effort push delivery
+        }
+      }),
+    )
+
+    if (goneIds.length > 0) {
+      await this.prisma.pushSubscription
+        .deleteMany({ where: { id: { in: goneIds } } })
+        .catch(() => {})
+    }
+  }
+
   private async applyVerifiedMidtransStatus(
     verified: MidtransTransactionStatus,
     rawNotification?: Record<string, unknown>,
   ): Promise<WebhookProcessResult> {
     const rawPayload = (rawNotification ?? verified.rawPayload) as Prisma.InputJsonValue
 
-    return this.prisma.$transaction(async (tx) => {
+    interface PostCommitBroadcast {
+      conversationId: string
+      orderId: string
+      orderCode: string
+      customerId: string
+      isInvoiceSettlement: boolean
+      messageDto: {
+        id: string
+        senderRole: 'SYSTEM'
+        senderName: string
+        text: string
+        sentAt: string
+        readByCustomer: boolean
+        readByAdmin: boolean
+      }
+    }
+
+    const txOutcome = await this.prisma.$transaction<{
+      result: WebhookProcessResult
+      broadcast: PostCommitBroadcast | null
+    }>(async (tx) => {
       const payment = await tx.payment.findUnique({
         where: { midtransOrderId: verified.orderId },
         include: { order: true },
@@ -649,11 +864,14 @@ export class PaymentService {
         (TERMINAL_PAYMENT_STATUSES.has(payment.status) && !isSettled)
       ) {
         return {
-          midtransOrderId: payment.midtransOrderId,
-          paymentStatus: payment.status,
-          orderStatus: payment.order.status,
-          idempotent: true,
-          reconciliationFlag: payment.reconciliationFlag,
+          result: {
+            midtransOrderId: payment.midtransOrderId,
+            paymentStatus: payment.status,
+            orderStatus: payment.order.status,
+            idempotent: true,
+            reconciliationFlag: payment.reconciliationFlag,
+          },
+          broadcast: null,
         }
       }
 
@@ -674,11 +892,14 @@ export class PaymentService {
             },
           })
           return {
-            midtransOrderId: payment.midtransOrderId,
-            paymentStatus: 'PENDING',
-            orderStatus: payment.order.status,
-            idempotent: false,
-            reconciliationFlag: false,
+            result: {
+              midtransOrderId: payment.midtransOrderId,
+              paymentStatus: 'PENDING',
+              orderStatus: payment.order.status,
+              idempotent: false,
+              reconciliationFlag: false,
+            },
+            broadcast: null,
           }
         }
 
@@ -693,11 +914,14 @@ export class PaymentService {
         })
 
         return {
-          midtransOrderId: payment.midtransOrderId,
-          paymentStatus: updatedFail.count === 1 ? nextPayStatus : payment.status,
-          orderStatus: payment.order.status,
-          idempotent: updatedFail.count !== 1,
-          reconciliationFlag: false,
+          result: {
+            midtransOrderId: payment.midtransOrderId,
+            paymentStatus: updatedFail.count === 1 ? nextPayStatus : payment.status,
+            orderStatus: payment.order.status,
+            idempotent: updatedFail.count !== 1,
+            reconciliationFlag: false,
+          },
+          broadcast: null,
         }
       }
 
@@ -705,7 +929,11 @@ export class PaymentService {
       const now = new Date()
       const order = payment.order
       const isLateOrClosedAttempt =
-        payment.status !== 'PENDING' || order.status === 'EXPIRED' || order.status === 'CANCELLED'
+        payment.status !== 'PENDING' ||
+        order.status === 'EXPIRED' ||
+        order.status === 'CANCELLED' ||
+        order.remainingAmount.lte(0) ||
+        (order.paymentScheme === 'INVOICE' && order.invoiceApprovalStatus === 'SETTLED')
 
       const updatedPay = await tx.payment.updateMany({
         where: { id: payment.id, status: payment.status },
@@ -721,11 +949,14 @@ export class PaymentService {
 
       if (updatedPay.count !== 1) {
         return {
-          midtransOrderId: payment.midtransOrderId,
-          paymentStatus: 'SETTLED',
-          orderStatus: order.status,
-          idempotent: true,
-          reconciliationFlag: payment.reconciliationFlag || isLateOrClosedAttempt,
+          result: {
+            midtransOrderId: payment.midtransOrderId,
+            paymentStatus: 'SETTLED',
+            orderStatus: order.status,
+            idempotent: true,
+            reconciliationFlag: payment.reconciliationFlag || isLateOrClosedAttempt,
+          },
+          broadcast: null,
         }
       }
 
@@ -761,11 +992,14 @@ export class PaymentService {
           await tx.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: now } })
         }
         return {
-          midtransOrderId: payment.midtransOrderId,
-          paymentStatus: 'SETTLED',
-          orderStatus: order.status,
-          idempotent: false,
-          reconciliationFlag: true,
+          result: {
+            midtransOrderId: payment.midtransOrderId,
+            paymentStatus: 'SETTLED',
+            orderStatus: order.status,
+            idempotent: false,
+            reconciliationFlag: true,
+          },
+          broadcast: null,
         }
       }
 
@@ -801,6 +1035,9 @@ export class PaymentService {
           paidAmount: nextPaid,
           remainingAmount: nextRemaining,
           paymentExpiresAt: null,
+          ...(order.paymentScheme === 'INVOICE' && nextRemaining.equals(0)
+            ? { invoiceApprovalStatus: 'SETTLED' }
+            : {}),
         },
       })
 
@@ -817,7 +1054,9 @@ export class PaymentService {
           ? `Pembayaran DP 50% (${formatIdrText(toIdr(payment.amount))}) terkonfirmasi melalui Midtrans. Sisa pelunasan ${formatIdrText(toIdr(nextRemaining))}.`
           : payment.paymentPurpose === 'DP_SETTLEMENT'
             ? `Pelunasan sisa pembayaran DP (${formatIdrText(toIdr(payment.amount))}) terkonfirmasi melalui Midtrans. Pesanan kini lunas 100%.`
-            : `Pembayaran penuh (${formatIdrText(toIdr(payment.amount))}) terkonfirmasi melalui Midtrans. Anda siap mengirim brief & materi kampanye.`
+            : payment.paymentPurpose === 'INVOICE_SETTLEMENT'
+              ? `Pelunasan tagihan Invoice (${formatIdrText(toIdr(payment.amount))}) terkonfirmasi otomatis melalui Midtrans. Pesanan kini lunas 100%.`
+              : `Pembayaran penuh (${formatIdrText(toIdr(payment.amount))}) terkonfirmasi melalui Midtrans. Anda siap mengirim brief & materi kampanye.`
 
       await tx.orderStatusLog.create({
         data: {
@@ -834,8 +1073,9 @@ export class PaymentService {
         where: { orderId: order.id },
         select: { id: true },
       })
+      let broadcast: PostCommitBroadcast | null = null
       if (conv) {
-        await tx.message.create({
+        const createdMsg = await tx.message.create({
           data: {
             conversationId: conv.id,
             senderId: null,
@@ -847,16 +1087,67 @@ export class PaymentService {
           },
         })
         await tx.conversation.update({ where: { id: conv.id }, data: { lastMessageAt: now } })
+        broadcast = {
+          conversationId: conv.id,
+          orderId: order.id,
+          orderCode: order.orderCode,
+          customerId: order.customerId,
+          isInvoiceSettlement: payment.paymentPurpose === 'INVOICE_SETTLEMENT',
+          messageDto: {
+            id: createdMsg.id,
+            senderRole: 'SYSTEM',
+            senderName: 'Sistem Pesanan Hallopedia',
+            text: createdMsg.content,
+            sentAt: createdMsg.createdAt.toISOString(),
+            readByCustomer: true,
+            readByAdmin: false,
+          },
+        }
       }
 
       return {
-        midtransOrderId: payment.midtransOrderId,
-        paymentStatus: 'SETTLED',
-        orderStatus: nextOrderStatus,
-        idempotent: false,
-        reconciliationFlag: false,
+        result: {
+          midtransOrderId: payment.midtransOrderId,
+          paymentStatus: 'SETTLED',
+          orderStatus: nextOrderStatus,
+          idempotent: false,
+          reconciliationFlag: false,
+        },
+        broadcast,
       }
     })
+
+    if (txOutcome.broadcast) {
+      const broadcast = txOutcome.broadcast
+      if (this.realtime?.eventHub) {
+        const eventPayload = {
+          conversationId: broadcast.conversationId,
+          orderId: broadcast.orderId,
+          orderCode: broadcast.orderCode,
+          message: broadcast.messageDto,
+        }
+        this.realtime.eventHub.publishToUser(broadcast.customerId, 'chat.message', eventPayload)
+        this.realtime.eventHub.publishToAdmins('chat.message', eventPayload)
+      }
+      if (broadcast.isInvoiceSettlement && this.realtime?.webPushAdapter?.enabled) {
+        const admins = await this.prisma.profile.findMany({
+          where: { role: 'ADMIN' },
+          select: { id: true },
+        })
+        await this.dispatchPushSafe(
+          admins.map((a) => a.id),
+          {
+            title: 'Pelunasan Invoice Otomatis · Hallopedia',
+            body: `Tagihan Invoice pesanan ${broadcast.orderCode} baru saja dilunasi pelanggan melalui Midtrans.`,
+            orderId: broadcast.orderId,
+            targetPath: `/admin/orders/${encodeURIComponent(broadcast.orderId)}`,
+            tag: `hallopedia-invoice-settled-${broadcast.orderId}`,
+          },
+        )
+      }
+    }
+
+    return txOutcome.result
   }
 
   private async expireSingleOrderSafely(orderId: string): Promise<void> {

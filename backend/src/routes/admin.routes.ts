@@ -25,7 +25,7 @@ import {
   TypingIndicatorSchema,
 } from '../validators/communication.validator.js'
 import { AdminListOrdersQuerySchema, EmptyBodySchema } from '../validators/order.validator.js'
-import { AdminInvoiceActionSchema } from '../validators/payment.validator.js'
+import { AdminInvoiceActionSchema, AdminInvoiceReminderSchema } from '../validators/payment.validator.js'
 import {
   AdminAnalyticsQuerySchema,
   AdminCancelOrderSchema,
@@ -132,6 +132,12 @@ export function createAdminRouter({
     '/orders/:id/invoice',
     validate({ params: UuidParamSchema, body: AdminInvoiceActionSchema }),
     paymentController.handleAdminInvoiceAction,
+  )
+  protectedAdminRouter.post(
+    '/orders/:id/invoice/reminder',
+    rateLimiters.invoiceReminder,
+    validate({ params: UuidParamSchema, body: AdminInvoiceReminderSchema }),
+    paymentController.sendAdminInvoiceReminder,
   )
   protectedAdminRouter.patch(
     '/orders/:id/schedules',

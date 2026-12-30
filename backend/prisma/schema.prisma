@@ -80,6 +80,7 @@ enum PaymentPurpose {
   FULL
   DP_INITIAL
   DP_SETTLEMENT
+  INVOICE_SETTLEMENT
 }
 
 enum PaymentChannel {
@@ -260,9 +261,11 @@ model Order {
   remainingAmount       Decimal                @map("remaining_amount") @db.Decimal(12, 2)
   invoiceCompanyName    String?                @map("invoice_company_name") @db.VarChar(160)
   invoicePoNumber       String?                @map("invoice_po_number") @db.VarChar(80)
-  invoiceApprovalStatus InvoiceApprovalStatus? @map("invoice_approval_status")
-  invoiceDueAt          DateTime?              @map("invoice_due_at") @db.Date
-  paymentExpiresAt      DateTime?              @map("payment_expires_at") @db.Timestamptz(6)
+  invoiceApprovalStatus   InvoiceApprovalStatus? @map("invoice_approval_status")
+  invoiceDueAt            DateTime?              @map("invoice_due_at") @db.Date
+  invoiceLastReminderDate DateTime?              @map("invoice_last_reminder_date") @db.Date
+  invoiceReminderCount    Int                    @default(0) @map("invoice_reminder_count") @db.SmallInt
+  paymentExpiresAt        DateTime?              @map("payment_expires_at") @db.Timestamptz(6)
   targetPublishDate     DateTime?              @map("target_publish_date") @db.Date
   targetPublishTimeWita String?                @map("target_publish_time_wita") @db.VarChar(5)
   visitMeetingLocation  String?                @map("visit_meeting_location") @db.Text
