@@ -25,6 +25,7 @@ export interface RateLimitOverrides {
   chatMessageLimit?: number
   pushSubscriptionLimit?: number
   chatbotReadLimit?: number
+  chatbotAskLimit?: number
 }
 
 export function createRateLimiter(profile: RateLimitProfile): RateLimitRequestHandler {
@@ -132,6 +133,12 @@ export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
       windowMs: 60_000,
       limit: overrides?.chatbotReadLimit ?? 60,
       message: 'Terlalu banyak permintaan daftar FAQ. Coba lagi dalam 1 menit.',
+    }),
+    chatbotAsk: createRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: overrides?.chatbotAskLimit ?? 20,
+      message:
+        'Batas pertanyaan Asisten AI (20 pesan per 15 menit) terlampaui. Silakan tunggu sebentar atau gunakan tab Chat Admin.',
     }),
   }
 }

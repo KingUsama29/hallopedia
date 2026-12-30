@@ -4,6 +4,7 @@ import { noStoreResponse } from '../middlewares/auth.middleware.js'
 import type { AppRateLimiters } from '../middlewares/rateLimit.middleware.js'
 import { validate } from '../middlewares/validate.middleware.js'
 import {
+  AskChatbotSchema,
   CreateInquirySchema,
   DeletePushSubscriptionSchema,
   PushSubscriptionSchema,
@@ -62,11 +63,18 @@ export function createCommunicationRouter({
   )
   router.use('/push', pushRouter)
 
-  // Public database-backed FAQ & starter prompts (Stage 7A; Stage 7B OpenAI deferred)
+  // Public database-backed FAQ & starter prompts + Stage 7B grounded AI Chatbot (Gemini + 4-layer guard)
   router.get(
     '/chatbot/starter-prompts',
     rateLimiters.chatbotRead,
     controller.getPublicStarterPrompts,
+  )
+  router.post(
+    '/chatbot/messages',
+    noStoreResponse,
+    rateLimiters.chatbotAsk,
+    validate({ body: AskChatbotSchema }),
+    controller.askChatbot,
   )
 
   return router

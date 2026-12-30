@@ -4,6 +4,7 @@ import cors from 'cors'
 import express, { type Express, type Request, type Router } from 'express'
 import helmet from 'helmet'
 import type { Logger } from 'pino'
+import { createChatbotAdapter, type ChatbotProviderAdapter } from './adapters/chatbot.adapter.js'
 import { HttpMidtransAdapter, type MidtransAdapter } from './adapters/midtrans.adapter.js'
 import { createStorageAdapter, type StorageAdapter } from './adapters/storage.adapter.js'
 import { createWebPushAdapter, type WebPushAdapter } from './adapters/web-push.adapter.js'
@@ -28,6 +29,7 @@ import { createApiRouter } from './routes/index.js'
 import { AdminAnalyticsService } from './services/admin-analytics.service.js'
 import { AuthService } from './services/auth.service.js'
 import { CatalogService } from './services/catalog.service.js'
+import { ChatbotService } from './services/chatbot.service.js'
 import { CommunicationService } from './services/communication.service.js'
 import { EventHub } from './services/event-hub.service.js'
 import { OrderPricingService } from './services/order-pricing.service.js'
@@ -42,6 +44,7 @@ export interface CreateAppOptions {
   midtransAdapter?: MidtransAdapter
   storageAdapter?: StorageAdapter
   webPushAdapter?: WebPushAdapter
+  chatbotAdapter?: ChatbotProviderAdapter
   eventHub?: EventHub
   rateLimitOverrides?: RateLimitOverrides
   mountExtraApiRoutes?: (router: Router) => void
@@ -60,7 +63,11 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
     eventHub.disconnectUser(userId)
   })
   const authController = createAuthController(authService, env)
-  const catalogService = new CatalogService(prisma)
+  const chatbotAdapter = options?.chatbotAdapter ?? createChatbotAdapter(env)
+  const chatbotService = new ChatbotService(prisma, chatbotAdapter, logger)
+  const catalogService = new CatalogService(prisma, () => {
+    chatbotService.invalidateSnapshotCache()
+  })
   const catalogController = createCatalogController(catalogService)
   const orderPricingService = new OrderPricingService(prisma)
   const orderService = new OrderService(prisma, env, orderPricingService)
@@ -81,6 +88,7 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   const communicationService = new CommunicationService(prisma, eventHub, webPushAdapter)
   const communicationController = createCommunicationController({
     communicationService,
+    chatbotService,
     eventHub,
     env,
   })

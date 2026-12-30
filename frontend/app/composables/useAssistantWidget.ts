@@ -3,34 +3,30 @@ import { ApiClientError, useApiClient } from '~/composables/useApiClient'
 import { useAppToast } from '~/composables/useAppToast'
 import {
   ASSISTANT_TEMPLATE_CHIPS,
+  formatCurrentClock,
+  resolveLocalAiReply,
   type AdminInquiryItem,
   type AiChatMessage,
   type AssistantTab,
   type AssistantTemplateChip,
 } from '~/data/assistant-widget'
+import type { CatalogPackage, MediaAccount } from '~/data/catalog'
 import { TRANSACTION_FAQ_ITEMS, type TransactionFaqItem } from '~/data/homepage-faq'
 
 export type AssistantFocusTarget = 'AI_INPUT' | 'ADMIN_TEXTAREA' | 'TRIGGER' | null
-
-export interface OpenAssistantOptions {
-  tab?: AssistantTab
-  prefillAi?: string
-  prefillAdmin?: string
-}
+export interface OpenAssistantOptions { tab?: AssistantTab; prefillAi?: string; prefillAdmin?: string }
 
 interface StarterPromptsApiPayload {
-  starterPrompts: Array<{
-    id: string
-    label: string
-    promptText: string
-    category: string
-  }>
-  faqs: Array<{
-    id: string
-    category: string
-    question: string
-    answer: string
-  }>
+  starterPrompts: Array<{ id: string; label: string; promptText: string; category: string }>
+  faqs: Array<{ id: string; category: string; question: string; answer: string }>
+}
+
+interface ChatbotReplyApiPayload {
+  reply: string
+  source: 'GEMINI' | 'FAQ_FALLBACK'
+  suggestAdminHandoff: boolean
+  model: string | null
+  generatedAt: string
 }
 
 const LEGACY_INQUIRY_STORAGE_KEY = 'hallopedia:admin-inquiries:v1'
@@ -55,81 +51,55 @@ function clearLegacyInquiryStorage() {
   try {
     window.localStorage.removeItem(LEGACY_INQUIRY_STORAGE_KEY)
     window.sessionStorage.removeItem(LEGACY_INQUIRY_STORAGE_KEY)
-  } catch {
-    // Abaikan jika browser membatasi akses storage
-  }
+  } catch { /* ignore */ }
 }
 
 function readSeenResolvedIds(): string[] {
   if (!import.meta.client) return []
   try {
     const raw = window.localStorage.getItem(SEEN_RESOLVED_STORAGE_KEY)
-    if (!raw) return []
-    const parsed: unknown = JSON.parse(raw)
+    const parsed: unknown = raw ? JSON.parse(raw) : null
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string').slice(0, 50) : []
-  } catch {
-    return []
-  }
+  } catch { return [] }
 }
 
 function writeSeenResolvedIds(ids: readonly string[]) {
   if (!import.meta.client) return
-  try {
-    window.localStorage.setItem(SEEN_RESOLVED_STORAGE_KEY, JSON.stringify(ids.slice(0, 50)))
-  } catch {
-    // Abaikan jika storage penuh/diblokir
-  }
+  try { window.localStorage.setItem(SEEN_RESOLVED_STORAGE_KEY, JSON.stringify(ids.slice(0, 50))) } catch { /* ignore */ }
 }
 
 export function useAssistantWidget() {
   const { apiFetch } = useApiClient()
-  const { toastInfo } = useAppToast()
+  const { toastInfo, toastError } = useAppToast()
   const isOpen = useState<boolean>('hallopedia:assistant:open', () => false)
   const activeTab = useState<AssistantTab>('hallopedia:assistant:tab', () => 'AI_CHAT')
   const aiInput = useState<string>('hallopedia:assistant:ai-input', () => '')
+  const isAiReplying = useState<boolean>('hallopedia:assistant:ai-replying', () => false)
   const adminContact = useState<string>('hallopedia:assistant:admin-contact', () => '')
   const adminMessageInput = useState<string>('hallopedia:assistant:admin-msg', () => '')
   const aiMessages = useState<AiChatMessage[]>('hallopedia:assistant:ai-messages', () => [...INITIAL_AI_MESSAGES])
   const adminInquiries = useState<AdminInquiryItem[]>('hallopedia:assistant:session-inquiries', () => [])
   const isInquiriesHydrated = useState<boolean>('hallopedia:assistant:inquiries-hydrated', () => false)
   const seenResolvedIds = useState<string[]>('hallopedia:assistant:seen-resolved', () => [])
-  const starterPrompts = useState<AssistantTemplateChip[]>(
-    'hallopedia:assistant:starter-prompts',
-    () => [...ASSISTANT_TEMPLATE_CHIPS],
-  )
-  const faqItems = useState<TransactionFaqItem[]>(
-    'hallopedia:assistant:faqs',
-    () => [...TRANSACTION_FAQ_ITEMS],
-  )
+  const starterPrompts = useState<AssistantTemplateChip[]>('hallopedia:assistant:starter-prompts', () => [...ASSISTANT_TEMPLATE_CHIPS])
+  const faqItems = useState<TransactionFaqItem[]>('hallopedia:assistant:faqs', () => [...TRANSACTION_FAQ_ITEMS])
   const isStarterPromptsHydrated = useState<boolean>('hallopedia:assistant:prompts-hydrated', () => false)
   const focusRequestCounter = useState<number>('hallopedia:assistant:focus-seq', () => 0)
   const focusRequestTarget = useState<AssistantFocusTarget>('hallopedia:assistant:focus-target', () => null)
 
-  const unreadReplyCount = computed(() => {
+  const unreadBadgeCount = computed(() => {
     const seen = new Set(seenResolvedIds.value)
-    return adminInquiries.value.filter(
-      (item) => item.status === 'RESOLVED' && !seen.has(item.id),
-    ).length
+    return adminInquiries.value.filter((item) => item.status === 'RESOLVED' && !seen.has(item.id)).length
   })
-
-  const hasWaitingInquiries = computed(() =>
-    adminInquiries.value.some((item) => item.status === 'WAITING_ADMIN'),
-  )
-
-  const unreadBadgeCount = computed(() => unreadReplyCount.value)
+  const hasWaitingInquiries = computed(() => adminInquiries.value.some((item) => item.status === 'WAITING_ADMIN'))
 
   function syncSeenFromStorage() {
-    if (!import.meta.client) return
-    if (seenResolvedIds.value.length === 0) {
-      seenResolvedIds.value = readSeenResolvedIds()
-    }
+    if (import.meta.client && seenResolvedIds.value.length === 0) seenResolvedIds.value = readSeenResolvedIds()
   }
 
   function markResolvedInquiriesSeen() {
     syncSeenFromStorage()
-    const resolvedIds = adminInquiries.value
-      .filter((item) => item.status === 'RESOLVED')
-      .map((item) => item.id)
+    const resolvedIds = adminInquiries.value.filter((item) => item.status === 'RESOLVED').map((item) => item.id)
     if (resolvedIds.length === 0) return
     const merged = Array.from(new Set([...resolvedIds, ...seenResolvedIds.value])).slice(0, 50)
     seenResolvedIds.value = merged
@@ -341,29 +311,74 @@ export function useAssistantWidget() {
     }
   }
 
+  async function askAiAssistant(
+    rawQuestion: string,
+    accounts: readonly MediaAccount[],
+    packages: readonly CatalogPackage[],
+  ): Promise<void> {
+    const question = rawQuestion.trim()
+    if (!question || isAiReplying.value) return
+    const history = aiMessages.value
+      .filter((m) => m.id !== 'ai-welcome' && (m.sender === 'USER' || m.sender === 'AI'))
+      .slice(-6)
+      .map((m) => ({
+        role: m.sender === 'USER' ? ('user' as const) : ('model' as const),
+        text: m.text.slice(0, 600),
+      }))
+    aiMessages.value.push({
+      id: `user-${Date.now()}`,
+      sender: 'USER',
+      text: question,
+      timeLabel: formatCurrentClock(),
+    })
+    isAiReplying.value = true
+    try {
+      const res = await apiFetch<ChatbotReplyApiPayload>('/chatbot/messages', {
+        method: 'POST',
+        body: { message: question.slice(0, 500), history },
+        retryOn401: false,
+      })
+      aiMessages.value.push({
+        id: `ai-${Date.now()}`,
+        sender: 'AI',
+        text: res.data.reply,
+        timeLabel: formatCurrentClock(),
+        suggestAdminHandoff: res.data.suggestAdminHandoff,
+        source: res.data.source,
+      })
+    } catch (error) {
+      if (error instanceof ApiClientError && (error.statusCode === 429 || error.statusCode === 400)) {
+        toastError(error.message, error.statusCode === 429 ? 'Batas Tanya AI' : 'Validasi Pertanyaan')
+        aiMessages.value.push({
+          id: `ai-${Date.now()}`,
+          sender: 'AI',
+          text: error.message,
+          timeLabel: formatCurrentClock(),
+          suggestAdminHandoff: error.statusCode === 429,
+          source: 'FAQ_FALLBACK',
+        })
+        return
+      }
+      const local = resolveLocalAiReply(question, accounts, packages, faqItems.value)
+      aiMessages.value.push({
+        id: `ai-${Date.now()}`,
+        sender: 'AI',
+        text: local.text,
+        timeLabel: formatCurrentClock(),
+        suggestAdminHandoff: local.suggestAdminHandoff,
+        source: 'FAQ_FALLBACK',
+      })
+    } finally {
+      isAiReplying.value = false
+    }
+  }
+
   return {
-    isOpen,
-    activeTab,
-    aiInput,
-    adminContact,
-    adminMessageInput,
-    aiMessages,
-    adminInquiries,
-    hasWaitingInquiries,
-    starterPrompts,
-    faqItems,
-    unreadBadgeCount,
-    focusRequestCounter,
-    focusRequestTarget,
-    requestFocus,
-    hydrateStarterPrompts,
-    hydrateAdminInquiries,
-    fetchMyInquiries,
-    markResolvedInquiriesSeen,
-    applyRealtimeInquiryResolved,
-    openWidget,
-    closeWidget,
-    toggleWidget,
-    submitAdminInquiry,
+    isOpen, activeTab, aiInput, isAiReplying, adminContact, adminMessageInput,
+    aiMessages, adminInquiries, hasWaitingInquiries, starterPrompts, faqItems,
+    unreadBadgeCount, focusRequestCounter, focusRequestTarget, requestFocus,
+    hydrateStarterPrompts, hydrateAdminInquiries, fetchMyInquiries,
+    markResolvedInquiriesSeen, applyRealtimeInquiryResolved,
+    openWidget, closeWidget, toggleWidget, askAiAssistant, submitAdminInquiry,
   }
 }

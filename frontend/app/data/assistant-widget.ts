@@ -30,6 +30,7 @@ export interface AiChatMessage {
   text: string
   timeLabel: string
   suggestAdminHandoff?: boolean
+  source?: 'GEMINI' | 'FAQ_FALLBACK'
 }
 
 export interface AdminInquiryItem {

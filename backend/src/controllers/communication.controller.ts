@@ -6,12 +6,14 @@ import {
   signInquiryIdsCookie,
   verifyInquiryIdsCookie,
 } from '../middlewares/auth.middleware.js'
+import type { ChatbotService } from '../services/chatbot.service.js'
 import type { CommunicationService } from '../services/communication.service.js'
 import type { EventHub, RealtimeEventName } from '../services/event-hub.service.js'
 import type { UuidParamInput } from '../validators/catalog.validator.js'
 import type {
   AdminConversationsQueryInput,
   AdminInquiriesQueryInput,
+  AskChatbotInput,
   CreateInquiryInput,
   DeletePushSubscriptionInput,
   PushSubscriptionInput,
@@ -24,6 +26,7 @@ const INQUIRY_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
 
 export function createCommunicationController(deps: {
   communicationService: CommunicationService
+  chatbotService: ChatbotService
   eventHub: EventHub
   env: Pick<AppEnv, 'JWT_ACCESS_SECRET' | 'NODE_ENV'>
 }) {
@@ -232,6 +235,12 @@ export function createCommunicationController(deps: {
       const data = await deps.communicationService.getPublicStarterPromptsAndFaqs()
       res.setHeader('Cache-Control', 'public, max-age=300')
       sendSuccess(res, 200, 'Daftar pertanyaan cepat & FAQ resmi Hallopedia berhasil dimuat.', data)
+    }),
+
+    askChatbot: asyncHandler(async (req, res) => {
+      const input = req.body as AskChatbotInput
+      const result = await deps.chatbotService.askAssistant(input)
+      sendSuccess(res, 200, 'Jawaban Asisten AI Hallopedia berhasil dimuat.', result)
     }),
   }
 }

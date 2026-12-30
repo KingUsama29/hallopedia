@@ -135,6 +135,32 @@ export const AdminInquiriesQuerySchema = z
   })
   .strict()
 
+const ChatbotHistoryTurnSchema = z
+  .object({
+    role: z.enum(['user', 'model']),
+    text: z
+      .string()
+      .trim()
+      .min(1, 'Isi riwayat percakapan tidak boleh kosong.')
+      .max(600, 'Tiap pesan riwayat maksimal 600 karakter.'),
+  })
+  .strict()
+
+export const AskChatbotSchema = z
+  .object({
+    message: z
+      .string()
+      .trim()
+      .min(2, 'Pertanyaan minimal 2 karakter.')
+      .max(500, 'Pertanyaan maksimal 500 karakter.'),
+    history: z
+      .array(ChatbotHistoryTurnSchema)
+      .max(6, 'Riwayat percakapan maksimal 6 pesan terakhir.')
+      .optional()
+      .default([]),
+  })
+  .strict()
+
 export type SendChatMessageInput = z.infer<typeof SendChatMessageSchema>
 export type CreateInquiryInput = z.infer<typeof CreateInquirySchema>
 export type ResolveInquiryInput = z.infer<typeof ResolveInquirySchema>
@@ -142,3 +168,4 @@ export type PushSubscriptionInput = z.infer<typeof PushSubscriptionSchema>
 export type DeletePushSubscriptionInput = z.infer<typeof DeletePushSubscriptionSchema>
 export type AdminConversationsQueryInput = z.infer<typeof AdminConversationsQuerySchema>
 export type AdminInquiriesQueryInput = z.infer<typeof AdminInquiriesQuerySchema>
+export type AskChatbotInput = z.infer<typeof AskChatbotSchema>

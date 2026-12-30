@@ -7,22 +7,17 @@ import { useCatalogData } from '~/composables/useCatalogData'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderDraft } from '~/composables/useOrderDraft'
 import { useRealtimeEvents } from '~/composables/useRealtimeEvents'
-import {
-  formatCurrentClock,
-  resolveLocalAiReply,
-  type AssistantTab,
-  type AssistantTemplateChip,
-} from '~/data/assistant-widget'
+import type { AssistantTab, AssistantTemplateChip } from '~/data/assistant-widget'
 
 const {
   isOpen,
   activeTab,
   aiInput,
+  isAiReplying,
   adminMessageInput,
   aiMessages,
   hasWaitingInquiries,
   starterPrompts,
-  faqItems,
   unreadBadgeCount,
   focusRequestCounter,
   focusRequestTarget,
@@ -34,6 +29,7 @@ const {
   openWidget,
   closeWidget,
   toggleWidget,
+  askAiAssistant,
 } = useAssistantWidget()
 
 const route = useRoute()
@@ -104,17 +100,12 @@ function applyTemplateToInput(chip: AssistantTemplateChip) {
   requestFocus('AI_INPUT')
 }
 
-function submitAiMessage() {
+async function submitAiMessage() {
   const question = aiInput.value.trim()
-  if (!question) return
-
-  const now = formatCurrentClock()
-  const reply = resolveLocalAiReply(question, accounts.value, packages.value, faqItems.value)
-  aiMessages.value.push(
-    { id: `user-${Date.now()}`, sender: 'USER', text: question, timeLabel: now },
-    { id: `ai-${Date.now() + 1}`, sender: 'AI', text: reply.text, timeLabel: now, suggestAdminHandoff: reply.suggestAdminHandoff },
-  )
+  if (!question || isAiReplying.value) return
   aiInput.value = ''
+  scrollMessagesToBottom()
+  await askAiAssistant(question, accounts.value, packages.value)
   scrollMessagesToBottom()
 }
 
@@ -302,6 +293,13 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </div>
+
+            <div v-if="isAiReplying" class="flex items-start" aria-live="polite">
+              <div class="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm border border-white/10 bg-[#171717] px-3.5 py-2.5 text-[12px] text-[#cccccc]">
+                <span class="h-2 w-2 rounded-full bg-[#ed3541] animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+                <span>Asisten AI sedang menyiapkan jawaban...</span>
+              </div>
+            </div>
           </div>
 
           <!-- Template Mengambang: klik langsung isi kotak input -->
@@ -333,17 +331,19 @@ onBeforeUnmount(() => {
               ref="aiInputRef"
               v-model="aiInput"
               type="text"
+              maxlength="500"
+              :disabled="isAiReplying"
               placeholder="Ketik pertanyaan Anda..."
-              class="min-h-[44px] min-w-0 flex-1 rounded-xl border border-white/15 bg-[#161616] px-3.5 text-[13px] text-white placeholder-[#888888] focus:border-[#ed3541] focus:outline-none max-[700px]:text-[16px]"
+              class="min-h-[44px] min-w-0 flex-1 rounded-xl border border-white/15 bg-[#161616] px-3.5 text-[13px] text-white placeholder-[#888888] focus:border-[#ed3541] focus:outline-none disabled:opacity-60 max-[700px]:text-[16px]"
             />
             <button
               type="submit"
-              :disabled="!aiInput.trim()"
+              :disabled="!aiInput.trim() || isAiReplying"
               aria-label="Kirim pertanyaan ke Asisten AI"
               class="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[#c81e2b] px-4 text-[12px] font-bold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
               <Send class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Kirim</span>
+              <span>{{ isAiReplying ? '...' : 'Kirim' }}</span>
             </button>
           </form>
         </div>
