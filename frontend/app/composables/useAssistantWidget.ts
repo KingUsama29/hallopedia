@@ -139,25 +139,31 @@ export function useAssistantWidget() {
 
   async function markActiveInquiryRead(inquiryIdOverride?: string): Promise<void> {
     if (!import.meta.client) return
-    const target = inquiryIdOverride
-      ? adminInquiries.value.find((i) => i.id === inquiryIdOverride) ?? null
-      : activeInquiryThread.value
-    if (!target || (target.unreadByCustomerCount ?? 0) === 0) return
+    const targets = inquiryIdOverride
+      ? adminInquiries.value.filter(
+          (i) => i.id === inquiryIdOverride && (i.unreadByCustomerCount ?? 0) > 0,
+        )
+      : adminInquiries.value.filter((i) => (i.unreadByCustomerCount ?? 0) > 0)
+    if (targets.length === 0) return
 
-    try {
-      await apiFetch(`/inquiries/${encodeURIComponent(target.id)}/read`, {
-        method: 'PATCH',
-        body: {},
-        retryOn401: false,
-      })
-      upsertInquiryThread({
-        ...target,
-        unreadByCustomerCount: 0,
-        messages: (target.messages ?? []).map((m) =>
-          m.senderRole === 'ADMIN' ? { ...m, readByCustomer: true } : m,
-        ),
-      })
-    } catch { /* ignore transient network error */ }
+    await Promise.all(
+      targets.map(async (target) => {
+        try {
+          await apiFetch(`/inquiries/${encodeURIComponent(target.id)}/read`, {
+            method: 'PATCH',
+            body: {},
+            retryOn401: false,
+          })
+          upsertInquiryThread({
+            ...target,
+            unreadByCustomerCount: 0,
+            messages: (target.messages ?? []).map((m) =>
+              m.senderRole === 'ADMIN' ? { ...m, readByCustomer: true } : m,
+            ),
+          })
+        } catch { /* ignore transient network error */ }
+      }),
+    )
   }
 
   async function fetchMyInquiries(options?: {
