@@ -13,6 +13,7 @@ import {
   type AuthTokenPair,
 } from '../services/auth.service.js'
 import type {
+  ChangePasswordInput,
   LoginInput,
   LogoutInput,
   RegisterCustomerInput,
@@ -144,6 +145,21 @@ export function createAuthController(authService: AuthService, env: Pick<AppEnv,
       const input = req.body as UpdateMeInput
       const profile = await authService.updateMe(req.user.id, input)
       sendSuccess(res, 200, 'Profil pengguna berhasil diperbarui.', profile)
+    }),
+
+    changePassword: asyncHandler(async (req, res) => {
+      if (!req.user) {
+        throw new AppError(401, 'UNAUTHORIZED', 'Autentikasi diperlukan.')
+      }
+      const input = req.body as ChangePasswordInput
+      const result = await authService.changePassword(req.user.id, input)
+      setAuthCookies(res, env, result.tokens)
+      sendSuccess(
+        res,
+        200,
+        'Kata sandi berhasil diperbarui. Sesi pada perangkat lain telah dicabut.',
+        result.profile,
+      )
     }),
 
     getAdminSession: asyncHandler(async (req, res) => {

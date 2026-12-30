@@ -91,8 +91,32 @@ export const UpdateMeSchema = z
     },
   )
 
+export const ChangePasswordSchema = z
+  .object({
+    currentPassword: z
+      .string()
+      .min(1, 'Kata sandi saat ini wajib diisi.')
+      .refine(
+        (value) => Buffer.byteLength(value, 'utf8') <= BCRYPT_MAX_BYTES,
+        'Kata sandi maksimal 72 byte UTF-8.',
+      ),
+    newPassword: z
+      .string()
+      .min(8, 'Kata sandi baru minimal 8 karakter.')
+      .refine(
+        (value) => Buffer.byteLength(value, 'utf8') <= BCRYPT_MAX_BYTES,
+        'Kata sandi baru maksimal 72 byte UTF-8.',
+      ),
+  })
+  .strict()
+  .refine((data) => data.currentPassword !== data.newPassword, {
+    message: 'Kata sandi baru tidak boleh sama dengan kata sandi saat ini.',
+    path: ['newPassword'],
+  })
+
 export type RegisterCustomerInput = z.infer<typeof RegisterCustomerSchema>
 export type LoginInput = z.infer<typeof LoginSchema>
 export type LogoutInput = z.infer<typeof LogoutSchema>
 export type UpdateMeInput = z.infer<typeof UpdateMeSchema>
+export type ChangePasswordInput = z.infer<typeof ChangePasswordSchema>
 
