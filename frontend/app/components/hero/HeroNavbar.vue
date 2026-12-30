@@ -222,9 +222,9 @@ async function navigateToPortal(path: string) {
                 <button
                   type="button"
                   class="flex min-h-[44px] min-w-0 cursor-pointer items-center justify-between border border-[#292929] bg-[#141414] px-3 py-2 text-[10px] font-bold tracking-[1.2px] text-[#ccc] uppercase transition-colors hover:border-white hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-                  @click="navigateToPortal(isAuthHydrated && currentCustomer ? '/dashboard/orders' : '/login')"
+                  @click="navigateToPortal(isAuthHydrated && currentCustomer ? '/dashboard/profile' : '/login')"
                 >
-                  <span class="truncate">{{ isAuthHydrated && currentCustomer ? currentCustomer.brandName : 'MASUK / DAFTAR' }}</span>
+                  <span class="truncate">{{ isAuthHydrated && currentCustomer ? `PROFIL · ${currentCustomer.brandName}` : 'MASUK / DAFTAR' }}</span>
                 </button>
               </div>
               <div class="text-[10px] tracking-[1.8px] text-[#a3a3a3] uppercase">

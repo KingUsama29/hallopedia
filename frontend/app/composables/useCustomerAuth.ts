@@ -164,6 +164,85 @@ export function useCustomerAuth() {
     }
   }
 
+  async function updateCustomerProfile(payload: {
+    fullName: string
+    whatsappNumber: string
+    brandName: string
+  }): Promise<AuthActionResult> {
+    const fullName = payload.fullName.trim()
+    const brandName = payload.brandName.trim()
+
+    if (fullName.length < 2 || fullName.length > 120) {
+      return { ok: false, error: 'Nama lengkap harus antara 2 hingga 120 karakter.' }
+    }
+    if (brandName.length < 2 || brandName.length > 120) {
+      return { ok: false, error: 'Nama brand / usaha harus antara 2 hingga 120 karakter.' }
+    }
+    if (!isValidIndonesianWhatsapp(payload.whatsappNumber)) {
+      return { ok: false, error: 'Nomor WhatsApp harus aktif di Indonesia (misal: 081234567890).' }
+    }
+
+    try {
+      const res = await apiFetch<ServerAuthProfile>('/auth/me', {
+        method: 'PATCH',
+        body: {
+          fullName,
+          whatsappNumber: normalizeWhatsappNumber(payload.whatsappNumber),
+          brandName,
+        },
+      })
+
+      const customer = toCustomerProfile(res.data)
+      currentCustomer.value = customer
+      return { ok: true, customer }
+    } catch (error) {
+      const message =
+        error instanceof ApiClientError
+          ? error.message
+          : 'Gagal memperbarui profil akun. Silakan coba kembali.'
+      return { ok: false, error: message }
+    }
+  }
+
+  async function changeCustomerPassword(payload: {
+    currentPassword: string
+    newPassword: string
+  }): Promise<{ ok: true } | { ok: false; error: string }> {
+    const encoder = new TextEncoder()
+    if (!payload.currentPassword) {
+      return { ok: false, error: 'Masukkan kata sandi saat ini terlebih dahulu.' }
+    }
+    if (payload.newPassword.length < 8) {
+      return { ok: false, error: 'Kata sandi baru minimal 8 karakter.' }
+    }
+    if (encoder.encode(payload.newPassword).length > 72) {
+      return { ok: false, error: 'Kata sandi baru maksimal 72 byte UTF-8.' }
+    }
+    if (payload.currentPassword === payload.newPassword) {
+      return { ok: false, error: 'Kata sandi baru tidak boleh sama dengan kata sandi saat ini.' }
+    }
+
+    try {
+      const res = await apiFetch<ServerAuthProfile>('/auth/me/password', {
+        method: 'PATCH',
+        body: {
+          currentPassword: payload.currentPassword,
+          newPassword: payload.newPassword,
+        },
+      })
+      if (res.data.role === 'CUSTOMER') {
+        currentCustomer.value = toCustomerProfile(res.data)
+      }
+      return { ok: true }
+    } catch (error) {
+      const message =
+        error instanceof ApiClientError
+          ? error.message
+          : 'Gagal mengganti kata sandi saat ini. Silakan coba kembali.'
+      return { ok: false, error: message }
+    }
+  }
+
   async function logoutCustomer(options?: { allDevices?: boolean }): Promise<void> {
     disconnectRealtimeEvents()
     await unsubscribeWebPush()
@@ -187,6 +266,8 @@ export function useCustomerAuth() {
     hydrateAuth,
     registerCustomer,
     loginCustomer,
+    updateCustomerProfile,
+    changeCustomerPassword,
     logoutCustomer,
   }
 }

@@ -61,51 +61,11 @@ const ordersQueueAttentionCount = computed(
 )
 
 const adminNavItems = computed(() => [
-  {
-    number: '01',
-    label: 'Ringkasan',
-    fullLabel: 'Ringkasan & Analitik',
-    to: '/admin',
-    icon: LayoutDashboard,
-    badge: 0,
-    isActive: route.path === '/admin',
-  },
-  {
-    number: '02',
-    label: 'Pesanan',
-    fullLabel: 'Manajemen Pesanan',
-    to: '/admin/orders',
-    icon: ClipboardList,
-    badge: ordersQueueAttentionCount.value,
-    isActive: route.path.startsWith('/admin/orders'),
-  },
-  {
-    number: '03',
-    label: 'Inbox Chat',
-    fullLabel: 'Inbox Live Chat',
-    to: '/admin/conversations',
-    icon: MessageSquareMore,
-    badge: totalInboxAttentionCount.value,
-    isActive: route.path.startsWith('/admin/conversations'),
-  },
-  {
-    number: '04',
-    label: 'Jadwal',
-    fullLabel: 'Agenda Jadwal WITA',
-    to: '/admin/schedules',
-    icon: CalendarDays,
-    badge: globalAnalytics.value.needsScheduleCount,
-    isActive: route.path.startsWith('/admin/schedules'),
-  },
-  {
-    number: '05',
-    label: 'Katalog',
-    fullLabel: 'Kelola Katalog',
-    to: '/admin/catalog',
-    icon: Layers,
-    badge: 0,
-    isActive: route.path.startsWith('/admin/catalog'),
-  },
+  { number: '01', label: 'Ringkasan', fullLabel: 'Ringkasan & Analitik', to: '/admin', icon: LayoutDashboard, badge: 0, isActive: route.path === '/admin' },
+  { number: '02', label: 'Pesanan', fullLabel: 'Manajemen Pesanan', to: '/admin/orders', icon: ClipboardList, badge: ordersQueueAttentionCount.value, isActive: route.path.startsWith('/admin/orders') },
+  { number: '03', label: 'Inbox Chat', fullLabel: 'Inbox Live Chat', to: '/admin/conversations', icon: MessageSquareMore, badge: totalInboxAttentionCount.value, isActive: route.path.startsWith('/admin/conversations') },
+  { number: '04', label: 'Jadwal', fullLabel: 'Agenda Jadwal WITA', to: '/admin/schedules', icon: CalendarDays, badge: globalAnalytics.value.needsScheduleCount, isActive: route.path.startsWith('/admin/schedules') },
+  { number: '05', label: 'Katalog', fullLabel: 'Kelola Katalog', to: '/admin/catalog', icon: Layers, badge: 0, isActive: route.path.startsWith('/admin/catalog') },
 ])
 
 const activeSectionTitle = computed(() => {
@@ -114,6 +74,7 @@ const activeSectionTitle = computed(() => {
   if (route.path.startsWith('/admin/conversations')) return 'Inbox Live Chat & Katalog'
   if (route.path.startsWith('/admin/schedules')) return 'Agenda Jadwal WITA'
   if (route.path.startsWith('/admin/catalog')) return 'Kelola Katalog & Tarif'
+  if (route.path.startsWith('/admin/profile')) return 'Profil & Keamanan Admin'
   return 'Ringkasan Operasional'
 })
 
@@ -275,10 +236,15 @@ async function handleLogout() {
       </div>
 
       <div class="border-t border-[var(--adm-rail-border)] p-4">
-        <div v-if="currentAdmin && !isSidebarCollapsed" class="mb-3.5 rounded-xl bg-white/[0.04] px-3 py-2.5">
+        <NuxtLink
+          v-if="currentAdmin && !isSidebarCollapsed"
+          to="/admin/profile"
+          class="mb-3.5 block rounded-xl border border-transparent bg-white/[0.04] px-3 py-2.5 no-underline transition-colors hover:border-[#ed3541]/60 hover:bg-white/[0.08]"
+          :class="route.path.startsWith('/admin/profile') ? 'border-[#ed3541]/60 bg-white/[0.08]' : ''"
+        >
           <div class="truncate text-[12px] font-bold text-white">{{ currentAdmin.fullName }}</div>
           <div class="truncate text-[11px] text-[#a6a6b0]">{{ currentAdmin.email }}</div>
-        </div>
+        </NuxtLink>
 
         <div class="flex flex-col gap-1.5">
           <NuxtLink
@@ -366,17 +332,16 @@ async function handleLogout() {
             <Moon v-else class="h-[18px] w-[18px]" :stroke-width="1.9" aria-hidden="true" />
           </button>
 
-          <div
+          <NuxtLink
             v-if="currentAdmin"
-            class="hidden items-center gap-2.5 rounded-full border border-[var(--adm-border)] bg-[var(--adm-surface)] py-1 pr-3.5 pl-1.5 sm:inline-flex"
+            to="/admin/profile"
+            aria-label="Buka profil dan keamanan Admin"
+            class="inline-flex items-center gap-2 rounded-full border py-1 pr-1.5 pl-1.5 no-underline transition-colors sm:pr-3.5"
+            :class="route.path.startsWith('/admin/profile') ? 'border-[#ed3541] bg-[var(--adm-accent-soft)]' : 'border-[var(--adm-border)] bg-[var(--adm-surface)] hover:border-[var(--adm-border-strong)] hover:bg-[var(--adm-surface-muted)]'"
           >
-            <span class="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--adm-code-border)] bg-[var(--adm-code-bg)] text-[10px] font-black text-[var(--adm-code-text)]">
-              {{ adminInitials }}
-            </span>
-            <span class="text-[11px] font-bold text-[var(--adm-text)]">
-              {{ currentAdmin.fullName }}
-            </span>
-          </div>
+            <span class="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--adm-code-border)] bg-[var(--adm-code-bg)] text-[10px] font-black text-[var(--adm-code-text)]">{{ adminInitials }}</span>
+            <span class="hidden text-[11px] font-bold text-[var(--adm-text)] sm:inline">{{ currentAdmin.fullName }}</span>
+          </NuxtLink>
         </div>
       </header>
 

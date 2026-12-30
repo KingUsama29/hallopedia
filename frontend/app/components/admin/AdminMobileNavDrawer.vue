@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, toRef } from 'vue'
-import { ExternalLink, LogOut, X } from '@lucide/vue'
+import { ExternalLink, LogOut, UserCog, X } from '@lucide/vue'
 import { useModalAccessibility } from '~/composables/useModalAccessibility'
 
 interface AdminNavItem {
@@ -90,6 +90,14 @@ useModalAccessibility({
         </div>
 
         <div class="space-y-2 border-t border-white/10 pt-4">
+          <NuxtLink
+            to="/admin/profile"
+            class="flex min-h-[44px] items-center justify-between rounded-xl border border-white/15 px-3.5 text-[11px] font-semibold text-white no-underline hover:border-[#ed3541]"
+            @click="emit('close')"
+          >
+            <span>Profil &amp; Keamanan Admin</span>
+            <UserCog class="h-4 w-4 text-[#ff6b74]" :stroke-width="1.9" aria-hidden="true" />
+          </NuxtLink>
           <NuxtLink
             to="/"
             class="flex min-h-[44px] items-center justify-between rounded-xl border border-white/15 px-3.5 text-[11px] font-semibold text-[#ccc] no-underline"
