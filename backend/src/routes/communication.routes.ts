@@ -12,12 +12,14 @@ import {
 export interface CommunicationRouterDeps {
   controller: ReturnType<typeof createCommunicationController>
   requireAuth: RequestHandler
+  optionalAuth: RequestHandler
   rateLimiters: AppRateLimiters
 }
 
 export function createCommunicationRouter({
   controller,
   requireAuth,
+  optionalAuth,
   rateLimiters,
 }: CommunicationRouterDeps): Router {
   const router = Router()
@@ -25,13 +27,21 @@ export function createCommunicationRouter({
   // Authenticated real-time Server-Sent Events stream (per user/role channel isolation)
   router.get('/events', requireAuth, controller.streamEvents)
 
-  // Public pre-transaction inquiry submission ("Tanya Admin" from storefront widget)
+  // Public pre-transaction inquiry submission & anti-IDOR self-history ("Tanya Admin" widget)
   router.post(
     '/inquiries',
     noStoreResponse,
     rateLimiters.inquirySubmit,
+    optionalAuth,
     validate({ body: CreateInquirySchema }),
     controller.createPublicInquiry,
+  )
+  router.get(
+    '/inquiries/mine',
+    noStoreResponse,
+    rateLimiters.inquiryRead,
+    optionalAuth,
+    controller.listMyInquiries,
   )
 
   // Authenticated Web Push VAPID subscription endpoints (CUSTOMER or ADMIN)

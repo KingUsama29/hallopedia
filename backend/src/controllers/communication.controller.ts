@@ -1,5 +1,11 @@
 import type { Request, Response } from 'express'
+import type { AppEnv } from '../config/env.js'
 import { AppError, asyncHandler, sendSuccess } from '../domain/errors.js'
+import {
+  INQUIRY_COOKIE_NAME,
+  signInquiryIdsCookie,
+  verifyInquiryIdsCookie,
+} from '../middlewares/auth.middleware.js'
 import type { CommunicationService } from '../services/communication.service.js'
 import type { EventHub, RealtimeEventName } from '../services/event-hub.service.js'
 import type { UuidParamInput } from '../validators/catalog.validator.js'
@@ -14,10 +20,12 @@ import type {
 } from '../validators/communication.validator.js'
 
 const SSE_HEARTBEAT_INTERVAL_MS = 25_000
+const INQUIRY_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
 
 export function createCommunicationController(deps: {
   communicationService: CommunicationService
   eventHub: EventHub
+  env: Pick<AppEnv, 'JWT_ACCESS_SECRET' | 'NODE_ENV'>
 }) {
   return {
     streamEvents: (req: Request, res: Response): void => {
@@ -132,13 +140,47 @@ export function createCommunicationController(deps: {
 
     createPublicInquiry: asyncHandler(async (req, res) => {
       const input = req.body as CreateInquiryInput
-      const inquiry = await deps.communicationService.createPublicInquiry(input)
+      const customerId = req.user?.role === 'CUSTOMER' ? req.user.id : null
+      const inquiry = await deps.communicationService.createPublicInquiry(input, customerId)
+
+      // Issue HMAC-signed HttpOnly cookie for anonymous guest persistence only
+      // (Authenticated customers already persist via customerId FK — avoids shared-device leakage)
+      if (!customerId && (!input.website || input.website.trim().length === 0)) {
+        const cookies = req.cookies as Record<string, unknown> | undefined
+        const prevIds = verifyInquiryIdsCookie(
+          cookies?.[INQUIRY_COOKIE_NAME],
+          deps.env.JWT_ACCESS_SECRET,
+        )
+        const signed = signInquiryIdsCookie([inquiry.id, ...prevIds], deps.env.JWT_ACCESS_SECRET)
+        res.cookie(INQUIRY_COOKIE_NAME, signed, {
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: deps.env.NODE_ENV === 'production',
+          path: '/api',
+          maxAge: INQUIRY_COOKIE_MAX_AGE_MS,
+        })
+      }
+
       sendSuccess(
         res,
         201,
         'Pertanyaan Anda berhasil dikirim dan menunggu tanggapan Admin Hallopedia.',
         inquiry,
       )
+    }),
+
+    listMyInquiries: asyncHandler(async (req, res) => {
+      const customerId = req.user?.role === 'CUSTOMER' ? req.user.id : null
+      const cookies = req.cookies as Record<string, unknown> | undefined
+      const signedInquiryIds = verifyInquiryIdsCookie(
+        cookies?.[INQUIRY_COOKIE_NAME],
+        deps.env.JWT_ACCESS_SECRET,
+      )
+      const inquiries = await deps.communicationService.listMyInquiries({
+        customerId,
+        signedInquiryIds,
+      })
+      sendSuccess(res, 200, 'Riwayat pertanyaan Anda berhasil dimuat.', inquiries)
     }),
 
     listAdminInquiries: asyncHandler(async (req, res) => {

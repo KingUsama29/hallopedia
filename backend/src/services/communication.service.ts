@@ -18,6 +18,7 @@ import type {
   SendChatMessageInput,
 } from '../validators/communication.validator.js'
 import type { EventHub } from './event-hub.service.js'
+import { PUBLISHED_CHAT_GRACE_HOURS, resolveOrderChatWindow } from './order-mapper.js'
 
 const LOCKED_CHAT_ORDER_STATUSES = new Set<OrderStatus>(['CANCELLED', 'EXPIRED'])
 const DEFAULT_INQUIRY_REPLY = 'Sudah ditindaklanjuti oleh Admin Hallopedia.'
@@ -39,6 +40,9 @@ export interface CustomerConversationDto {
   orderCode: string
   orderStatus: OrderStatus
   status: ConversationStatus
+  publishedAt: string | null
+  chatClosesAt: string | null
+  chatLocked: boolean
   unreadByCustomerCount: number
   messages: ChatMessageDto[]
 }
@@ -184,7 +188,14 @@ export class CommunicationService {
         id: true,
         orderCode: true,
         status: true,
+        updatedAt: true,
         customer: { select: { fullName: true } },
+        statusLogs: {
+          where: { newStatus: 'PUBLISHED' },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { createdAt: true },
+        },
         conversation: {
           include: {
             messages: {
@@ -206,13 +217,22 @@ export class CommunicationService {
     const unreadByCustomerCount = messages.filter(
       (m) => m.senderRole === 'ADMIN' && !m.readByCustomer,
     ).length
+    const chatWindow = resolveOrderChatWindow({
+      status: order.status,
+      conversationStatus: order.conversation.status,
+      publishedAt: order.statusLogs[0]?.createdAt ?? null,
+      updatedAt: order.updatedAt,
+    })
 
     return {
       conversationId: order.conversation.id,
       orderId: order.id,
       orderCode: order.orderCode,
       orderStatus: order.status,
-      status: order.conversation.status,
+      status: chatWindow.chatLocked && order.status === 'PUBLISHED' ? 'CLOSED' : order.conversation.status,
+      publishedAt: chatWindow.publishedAt,
+      chatClosesAt: chatWindow.chatClosesAt,
+      chatLocked: chatWindow.chatLocked,
       unreadByCustomerCount,
       messages,
     }
@@ -229,8 +249,15 @@ export class CommunicationService {
         id: true,
         orderCode: true,
         status: true,
+        updatedAt: true,
         customerId: true,
         customer: { select: { fullName: true } },
+        statusLogs: {
+          where: { newStatus: 'PUBLISHED' },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { createdAt: true },
+        },
         conversation: { select: { id: true, status: true } },
       },
     })
@@ -243,11 +270,30 @@ export class CommunicationService {
       throw new AppError(
         409,
         'CHAT_LOCKED',
-        'Percakapan dikunci karena pesanan sudah dibatalkan atau kedaluwarsa.',
+        'Percakapan dikunci karena pesanan sudah dibatalkan, kedaluwarsa, atau ditutup.',
       )
     }
 
     const sentAt = new Date()
+    const chatWindow = resolveOrderChatWindow({
+      status: order.status,
+      conversationStatus: order.conversation.status,
+      publishedAt: order.statusLogs[0]?.createdAt ?? null,
+      updatedAt: order.updatedAt,
+      nowMs: sentAt.getTime(),
+    })
+    if (chatWindow.chatLocked) {
+      await this.prisma.conversation.updateMany({
+        where: { id: order.conversation.id, status: 'OPEN' },
+        data: { status: 'CLOSED' },
+      })
+      throw new AppError(
+        409,
+        'CHAT_LOCKED',
+        `Percakapan dikunci otomatis karena telah melewati masa tenggang ${PUBLISHED_CHAT_GRACE_HOURS} jam setelah pesanan ditandai Sudah Tayang.`,
+      )
+    }
+
     const conversationId = order.conversation.id
 
     const createdMessage = await this.prisma.$transaction(async (tx) => {
@@ -490,8 +536,15 @@ export class CommunicationService {
             id: true,
             orderCode: true,
             status: true,
+            updatedAt: true,
             customerId: true,
             customer: { select: { fullName: true } },
+            statusLogs: {
+              where: { newStatus: 'PUBLISHED' },
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+              select: { createdAt: true },
+            },
           },
         },
       },
@@ -508,11 +561,29 @@ export class CommunicationService {
       throw new AppError(
         409,
         'CHAT_LOCKED',
-        'Percakapan dikunci karena pesanan sudah dibatalkan atau kedaluwarsa.',
+        'Percakapan dikunci karena pesanan sudah dibatalkan, kedaluwarsa, atau ditutup.',
       )
     }
 
     const sentAt = new Date()
+    const chatWindow = resolveOrderChatWindow({
+      status: conversation.order.status,
+      conversationStatus: conversation.status,
+      publishedAt: conversation.order.statusLogs[0]?.createdAt ?? null,
+      updatedAt: conversation.order.updatedAt,
+      nowMs: sentAt.getTime(),
+    })
+    if (chatWindow.chatLocked) {
+      await this.prisma.conversation.updateMany({
+        where: { id: conversationId, status: 'OPEN' },
+        data: { status: 'CLOSED' },
+      })
+      throw new AppError(
+        409,
+        'CHAT_LOCKED',
+        `Percakapan dikunci otomatis karena telah melewati masa tenggang ${PUBLISHED_CHAT_GRACE_HOURS} jam setelah pesanan ditandai Sudah Tayang.`,
+      )
+    }
     const createdMessage = await this.prisma.$transaction(async (tx) => {
       // Atomic optimistic lock prevents TOCTOU race with concurrent order cancellation/expiry or thread closure
       const unlocked = await tx.order.updateMany({
@@ -653,7 +724,10 @@ export class CommunicationService {
     }
   }
 
-  async createPublicInquiry(input: CreateInquiryInput): Promise<PreTransactionInquiryDto> {
+  async createPublicInquiry(
+    input: CreateInquiryInput,
+    customerId?: string | null,
+  ): Promise<PreTransactionInquiryDto> {
     // Anti-bot honeypot: silently accept without writing to DB or notifying Admin
     if (input.website && input.website.trim().length > 0) {
       const now = new Date()
@@ -673,6 +747,7 @@ export class CommunicationService {
 
     const created = await this.prisma.preTransactionInquiry.create({
       data: {
+        customerId: customerId ?? null,
         contact: input.contact,
         packageContext: input.packageContext?.trim() || null,
         message: input.message,
@@ -691,6 +766,34 @@ export class CommunicationService {
     })
 
     return dto
+  }
+
+  async listMyInquiries(params: {
+    customerId: string | null
+    signedInquiryIds: readonly string[]
+  }): Promise<PreTransactionInquiryDto[]> {
+    const orClauses: Prisma.PreTransactionInquiryWhereInput[] = []
+    if (params.customerId) {
+      orClauses.push({ customerId: params.customerId })
+    }
+    if (params.signedInquiryIds.length > 0) {
+      // Only expose anonymous (customerId: null) inquiries via signed cookie to prevent shared-device cross-user leakage
+      orClauses.push({
+        id: { in: [...params.signedInquiryIds] },
+        customerId: null,
+      })
+    }
+    if (orClauses.length === 0) {
+      return []
+    }
+
+    const rows = await this.prisma.preTransactionInquiry.findMany({
+      where: { OR: orClauses },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+    })
+
+    return rows.map(mapInquiryRow)
   }
 
   async listAdminInquiries(query: AdminInquiriesQueryInput): Promise<{
@@ -749,6 +852,15 @@ export class CommunicationService {
 
     const dto = mapInquiryRow(updated)
     this.eventHub.publishToAdmins('inquiry.resolved', { inquiry: dto })
+    if (updated.customerId) {
+      this.eventHub.publishToUser(updated.customerId, 'inquiry.resolved', { inquiry: dto })
+      await this.dispatchPushToUserIds([updated.customerId], {
+        title: 'Balasan Admin · Hallopedia',
+        body: 'Pertanyaan Anda pada widget Tanya Admin telah ditanggapi.',
+        targetPath: '/?openAssistant=admin',
+        tag: `hallopedia-inquiry-${updated.id}`,
+      })
+    }
     return dto
   }
 

@@ -21,6 +21,7 @@ export interface RateLimitOverrides {
   materialUploadLimit?: number
   webhookLimit?: number
   inquirySubmitLimit?: number
+  inquiryReadLimit?: number
   chatMessageLimit?: number
   pushSubscriptionLimit?: number
   chatbotReadLimit?: number
@@ -109,6 +110,11 @@ export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
       windowMs: 60 * 60_000,
       limit: overrides?.inquirySubmitLimit ?? 5,
       message: 'Batas pengiriman pertanyaan pra-transaksi (5 pesan/jam) terlampaui. Coba lagi nanti.',
+    }),
+    inquiryRead: createRateLimiter({
+      windowMs: 60_000,
+      limit: overrides?.inquiryReadLimit ?? 60,
+      message: 'Terlalu banyak permintaan riwayat pertanyaan. Coba lagi dalam 1 menit.',
     }),
     chatMessage: createRateLimiter({
       windowMs: 60_000,

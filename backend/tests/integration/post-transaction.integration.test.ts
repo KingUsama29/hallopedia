@@ -761,4 +761,103 @@ describe('Stage 6 — Post-Transaction Brief, Materials Storage, WITA Schedules,
     expect(badRange.status).toBe(400)
     expect(badRange.body.code).toBe('VALIDATION_ERROR')
   })
+
+  it('supports per-account Instagram permalinks (slotPermalinks) for multi-account SEPARATE orders and blocks cross-order scheduleId IDOR', async () => {
+    const accounts = await prisma.mediaAccount.findMany({
+      where: { slug: { in: ['hallosamarinda', 'busamsamarinda'] } },
+      select: { id: true, slug: true, handle: true },
+    })
+    const smd = accounts.find((a) => a.slug === 'hallosamarinda')!
+    const busam = accounts.find((a) => a.slug === 'busamsamarinda')!
+
+    const createRes = await request(app)
+      .post('/api/orders')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({
+        brandName: 'Multi Slot Brand',
+        contactWhatsapp: '081234567890',
+        paymentScheme: { scheme: 'FULL' },
+        schedulePreference: {
+          serviceType: 'DIRECT_POST',
+          preferredDate: getFutureDateIso(18),
+          preferredTimeWita: '16:00',
+        },
+        items: [
+          {
+            itemKind: 'A_LA_CARTE',
+            contentFormat: 'FEED_REELS',
+            publicationStyle: 'SEPARATE',
+            accountIds: [smd.id, busam.id],
+          },
+        ],
+      })
+    expect(createRes.status).toBe(201)
+    const multiOrderId = createRes.body.data.id as string
+
+    await prisma.order.update({
+      where: { id: multiOrderId },
+      data: { status: 'PAID', paidAmount: 1_000_000, remainingAmount: 0 },
+    })
+
+    const schRes = await request(app)
+      .patch(`/api/admin/orders/${multiOrderId}/schedules`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ date: getFutureDateIso(18), timeWita: '16:00' })
+    expect(schRes.status).toBe(200)
+    const slots = schRes.body.data.schedules as Array<{ id: string; accountHandle: string }>
+    expect(slots).toHaveLength(2)
+
+    // 1. Incomplete slotPermalinks (only 1 of 2 without fallback) -> 422
+    const incompleteRes = await request(app)
+      .patch(`/api/admin/orders/${multiOrderId}/publication`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({
+        slotPermalinks: [
+          { scheduleId: slots[0]!.id, instagramUrl: 'https://www.instagram.com/reel/HallopediaSmd1/' },
+        ],
+      })
+    expect(incompleteRes.status).toBe(422)
+    expect(incompleteRes.body.code).toBe('INCOMPLETE_SLOT_PERMALINKS')
+
+    // 2. Forged/foreign scheduleId not belonging to this order -> 422 INVALID_SCHEDULE_SLOT
+    const foreignSlotRes = await request(app)
+      .patch(`/api/admin/orders/${multiOrderId}/publication`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({
+        slotPermalinks: [
+          { scheduleId: '00000000-0000-4000-8000-000000000099', instagramUrl: 'https://www.instagram.com/reel/HallopediaFake/' },
+          { scheduleId: slots[1]!.id, instagramUrl: 'https://www.instagram.com/reel/HallopediaBusam/' },
+        ],
+      })
+    expect(foreignSlotRes.status).toBe(422)
+    expect(foreignSlotRes.body.code).toBe('INVALID_SCHEDULE_SLOT')
+
+    // 3. Valid distinct permalink per account -> 200 PUBLISHED with unique links persisted per slot
+    const pubPerSlotRes = await request(app)
+      .patch(`/api/admin/orders/${multiOrderId}/publication`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({
+        slotPermalinks: [
+          { scheduleId: slots[0]!.id, instagramUrl: 'https://www.instagram.com/reel/HallopediaAkunSatu/' },
+          { scheduleId: slots[1]!.id, instagramUrl: 'https://www.instagram.com/reel/HallopediaAkunDua/' },
+        ],
+      })
+    expect(pubPerSlotRes.status).toBe(200)
+    expect(pubPerSlotRes.body.data.status).toBe('PUBLISHED')
+    const publishedSlots = pubPerSlotRes.body.data.schedules as Array<{
+      id: string
+      publishedPermalink: string
+    }>
+    expect(publishedSlots.find((s) => s.id === slots[0]!.id)?.publishedPermalink).toBe(
+      'https://www.instagram.com/reel/HallopediaAkunSatu/',
+    )
+    expect(publishedSlots.find((s) => s.id === slots[1]!.id)?.publishedPermalink).toBe(
+      'https://www.instagram.com/reel/HallopediaAkunDua/',
+    )
+  })
 })

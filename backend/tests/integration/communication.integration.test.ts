@@ -814,4 +814,183 @@ describe('Stage 7A — Live Chat SSE, Tanya Admin, VAPID Web Push & DB FAQ Start
       (faqRes.body.data.faqs as Array<{ id: string }>).some((f) => f.id === 'faq-dp-invoice'),
     ).toBe(true)
   })
+
+  it('enforces 72-hour post-publish chat grace window and auto-locks expired PUBLISHED conversations', async () => {
+    const order = await createOrderForCustomerA()
+    await prisma.order.update({
+      where: { id: order.id },
+      data: { status: 'PUBLISHED' },
+    })
+
+    // 1. Fresh PUBLISHED log (within 72h grace period) -> chat allowed + chatClosesAt exposed
+    const freshLog = await prisma.orderStatusLog.create({
+      data: {
+        orderId: order.id,
+        actorRole: 'ADMIN',
+        previousStatus: 'SCHEDULED',
+        newStatus: 'PUBLISHED',
+        note: 'Tayang hari ini.',
+        createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+      },
+    })
+
+    const freshConv = await request(app)
+      .get(`/api/orders/${order.id}/conversation`)
+      .set('Cookie', customerACookie)
+    expect(freshConv.status).toBe(200)
+    expect(freshConv.body.data.chatLocked).toBe(false)
+    expect(typeof freshConv.body.data.chatClosesAt).toBe('string')
+
+    const freshSend = await request(app)
+      .post(`/api/orders/${order.id}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({ content: 'Terima kasih Admin, link tayangnya sudah saya cek!' })
+    expect(freshSend.status).toBe(201)
+
+    // 2. Backdate PUBLISHED log past 72 hours (73h ago) -> rejected with 409 CHAT_LOCKED and auto-closes thread
+    await prisma.orderStatusLog.update({
+      where: { id: freshLog.id },
+      data: { createdAt: new Date(Date.now() - 73 * 60 * 60 * 1000) },
+    })
+
+    const expiredCustSend = await request(app)
+      .post(`/api/orders/${order.id}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', customerACookie)
+      .send({ content: 'Pesan setelah 72 jam tayang' })
+    expect(expiredCustSend.status).toBe(409)
+    expect(expiredCustSend.body.code).toBe('CHAT_LOCKED')
+
+    const convRow = await prisma.conversation.findUnique({ where: { id: order.conversationId } })
+    expect(convRow?.status).toBe('CLOSED')
+
+    const expiredAdminSend = await request(app)
+      .post(`/api/admin/conversations/${order.conversationId}/messages`)
+      .set('Origin', TEST_ORIGIN)
+      .set('X-Requested-With', 'XMLHttpRequest')
+      .set('Cookie', adminCookie)
+      .send({ content: 'Admin coba kirim setelah 72 jam' })
+    expect(expiredAdminSend.status).toBe(409)
+    expect(expiredAdminSend.body.code).toBe('CHAT_LOCKED')
+  })
+
+  it('persists Tanya Admin inquiries via signed HttpOnly cookie + customerId with anti-IDOR GET /api/inquiries/mine and customer reply delivery', async () => {
+    const freshPush = new MemoryWebPushAdapter()
+    const freshHub = new EventHub()
+    const inquiryApp = createApp(env, {
+      prisma,
+      eventHub: freshHub,
+      webPushAdapter: freshPush,
+      rateLimitOverrides: { generalLimit: 500, inquirySubmitLimit: 20, inquiryReadLimit: 60 },
+    })
+
+    // 1. Guest submits inquiry -> receives signed HttpOnly hp_inq cookie
+    const guestPost = await request(inquiryApp)
+      .post('/api/inquiries')
+      .set('Origin', TEST_ORIGIN)
+      .send({
+        contact: '0812-guest-mine@test.id',
+        packageContext: 'Paket Visit + Talent',
+        message: 'Apakah bisa liputan di Balikpapan minggu depan?',
+      })
+    expect(guestPost.status).toBe(201)
+    const guestInquiryId = guestPost.body.data.id as string
+    const guestCookie = toCookieHeader(guestPost.headers['set-cookie'])
+    expect(guestCookie).toContain('hp_inq=')
+
+    // 2. Admin resolves guest inquiry
+    const resolveGuest = await request(inquiryApp)
+      .patch(`/api/admin/inquiries/${guestInquiryId}`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ adminReply: 'Halo Kak, bisa sekali! Tim Visit kami siap ke Balikpapan.' })
+    expect(resolveGuest.status).toBe(200)
+
+    // 3. Guest fetches GET /api/inquiries/mine with signed cookie -> sees inquiry + adminReply
+    const guestMine = await request(inquiryApp)
+      .get('/api/inquiries/mine')
+      .set('Cookie', guestCookie)
+    expect(guestMine.status).toBe(200)
+    const guestItems = guestMine.body.data as Array<{ id: string; status: string; adminReply: string | null }>
+    const foundGuest = guestItems.find((i) => i.id === guestInquiryId)
+    expect(foundGuest).toBeDefined()
+    expect(foundGuest?.status).toBe('RESOLVED')
+    expect(foundGuest?.adminReply).toContain('Balikpapan')
+
+    // 4. Anti-IDOR: Stranger without cookie or with tampered cookie sees ZERO inquiries
+    const strangerMine = await request(inquiryApp).get('/api/inquiries/mine')
+    expect(strangerMine.status).toBe(200)
+    expect(strangerMine.body.data).toEqual([])
+
+    const tamperedMine = await request(inquiryApp)
+      .get('/api/inquiries/mine')
+      .set('Cookie', `hp_inq=${Buffer.from(JSON.stringify([guestInquiryId])).toString('base64url')}.fakesignature`)
+    expect(tamperedMine.status).toBe(200)
+    expect(tamperedMine.body.data).toEqual([])
+
+    // 5. Logged-in Customer A submits inquiry -> linked to customerId & receives push + GET /api/inquiries/mine even without hp_inq cookie
+    const custSubRes = await request(inquiryApp)
+      .post('/api/push/subscriptions')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({
+        endpoint: 'https://fcm.googleapis.com/fcm/send/inquiry-cust-a-push',
+        keys: { p256dh: 'BTestKeyValidLength0123456789', auth: 'AuthKey12345' },
+      })
+    expect(custSubRes.status).toBe(201)
+
+    const custPost = await request(inquiryApp)
+      .post('/api/inquiries')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({
+        contact: '0812-cust-a@test.id',
+        message: 'Apakah All In 3 bisa dibagi dua minggu penayangannya?',
+      })
+    expect(custPost.status).toBe(201)
+    expect(toCookieHeader(custPost.headers['set-cookie'])).not.toContain('hp_inq=')
+    const custInquiryId = custPost.body.data.id as string
+
+    freshPush.deliveries.length = 0
+    const resolveCust = await request(inquiryApp)
+      .patch(`/api/admin/inquiries/${custInquiryId}`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ adminReply: 'Bisa Kak, jadwal bisa dibagi fleksibel sesuai kesepakatan.' })
+    expect(resolveCust.status).toBe(200)
+
+    // Customer A receives Web Push reply notification
+    expect(
+      freshPush.deliveries.some(
+        (d) => d.target.endpoint === 'https://fcm.googleapis.com/fcm/send/inquiry-cust-a-push',
+      ),
+    ).toBe(true)
+
+    // Customer A retrieves own inquiry across devices using only auth cookie (no hp_inq needed)
+    const custAMine = await request(inquiryApp)
+      .get('/api/inquiries/mine')
+      .set('Cookie', customerACookie)
+    expect(custAMine.status).toBe(200)
+    expect(
+      (custAMine.body.data as Array<{ id: string; adminReply: string | null }>).some(
+        (i) => i.id === custInquiryId && i.adminReply?.includes('fleksibel'),
+      ),
+    ).toBe(true)
+
+    // Anti-IDOR: Customer B must NOT see Customer A's or Guest's inquiry
+    const custBMine = await request(inquiryApp)
+      .get('/api/inquiries/mine')
+      .set('Cookie', customerBCookie)
+    expect(custBMine.status).toBe(200)
+    expect(
+      (custBMine.body.data as Array<{ id: string }>).some(
+        (i) => i.id === custInquiryId || i.id === guestInquiryId,
+      ),
+    ).toBe(false)
+
+    freshHub.closeAll()
+  })
 })

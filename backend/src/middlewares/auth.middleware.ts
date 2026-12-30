@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { Request, RequestHandler } from 'express'
 import jwt from 'jsonwebtoken'
 import { z } from 'zod'
@@ -7,7 +8,11 @@ import { AppError } from '../domain/errors.js'
 export const ACCESS_COOKIE_NAME = 'hp_at'
 export const REFRESH_COOKIE_NAME = 'hp_rt'
 export const SESSION_HINT_COOKIE_NAME = 'hp_session'
+export const INQUIRY_COOKIE_NAME = 'hp_inq'
 export const JWT_AUDIENCE = 'hallopedia-web'
+
+const MAX_SIGNED_INQUIRY_IDS = 10
+const UUID_ARRAY_SCHEMA = z.array(z.string().uuid()).max(MAX_SIGNED_INQUIRY_IDS)
 
 export type UserRole = 'CUSTOMER' | 'ADMIN'
 
@@ -30,6 +35,39 @@ export const noStoreResponse: RequestHandler = (_req, res, next) => {
   next()
 }
 
+export function signInquiryIdsCookie(ids: readonly string[], secret: string): string {
+  const uniqueValid = Array.from(
+    new Set(ids.filter((id) => z.string().uuid().safeParse(id).success)),
+  ).slice(0, MAX_SIGNED_INQUIRY_IDS)
+  const payload = Buffer.from(JSON.stringify(uniqueValid), 'utf8').toString('base64url')
+  const sig = createHmac('sha256', `hp-inq:${secret}`).update(payload).digest('base64url')
+  return `${payload}.${sig}`
+}
+
+export function verifyInquiryIdsCookie(raw: unknown, secret: string): string[] {
+  if (typeof raw !== 'string') return []
+  const dotIdx = raw.indexOf('.')
+  if (dotIdx <= 0 || dotIdx !== raw.lastIndexOf('.')) return []
+  const payload = raw.slice(0, dotIdx)
+  const sig = raw.slice(dotIdx + 1)
+  if (!payload || !sig) return []
+
+  const expected = createHmac('sha256', `hp-inq:${secret}`).update(payload).digest('base64url')
+  const actualBuf = Buffer.from(sig, 'utf8')
+  const expectedBuf = Buffer.from(expected, 'utf8')
+  if (actualBuf.length !== expectedBuf.length || !timingSafeEqual(actualBuf, expectedBuf)) {
+    return []
+  }
+
+  try {
+    const decoded: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    const parsed = UUID_ARRAY_SCHEMA.safeParse(decoded)
+    return parsed.success ? parsed.data : []
+  } catch {
+    return []
+  }
+}
+
 function extractAccessToken(req: Request): string | null {
   const cookies = req.cookies as Record<string, unknown> | undefined
   const cookieToken = cookies?.[ACCESS_COOKIE_NAME]
@@ -46,6 +84,67 @@ function extractAccessToken(req: Request): string | null {
   return null
 }
 
+function parseVerifiedAccessUser(
+  token: string,
+  env: Pick<AppEnv, 'JWT_ACCESS_SECRET' | 'JWT_ISSUER'>,
+): AuthUser | null {
+  let decoded: unknown
+  try {
+    decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
+      algorithms: ['HS256'],
+      issuer: env.JWT_ISSUER,
+      audience: JWT_AUDIENCE,
+    })
+  } catch {
+    return null
+  }
+
+  const parsed = AccessTokenPayloadSchema.safeParse(decoded)
+  if (!parsed.success) return null
+
+  return {
+    id: parsed.data.sub,
+    role: parsed.data.role,
+    tokenVersion: parsed.data.tv,
+  }
+}
+
+export function createOptionalAuth(
+  env: Pick<AppEnv, 'JWT_ACCESS_SECRET' | 'JWT_ISSUER'>,
+  verifyTokenVersion?: (user: AuthUser) => Promise<boolean>,
+): RequestHandler {
+  return (req, _res, next) => {
+    const token = extractAccessToken(req)
+    if (!token) {
+      next()
+      return
+    }
+
+    const authUser = parseVerifiedAccessUser(token, env)
+    if (!authUser) {
+      next()
+      return
+    }
+
+    if (!verifyTokenVersion) {
+      req.user = authUser
+      next()
+      return
+    }
+
+    void verifyTokenVersion(authUser)
+      .then((isValid) => {
+        if (isValid) {
+          req.user = authUser
+        }
+        next()
+      })
+      .catch(() => {
+        next()
+      })
+  }
+}
+
 export function createRequireAuth(
   env: Pick<AppEnv, 'JWT_ACCESS_SECRET' | 'JWT_ISSUER'>,
   verifyTokenVersion?: (user: AuthUser) => Promise<boolean>,
@@ -57,28 +156,10 @@ export function createRequireAuth(
       return
     }
 
-    let decoded: unknown
-    try {
-      decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
-        algorithms: ['HS256'],
-        issuer: env.JWT_ISSUER,
-        audience: JWT_AUDIENCE,
-      })
-    } catch {
+    const authUser = parseVerifiedAccessUser(token, env)
+    if (!authUser) {
       next(new AppError(401, 'INVALID_TOKEN', 'Token autentikasi tidak valid atau telah kedaluwarsa.'))
       return
-    }
-
-    const parsed = AccessTokenPayloadSchema.safeParse(decoded)
-    if (!parsed.success) {
-      next(new AppError(401, 'INVALID_TOKEN', 'Muatan token autentikasi tidak valid.'))
-      return
-    }
-
-    const authUser: AuthUser = {
-      id: parsed.data.sub,
-      role: parsed.data.role,
-      tokenVersion: parsed.data.tv,
     }
 
     if (!verifyTokenVersion) {

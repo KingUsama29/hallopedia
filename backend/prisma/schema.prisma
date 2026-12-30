@@ -144,10 +144,11 @@ model Profile {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  orders            Order[]
-  statusLogs        OrderStatusLog[]
-  messages          Message[]
-  pushSubscriptions PushSubscription[]
+  orders                  Order[]
+  statusLogs              OrderStatusLog[]
+  messages                Message[]
+  pushSubscriptions       PushSubscription[]
+  preTransactionInquiries PreTransactionInquiry[]
 
   @@index([role])
   @@map("profiles")
@@ -510,6 +511,7 @@ model ChatbotFaq {
 
 model PreTransactionInquiry {
   id             String        @id @default(uuid()) @db.Uuid
+  customerId     String?       @map("customer_id") @db.Uuid
   contact        String        @db.VarChar(120)
   packageContext String?       @map("package_context") @db.VarChar(160)
   message        String        @db.Text
@@ -519,7 +521,10 @@ model PreTransactionInquiry {
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  customer Profile? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
   @@index([status, createdAt])
+  @@index([customerId, createdAt])
   @@map("pre_transaction_inquiries")
 }
 

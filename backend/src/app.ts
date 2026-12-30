@@ -16,7 +16,7 @@ import { createCommunicationController } from './controllers/communication.contr
 import { createOrderController } from './controllers/order.controller.js'
 import { createPaymentController } from './controllers/payment.controller.js'
 import { createPostTransactionController } from './controllers/post-transaction.controller.js'
-import { createRequireAuth } from './middlewares/auth.middleware.js'
+import { createOptionalAuth, createRequireAuth } from './middlewares/auth.middleware.js'
 import { createCsrfOriginGuard } from './middlewares/csrfOrigin.middleware.js'
 import { createErrorHandler, notFoundHandler } from './middlewares/errorHandler.middleware.js'
 import {
@@ -82,8 +82,12 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
   const communicationController = createCommunicationController({
     communicationService,
     eventHub,
+    env,
   })
-  const requireAuth = createRequireAuth(env, (user) => authService.isTokenVersionValid(user))
+  const verifyTokenVersion = (user: Parameters<AuthService['isTokenVersionValid']>[0]) =>
+    authService.isTokenVersionValid(user)
+  const requireAuth = createRequireAuth(env, verifyTokenVersion)
+  const optionalAuth = createOptionalAuth(env, verifyTokenVersion)
 
   app.disable('x-powered-by')
   if (env.TRUST_PROXY) {
@@ -143,6 +147,7 @@ export function createApp(env: AppEnv, options?: CreateAppOptions): Express {
     postTransactionController,
     communicationController,
     requireAuth,
+    optionalAuth,
     rateLimiters,
   })
   if (options?.mountExtraApiRoutes) {
