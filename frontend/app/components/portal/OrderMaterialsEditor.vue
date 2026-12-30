@@ -192,21 +192,21 @@ function resolveSafeHref(raw: string): string | null {
       <div>
         <label
           for="material-local-files"
-          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-black/20 bg-white px-4 py-2 text-[12px] font-bold text-[#0b0b0b] shadow-xs transition-colors hover:border-[#c81e2b] hover:text-[#b81d28]"
+          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border border-black/20 bg-white px-4 py-2 text-[12px] font-bold text-[#0b0b0b] shadow-sm transition-colors hover:border-[#c81e2b] hover:text-[#b81d28] focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#ed3541]"
           :class="disabled || isBusy ? 'pointer-events-none opacity-45' : ''"
         >
           <Upload class="h-4 w-4 text-[#c81e2b]" :stroke-width="2" aria-hidden="true" />
           <span>{{ isBusy ? 'Mengunggah...' : 'Unggah File (JPG/PNG/WEBP/PDF)' }}</span>
+          <input
+            id="material-local-files"
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            :disabled="disabled || isBusy"
+            class="sr-only"
+            @change="handleFileSelect"
+          />
         </label>
-        <input
-          id="material-local-files"
-          type="file"
-          multiple
-          accept="image/jpeg,image/png,image/webp,application/pdf"
-          :disabled="disabled || isBusy"
-          class="sr-only"
-          @change="handleFileSelect"
-        />
       </div>
       <span class="text-[12px] leading-[1.55] text-[#525252]">
         Unggah langsung hingga 5 file (maks 10 MB/file, tervalidasi server). Untuk video mentah besar, gunakan tautan Google Drive.

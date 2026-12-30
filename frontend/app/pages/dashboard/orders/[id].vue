@@ -111,7 +111,7 @@ async function openUnreadAdminChat() {
       <div class="no-print mb-5">
         <NuxtLink
           to="/dashboard/orders"
-          class="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-1 text-[13px] font-bold text-[#525252] no-underline transition-colors hover:text-[#0b0b0b]"
+          class="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-1 text-[13px] font-bold text-[#525252] no-underline transition-colors hover:text-[#0b0b0b] max-lg:min-h-[44px]"
         >
           <ArrowLeft class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
           <span>Kembali ke Daftar Pesanan</span>
@@ -138,7 +138,7 @@ async function openUnreadAdminChat() {
 
       <template v-else>
         <!-- Contrasting Dark Order Hero Card (Matching Admin Modern Editorial) -->
-        <div class="rounded-2xl border border-white/12 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] p-6 text-white shadow-[0_12px_32px_rgba(11,11,11,0.16)] sm:p-7 print:border print:border-[#0b0b0b] print:bg-white print:text-[#0b0b0b]">
+        <div class="rounded-2xl border border-white/15 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] p-6 text-white shadow-[0_12px_32px_rgba(11,11,11,0.16)] sm:p-7 print:border print:border-[#0b0b0b] print:bg-white print:text-[#0b0b0b]">
           <div class="flex flex-wrap items-start justify-between gap-6">
             <div>
               <div class="flex flex-wrap items-center gap-2.5">
@@ -217,7 +217,7 @@ async function openUnreadAdminChat() {
           </div>
           <div
             v-else-if="order.status === 'PENDING_PAYMENT' && orderExpiryLabel && orderRemainingWindow && !orderRemainingWindow.isExpired"
-            class="mt-5 flex items-center gap-2 rounded-xl border-l-3 border-l-[#ed3541] bg-white/[0.06] px-4 py-3 text-[13px] text-[#d4d4dc] print:border print:border-black/20 print:bg-[#f4f3ef] print:text-[#0b0b0b]"
+            class="mt-5 flex items-center gap-2 rounded-xl border-l-4 border-l-[#ed3541] bg-white/[0.06] px-4 py-3 text-[13px] text-[#d4d4dc] print:border print:border-black/20 print:bg-[#f4f3ef] print:text-[#0b0b0b]"
           >
             <Clock class="h-4 w-4 shrink-0 text-[#ff6b74] print:text-[#b81d28]" :stroke-width="2" aria-hidden="true" />
             <span>
@@ -372,7 +372,7 @@ async function openUnreadAdminChat() {
                 </h2>
               </header>
               <ol class="mt-4 mb-0 list-none space-y-2.5 p-0">
-                <li v-for="log in order.statusLogs" :key="log.id" class="rounded-xl border-l-3 border-l-[#c81e2b] bg-[#f4f3ef] py-3 pr-3.5 pl-4">
+                <li v-for="log in order.statusLogs" :key="log.id" class="rounded-xl border-l-4 border-l-[#c81e2b] bg-[#f4f3ef] py-3 pr-3.5 pl-4">
                   <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
                     <span class="text-[#0b0b0b]">{{ ORDER_STATUS_LABELS[log.status] }}</span>
                     <span class="text-[#737373] tabular-nums">{{ formatShortDateTime(log.createdAt) }}</span>

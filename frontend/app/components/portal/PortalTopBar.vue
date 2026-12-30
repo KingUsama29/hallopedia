@@ -90,7 +90,7 @@ async function handleLogout() {
             class="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-[12px] font-bold whitespace-nowrap no-underline transition-colors max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
             :class="
               route.path.startsWith('/dashboard')
-                ? 'bg-white/12 text-white ring-1 ring-white/20'
+                ? 'bg-white/15 text-white ring-1 ring-white/20'
                 : 'text-[#e5e5ea] hover:bg-white/10 hover:text-white'
             "
           >
@@ -105,7 +105,7 @@ async function handleLogout() {
 
           <NotificationBell />
 
-          <span class="hidden max-w-[180px] items-center gap-1.5 truncate rounded-full border border-white/12 bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-[#d4d4dc] md:inline-flex">
+          <span class="hidden max-w-[180px] items-center gap-1.5 truncate rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-[12px] font-medium text-[#d4d4dc] md:inline-flex">
             <Building2 class="h-3.5 w-3.5 shrink-0 text-[#a6a6b0]" :stroke-width="2" aria-hidden="true" />
             <span class="truncate">{{ currentCustomer.brandName }}</span>
           </span>
@@ -124,7 +124,7 @@ async function handleLogout() {
           <NuxtLink
             to="/login"
             class="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-[12px] font-bold whitespace-nowrap no-underline transition-colors max-lg:min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-            :class="route.path === '/login' ? 'bg-white/12 text-white' : 'text-[#e5e5ea] hover:bg-white/10 hover:text-white'"
+            :class="route.path === '/login' ? 'bg-white/15 text-white' : 'text-[#e5e5ea] hover:bg-white/10 hover:text-white'"
           >
             <LogIn class="h-4 w-4 text-[#a6a6b0]" :stroke-width="2" aria-hidden="true" />
             <span>Masuk</span>

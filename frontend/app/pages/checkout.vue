@@ -157,7 +157,7 @@ async function handleCheckoutSubmit() {
 
     <section class="mx-auto max-w-[1400px] px-[5%] pt-[clamp(32px,5vw,60px)] pb-[112px] sm:px-[6%]">
       <div class="mb-7 border-b border-black/[0.09] pb-6">
-        <div class="inline-flex items-center gap-2 rounded-full border border-black/10 bg-white px-3 py-1 text-[11px] font-bold text-[#404040] shadow-xs">
+        <div class="inline-flex items-center gap-2 rounded-full border border-black/10 bg-white px-3 py-1 text-[11px] font-bold text-[#404040] shadow-sm">
           <CreditCard class="h-3.5 w-3.5 text-[#c81e2b]" :stroke-width="2.2" aria-hidden="true" />
           <span>Konfirmasi &amp; Pembayaran</span>
         </div>

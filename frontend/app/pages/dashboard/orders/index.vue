@@ -103,7 +103,7 @@ onBeforeUnmount(() => {
     <section class="mx-auto max-w-[1400px] px-[5%] py-[clamp(32px,5vw,60px)] sm:px-[6%]">
       <div class="flex flex-wrap items-end justify-between gap-5 border-b border-black/[0.09] pb-6">
         <div>
-          <div class="inline-flex items-center gap-2 rounded-full border border-black/10 bg-white px-3 py-1 text-[11px] font-bold text-[#404040] shadow-xs">
+          <div class="inline-flex items-center gap-2 rounded-full border border-black/10 bg-white px-3 py-1 text-[11px] font-bold text-[#404040] shadow-sm">
             <ClipboardList class="h-3.5 w-3.5 text-[#c81e2b]" :stroke-width="2.2" aria-hidden="true" />
             <span>Portal Pesanan Pelanggan</span>
           </div>

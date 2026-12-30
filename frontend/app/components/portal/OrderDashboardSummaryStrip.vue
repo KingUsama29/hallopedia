@@ -123,7 +123,7 @@ const emit = defineEmits<{
       <div class="flex w-full items-center justify-between gap-2">
         <span
           class="inline-flex h-9 w-9 items-center justify-center rounded-xl"
-          :class="unreadOnly ? 'bg-white/12 text-[#ff6b74]' : 'bg-[#fef3c7] text-[#92400e]'"
+          :class="unreadOnly ? 'bg-white/15 text-[#ff6b74]' : 'bg-[#fef3c7] text-[#92400e]'"
         >
           <MessageSquareMore class="h-[18px] w-[18px]" :stroke-width="2" aria-hidden="true" />
         </span>

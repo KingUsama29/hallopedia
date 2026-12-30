@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { ArrowRight, Bell, BellRing, MessageSquareMore, Smartphone, X } from '@lucide/vue'
 import { useCustomerAuth } from '~/composables/useCustomerAuth'
+import { useModalAccessibility } from '~/composables/useModalAccessibility'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { usePwaStatus } from '~/composables/usePwaStatus'
 import { countOrderUnreadAdmin } from '~/data/order-dashboard'
@@ -29,9 +30,17 @@ const {
 
 const isOpen = ref(false)
 const triggerRef = ref<HTMLButtonElement | null>(null)
+const panelRef = ref<HTMLElement | null>(null)
 const closeButtonRef = ref<HTMLButtonElement | null>(null)
 const popoverTopPx = ref(78)
 const popoverRightPx = ref(16)
+
+const { suppressNextFocusRestore } = useModalAccessibility({
+  isOpen,
+  panelRef,
+  initialFocusRef: closeButtonRef,
+  onClose: () => closePopover(true),
+})
 
 const unreadNotifications = computed<UnreadOrderNotification[]>(() => {
   const items: UnreadOrderNotification[] = []
@@ -66,27 +75,25 @@ function updatePopoverAnchor() {
 
 function closePopover(restoreFocus: boolean = false) {
   if (!isOpen.value) return
-  isOpen.value = false
-  if (restoreFocus) {
-    nextTick(() => triggerRef.value?.focus())
+  if (!restoreFocus) {
+    suppressNextFocusRestore()
   }
+  isOpen.value = false
 }
 
-async function openPopover() {
+function openPopover() {
   if (currentCustomer.value) {
     void hydrateOrders()
   }
   updatePopoverAnchor()
   isOpen.value = true
-  await nextTick()
-  closeButtonRef.value?.focus()
 }
 
 function togglePopover() {
   if (isOpen.value) {
     closePopover(true)
   } else {
-    void openPopover()
+    openPopover()
   }
 }
 
@@ -100,16 +107,10 @@ async function openAllOrders() {
   await navigateTo('/dashboard/orders')
 }
 
-function handleOpenPwaGuide() {
+async function handleOpenPwaGuide() {
   closePopover(false)
+  await nextTick()
   openInstallGuide('SUMMARY')
-}
-
-function handleWindowKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && isOpen.value) {
-    event.preventDefault()
-    closePopover(true)
-  }
 }
 
 function handleWindowResize() {
@@ -127,12 +128,10 @@ onMounted(async () => {
     void hydrateOrders()
   }
   refreshNotificationPermission()
-  window.addEventListener('keydown', handleWindowKeydown)
   window.addEventListener('resize', handleWindowResize)
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', handleWindowKeydown)
   window.removeEventListener('resize', handleWindowResize)
 })
 </script>
@@ -149,8 +148,8 @@ onBeforeUnmount(() => {
           ? `Notifikasi pesan Admin, ${totalUnreadMessages} belum dibaca`
           : 'Notifikasi pesan Admin'
       "
-      class="relative inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-[#e5e5ea] transition-colors hover:border-[#ed3541] hover:bg-white/12 hover:text-white max-lg:min-h-[44px] max-lg:min-w-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
-      :class="isOpen ? 'border-[#ed3541] bg-white/12 text-white' : ''"
+      class="relative inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-[#e5e5ea] transition-colors hover:border-[#ed3541] hover:bg-white/15 hover:text-white max-lg:min-h-[44px] max-lg:min-w-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+      :class="isOpen ? 'border-[#ed3541] bg-white/15 text-white' : ''"
       @click="togglePopover"
     >
       <Bell class="h-[18px] w-[18px]" :stroke-width="2" aria-hidden="true" />
@@ -176,8 +175,11 @@ onBeforeUnmount(() => {
         >
           <section
             :id="panelId"
+            ref="panelRef"
             role="dialog"
+            aria-modal="true"
             aria-label="Notifikasi pesan Admin"
+            data-lenis-prevent
             :style="{ top: `${popoverTopPx}px`, right: `${popoverRightPx}px` }"
             class="fixed z-50 w-[min(370px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-black/10 bg-white text-[#0b0b0b] shadow-[0_20px_50px_rgba(0,0,0,0.28)]"
           >

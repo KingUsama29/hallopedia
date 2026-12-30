@@ -74,7 +74,7 @@ async function handleInstallApp() {
 <template>
   <section
     aria-label="Status Aplikasi PWA dan Notifikasi Browser"
-    class="no-print mt-6 rounded-2xl border border-white/12 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] px-5 py-4.5 text-white shadow-[0_8px_24px_rgba(11,11,11,0.14)] sm:px-6"
+    class="no-print mt-6 rounded-2xl border border-white/15 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] px-5 py-5 text-white shadow-[0_8px_24px_rgba(11,11,11,0.14)] sm:px-6"
   >
     <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
       <div class="min-w-0 flex-1">

@@ -180,7 +180,7 @@ async function handleManualReconcile() {
     >
       <div
         v-if="isOpen && order"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
         role="dialog"
         aria-modal="true"
         aria-labelledby="payment-modal-title"
@@ -191,7 +191,7 @@ async function handleManualReconcile() {
           data-lenis-prevent
           class="editorial-scrollbar max-h-[90dvh] w-full max-w-[540px] overflow-y-auto rounded-2xl border border-white/15 bg-[#0b0b0b] p-6 text-white shadow-[0_24px_64px_rgba(0,0,0,0.65)] sm:p-7"
         >
-          <div class="flex items-start justify-between gap-4 border-b border-white/12 pb-4">
+          <div class="flex items-start justify-between gap-4 border-b border-white/15 pb-4">
             <div>
               <div class="inline-flex items-center gap-2 text-[11px] font-bold tracking-[0.8px] text-[#ff6b74] uppercase">
                 <CreditCard class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
@@ -213,7 +213,7 @@ async function handleManualReconcile() {
             </button>
           </div>
 
-          <div class="mt-5 rounded-xl border border-white/12 bg-[#161619] p-4">
+          <div class="mt-5 rounded-xl border border-white/15 bg-[#161619] p-4">
             <div class="text-[12px] font-semibold text-[#b8b8c0]">{{ paymentStageLabel }}</div>
             <div class="mt-1 text-[28px] font-black tracking-[-0.03em] text-white tabular-nums">
               {{ formatIdr(amountDueIdr) }}
@@ -252,7 +252,7 @@ async function handleManualReconcile() {
                 :class="
                   selectedChannel === ch.value
                     ? 'border-[#ed3541] bg-[#1e1e24] text-white'
-                    : 'border-white/12 bg-white/[0.03] text-[#d4d4dc] hover:border-white/30'
+                    : 'border-white/15 bg-white/[0.03] text-[#d4d4dc] hover:border-white/30'
                 "
                 @click="selectedChannel = ch.value"
               >

@@ -23,17 +23,17 @@ defineProps<{
 
 <template>
   <aside
-    class="rounded-2xl border border-white/12 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] p-6 text-white shadow-[0_12px_32px_rgba(11,11,11,0.18)] lg:sticky lg:top-24"
+    class="rounded-2xl border border-white/15 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] p-6 text-white shadow-[0_12px_32px_rgba(11,11,11,0.18)] lg:sticky lg:top-24"
     aria-label="Ringkasan nota dan rincian tagihan"
   >
-    <div class="flex items-center justify-between gap-2 border-b border-white/12 pb-4">
+    <div class="flex items-center justify-between gap-2 border-b border-white/15 pb-4">
       <span class="inline-flex items-center gap-2 text-[11px] font-bold tracking-[1px] text-[#ff6b74] uppercase">
         <ReceiptText class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
         <span>Rincian Nota ({{ resolvedLines.length }} Item)</span>
       </span>
       <NuxtLink
         to="/?editDraft=1#katalog"
-        class="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 text-[11px] font-bold text-white no-underline transition-colors hover:border-[#ed3541] hover:bg-[#c81e2b]"
+        class="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 text-[11px] font-bold text-white no-underline transition-colors hover:border-[#ed3541] hover:bg-[#c81e2b] max-lg:min-h-[44px]"
       >
         <PencilLine class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
         <span>Ubah Nota</span>
@@ -86,7 +86,7 @@ defineProps<{
           <span
             v-for="entry in line.accounts"
             :key="entry.account.id"
-            class="rounded-lg border border-white/12 bg-white/[0.07] px-2.5 py-0.5 text-[11px] font-medium text-[#e5e5ea]"
+            class="rounded-lg border border-white/15 bg-white/[0.07] px-2.5 py-0.5 text-[11px] font-medium text-[#e5e5ea]"
           >
             {{ entry.account.handle }}
           </span>
@@ -102,7 +102,7 @@ defineProps<{
       </div>
     </div>
 
-    <dl class="mt-4 space-y-2.5 border-t border-white/12 pt-4 text-[13px]">
+    <dl class="mt-4 space-y-2.5 border-t border-white/15 pt-4 text-[13px]">
       <div class="flex items-baseline justify-between gap-2">
         <dt class="text-[#b8b8c0]">Total Nota Resmi</dt>
         <dd class="m-0 font-bold text-white tabular-nums">{{ formatIdr(totalIdr) }}</dd>
@@ -111,7 +111,7 @@ defineProps<{
         <dt class="text-[#b8b8c0]">Skema Pembayaran</dt>
         <dd class="m-0 font-semibold text-white">{{ PAYMENT_SCHEME_LABELS[selectedScheme] }}</dd>
       </div>
-      <div class="flex items-baseline justify-between gap-2 border-t border-white/12 pt-3">
+      <div class="flex items-baseline justify-between gap-2 border-t border-white/15 pt-3">
         <dt class="text-[14px] font-bold text-white">
           {{ selectedScheme === 'INVOICE' ? 'Tagihan Invoice Resmi' : selectedScheme === 'DP' ? 'Bayar Awal (DP 50%)' : 'Bayar Penuh Sekarang' }}
         </dt>

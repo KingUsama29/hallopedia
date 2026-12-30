@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
                 v-for="chip in starterPrompts"
                 :key="chip.id"
                 type="button"
-                class="min-h-[34px] cursor-pointer rounded-full border border-white/15 bg-[#1b1b1b] px-3 py-1 text-[11px] font-medium text-[#e5e5e5] transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[40px]"
+                class="min-h-[34px] cursor-pointer rounded-full border border-white/15 bg-[#1b1b1b] px-3 py-1 text-[11px] font-medium text-[#e5e5e5] transition-colors hover:border-[#ed3541] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541] max-lg:min-h-[44px]"
                 @click="applyTemplateToInput(chip)"
               >
                 {{ chip.label }}

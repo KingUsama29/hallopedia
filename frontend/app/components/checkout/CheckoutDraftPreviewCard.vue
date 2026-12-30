@@ -28,7 +28,7 @@ const summaryTitle = computed(() =>
 
 <template>
   <aside
-    class="rounded-2xl border border-white/12 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] p-6 text-white shadow-[0_8px_28px_rgba(11,11,11,0.16)]"
+    class="rounded-2xl border border-white/15 border-t-2 border-t-[#ed3541] bg-[#0b0b0b] p-6 text-white shadow-[0_8px_28px_rgba(11,11,11,0.16)]"
     aria-label="Ringkasan nota yang menunggu checkout"
   >
     <div class="inline-flex items-center gap-2 text-[11px] font-bold tracking-[1px] text-[#ff6b74] uppercase">

@@ -245,7 +245,7 @@ async function handleSendChat() {
                 :href="seg.url"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="underline decoration-current/70 underline-offset-2 break-all transition-opacity hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
+                class="underline decoration-current underline-offset-2 break-all transition-opacity hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ed3541]"
               >{{ seg.displayText }}</a>
             </template>
           </div>

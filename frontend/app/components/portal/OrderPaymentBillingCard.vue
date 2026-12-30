@@ -200,7 +200,7 @@ async function handleRecreateNota() {
     <div
       v-else-if="order.status === 'EXPIRED'"
       role="status"
-      class="no-print mt-4 rounded-xl border border-white/12 bg-[#0b0b0b] p-4.5 text-white"
+      class="no-print mt-4 rounded-xl border border-white/15 bg-[#0b0b0b] p-5 text-white"
     >
       <div class="text-[12px] font-extrabold text-[#ff6b74]">
         Pesanan Kedaluwarsa (Batas {{ ORDER_PAYMENT_EXPIRY_HOURS }} Jam Terlewati)

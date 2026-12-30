@@ -113,7 +113,7 @@ function safePermalink(url: string | null): string | null {
 
     <div
       v-if="visitMeetingSummary"
-      class="mb-4 rounded-xl border border-white/12 bg-[#0b0b0b] p-4.5 text-white print:border-[#0b0b0b] print:bg-white print:text-[#0b0b0b]"
+      class="mb-4 rounded-xl border border-white/15 bg-[#0b0b0b] p-5 text-white print:border-[#0b0b0b] print:bg-white print:text-[#0b0b0b]"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.6px] text-[#ff6b74] uppercase print:text-[#0b0b0b]">
@@ -186,7 +186,7 @@ function safePermalink(url: string | null): string | null {
                 : item.status === 'PUBLISHED'
                   ? 'border-emerald-700/30 bg-[#ecfdf5] text-[#064e3b]'
                   : item.status === 'CONFIRMED'
-                    ? 'border-[#0b0b0b] bg-[#0b0b0b] text-white'
+                    ? 'border-[#0b0b0b] bg-[#0b0b0b] text-white print:border-black/30 print:bg-white print:text-[#0b0b0b]'
                     : 'border-amber-600/30 bg-[#fef3c7] text-[#78350f]'
             "
           >
@@ -198,7 +198,7 @@ function safePermalink(url: string | null): string | null {
             :href="safePermalink(item.publishedPermalink)!"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#c81e2b]/30 bg-[#fef2f2] px-3 py-1 text-[12px] font-bold text-[#8f141e] no-underline transition-colors hover:bg-[#c81e2b] hover:text-white"
+            class="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#c81e2b]/30 bg-[#fef2f2] px-3 py-1 text-[12px] font-bold text-[#8f141e] no-underline transition-colors hover:bg-[#c81e2b] hover:text-white max-lg:min-h-[44px]"
           >
             <span>Lihat Tayangan</span>
             <ExternalLink class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />

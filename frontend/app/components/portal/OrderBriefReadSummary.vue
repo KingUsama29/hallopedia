@@ -154,7 +154,7 @@ function safeHttps(raw: string | null | undefined): string | null {
                 class="rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase"
                 :class="
                   mat.kind === 'GOOGLE_DRIVE'
-                    ? 'bg-[#0b0b0b] text-white'
+                    ? 'border border-[var(--adm-code-border,transparent)] bg-[var(--adm-code-bg,#0b0b0b)] text-[var(--adm-code-text,#ffffff)] print:border-black/30 print:bg-white print:text-[#0b0b0b]'
                     : 'border border-[var(--adm-border-strong,rgba(11,11,11,0.2))] bg-[var(--adm-surface,#ffffff)] text-[var(--adm-text,#0b0b0b)]'
                 "
               >
