@@ -10,9 +10,13 @@ import type {
   MidtransAdapter,
   MidtransTransactionStatus,
 } from '../../src/adapters/midtrans.adapter.js'
+import { MemoryWebPushAdapter } from '../../src/adapters/web-push.adapter.js'
 import { createApp } from '../../src/app.js'
 import { loadEnv, type AppEnv } from '../../src/config/env.js'
+import { addDaysToIsoDate, getWitaDateIso } from '../../src/domain/invoice-reminder.js'
 import { runExpirySweepOnce } from '../../src/jobs/expiry-sweeper.js'
+import { runInvoiceReminderSweepOnce } from '../../src/jobs/invoice-reminder.job.js'
+import { EventHub } from '../../src/services/event-hub.service.js'
 
 const TEST_DB_URL =
   process.env.TEST_DATABASE_URL ??
@@ -119,20 +123,26 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
   const prisma = new PrismaClient({ datasources: { db: { url: TEST_DB_URL } } })
   const env = buildPaymentTestEnv()
   const fakeMidtrans = new FakeMidtransAdapter()
+  const fakePush = new MemoryWebPushAdapter()
+  const eventHub = new EventHub()
   const app = createApp(env, {
     prisma,
     midtransAdapter: fakeMidtrans,
+    webPushAdapter: fakePush,
+    eventHub,
     rateLimitOverrides: {
       generalLimit: 500,
       authLimit: 100,
       adminLoginLimit: 100,
       createOrderLimit: 100,
+      invoiceReminderLimit: 50,
       webhookLimit: 200,
     },
   })
 
   let customerAId = ''
   let customerBId = ''
+  let adminId = ''
   let customerACookie = ''
   let customerBCookie = ''
   let adminCookie = ''
@@ -223,7 +233,7 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
     }
 
     const passwordHash = await bcrypt.hash(TEST_PASSWORD, 12)
-    const [custA, custB] = await Promise.all([
+    const [custA, custB, adminUser] = await Promise.all([
       prisma.profile.create({
         data: {
           email: CUSTOMER_A_EMAIL,
@@ -257,6 +267,7 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
     ])
     customerAId = custA.id
     customerBId = custB.id
+    adminId = adminUser.id
 
     const [loginA, loginB, loginAdmin] = await Promise.all([
       request(app)
@@ -286,11 +297,16 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
 
   beforeEach(async () => {
     fakeMidtrans.reset()
+    fakePush.reset()
     await cleanupOrdersForTestUsers()
   })
 
   afterAll(async () => {
+    eventHub.closeAll()
     await cleanupOrdersForTestUsers()
+    await prisma.pushSubscription.deleteMany({
+      where: { userId: { in: [customerAId, customerBId, adminId].filter(Boolean) } },
+    })
     await prisma.profile.deleteMany({
       where: { email: { in: [CUSTOMER_A_EMAIL, CUSTOMER_B_EMAIL, ADMIN_EMAIL] } },
     })
@@ -317,14 +333,32 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
       .send({ purpose: 'INITIAL' })
     expect(idorPay.status).toBe(404)
 
-    // INVOICE order rejected from Midtrans Snap with 409
+    // Unapproved INVOICE order rejected from Midtrans Snap with 409 INVOICE_NOT_APPROVED
     const invoiceSnap = await request(app)
       .post(`/api/orders/${invoiceOrder.id}/payments`)
       .set('Origin', TEST_ORIGIN)
       .set('Cookie', customerACookie)
-      .send({ purpose: 'INITIAL' })
+      .send({ purpose: 'INVOICE_SETTLEMENT' })
     expect(invoiceSnap.status).toBe(409)
-    expect(invoiceSnap.body.code).toBe('INVOICE_PAYMENT_NOT_SNAP')
+    expect(invoiceSnap.body.code).toBe('INVOICE_NOT_APPROVED')
+
+    // Cross-scheme INVOICE_SETTLEMENT on FULL & DP orders rejected with 409 INVALID_PAYMENT_PURPOSE
+    const fullWrongPurpose = await request(app)
+      .post(`/api/orders/${fullOrder.id}/payments`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({ purpose: 'INVOICE_SETTLEMENT' })
+    expect(fullWrongPurpose.status).toBe(409)
+    expect(fullWrongPurpose.body.code).toBe('INVALID_PAYMENT_PURPOSE')
+
+    const dpOrderForPurposeCheck = await createTestOrder(customerACookie, 'DP', true)
+    const dpWrongPurpose = await request(app)
+      .post(`/api/orders/${dpOrderForPurposeCheck.id}/payments`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({ purpose: 'INVOICE_SETTLEMENT' })
+    expect(dpWrongPurpose.status).toBe(409)
+    expect(dpWrongPurpose.body.code).toBe('INVALID_PAYMENT_PURPOSE')
 
     // Valid Snap initiation (201)
     const pay1 = await request(app)
@@ -765,5 +799,292 @@ describe('Stage 5 — Midtrans Snap, Signed Idempotent Webhook, Admin Invoice & 
       .send({ action: 'REJECT', reason: 'Dokumen PO resmi instansi belum terlampir.' })
     expect(validReject.status).toBe(200)
     expect(validReject.body.data.status).toBe('CANCELLED')
+  })
+
+  it('supports in-system PayLater Invoice Midtrans Snap settlement (non-regression) and Guardrail #5 double-settlement protection', async () => {
+    await prisma.pushSubscription.upsert({
+      where: { endpoint: 'https://fcm.googleapis.com/fcm/send/admin-paylater-04e' },
+      create: {
+        userId: adminId,
+        endpoint: 'https://fcm.googleapis.com/fcm/send/admin-paylater-04e',
+        p256dhKey: 'BAdminPayLaterKey0123456789012345',
+        authKey: 'AdminAuthKey1234',
+      },
+      update: { userId: adminId },
+    })
+
+    const invOrder = await createTestOrder(customerACookie, 'INVOICE', true)
+
+    // 1. Admin APPROVE without dueAt -> defaults automatically to createdAt + 7 days (WITA)
+    const approved = await request(app)
+      .patch(`/api/admin/orders/${invOrder.id}/invoice`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ action: 'APPROVE' })
+    expect(approved.status).toBe(200)
+    const expectedDefaultDue = addDaysToIsoDate(
+      getWitaDateIso(new Date(approved.body.data.createdAt as string)),
+      7,
+    )
+    expect(approved.body.data.paymentSummary).toMatchObject({
+      approvalStatus: 'APPROVED',
+      invoiceDueAt: expectedDefaultDue,
+      remainingIdr: 1_000_000,
+    })
+
+    // 2. Advance order to PUBLISHED (PayLater: campaign runs & publishes BEFORE invoice is paid)
+    await prisma.order.update({ where: { id: invOrder.id }, data: { status: 'PUBLISHED' } })
+
+    // 3. Customer initiates Midtrans Snap for approved Invoice -> 201 with -I1 suffix & token reuse on 2nd click
+    const init1 = await request(app)
+      .post(`/api/orders/${invOrder.id}/payments`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({ purpose: 'INVOICE_SETTLEMENT', channel: 'VA_BCA' })
+    expect(init1.status).toBe(201)
+    expect(init1.body.data).toMatchObject({
+      paymentPurpose: 'INVOICE_SETTLEMENT',
+      amountIdr: 1_000_000,
+      reused: false,
+    })
+    const midtransId = init1.body.data.midtransOrderId as string
+    expect(midtransId).toBe(`${invOrder.orderCode}-I1`)
+
+    const init2 = await request(app)
+      .post(`/api/orders/${invOrder.id}/payments`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({ purpose: 'INVOICE_SETTLEMENT', channel: 'VA_BCA' })
+    expect(init2.status).toBe(200)
+    expect(init2.body.data.reused).toBe(true)
+
+    // 4. Midtrans webhook settles Invoice -> non-regression keeps PUBLISHED, approvalStatus=SETTLED, Admin gets push
+    fakeMidtrans.statusOverrides.set(midtransId, {
+      orderId: midtransId,
+      transactionId: 'tx-inv-paylater-01',
+      statusCode: '200',
+      grossAmount: '1000000.00',
+      transactionStatus: 'settlement',
+      fraudStatus: 'accept',
+      paymentType: 'bank_transfer',
+      vaBank: 'bca',
+      rawPayload: { transaction_status: 'settlement' },
+    })
+    const hook = await request(app).post('/api/payments/midtrans/notifications').send({
+      order_id: midtransId,
+      status_code: '200',
+      gross_amount: '1000000.00',
+      transaction_status: 'settlement',
+      signature_key: signMidtrans(midtransId, '200', '1000000.00'),
+    })
+    expect(hook.status).toBe(200)
+    expect(hook.body.data).toMatchObject({
+      paymentStatus: 'SETTLED',
+      orderStatus: 'PUBLISHED',
+      reconciliationFlag: false,
+    })
+
+    const settledDetail = await request(app)
+      .get(`/api/orders/${invOrder.id}`)
+      .set('Cookie', customerACookie)
+    expect(settledDetail.status).toBe(200)
+    expect(settledDetail.body.data.status).toBe('PUBLISHED')
+    expect(settledDetail.body.data.paymentSummary).toMatchObject({
+      approvalStatus: 'SETTLED',
+      paidIdr: 1_000_000,
+      remainingIdr: 0,
+      lastChannel: 'VA_BCA',
+    })
+    expect(
+      fakePush.deliveries.some((d) => d.target.endpoint.includes('admin-paylater-04e')),
+    ).toBe(true)
+
+    // 5. Guardrail #5 Anti-Double-Settlement: Admin manual SETTLE followed by late Snap webhook -> flags reconciliation without 422 crash
+    const raceInv = await createTestOrder(customerACookie, 'INVOICE')
+    await request(app)
+      .patch(`/api/admin/orders/${raceInv.id}/invoice`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ action: 'APPROVE' })
+      .expect(200)
+    const raceSnap = await request(app)
+      .post(`/api/orders/${raceInv.id}/payments`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({ purpose: 'INVOICE_SETTLEMENT', channel: 'QRIS' })
+      .expect(201)
+    const raceMidtransId = raceSnap.body.data.midtransOrderId as string
+
+    await request(app)
+      .patch(`/api/admin/orders/${raceInv.id}/invoice`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ action: 'SETTLE' })
+      .expect(200)
+
+    fakeMidtrans.statusOverrides.set(raceMidtransId, {
+      orderId: raceMidtransId,
+      transactionId: 'tx-inv-double-race',
+      statusCode: '200',
+      grossAmount: '500000.00',
+      transactionStatus: 'settlement',
+      fraudStatus: 'accept',
+      paymentType: 'qris',
+      vaBank: null,
+      rawPayload: { transaction_status: 'settlement' },
+    })
+    const lateRaceHook = await request(app).post('/api/payments/midtrans/notifications').send({
+      order_id: raceMidtransId,
+      status_code: '200',
+      gross_amount: '500000.00',
+      transaction_status: 'settlement',
+      signature_key: signMidtrans(raceMidtransId, '200', '500000.00'),
+    })
+    expect(lateRaceHook.status).toBe(200)
+    expect(lateRaceHook.body.data.reconciliationFlag).toBe(true)
+
+    const doubleSettleLog = await prisma.orderStatusLog.findFirst({
+      where: { orderId: raceInv.id, note: { contains: 'sudah tercatat lunas' } },
+    })
+    expect(doubleSettleLog).not.toBeNull()
+  })
+
+  it('dispatches daily automated WITA invoice reminders (H-3..Overdue) idempotently with Admin D-Day/Overdue push & manual reminder RBAC', async () => {
+    await prisma.pushSubscription.upsert({
+      where: { endpoint: 'https://fcm.googleapis.com/fcm/send/cust-reminder-04e' },
+      create: {
+        userId: customerAId,
+        endpoint: 'https://fcm.googleapis.com/fcm/send/cust-reminder-04e',
+        p256dhKey: 'BCustRemindKey01234567890123456',
+        authKey: 'CustAuthKey1234',
+      },
+      update: { userId: customerAId },
+    })
+    await prisma.pushSubscription.upsert({
+      where: { endpoint: 'https://fcm.googleapis.com/fcm/send/admin-reminder-04e' },
+      create: {
+        userId: adminId,
+        endpoint: 'https://fcm.googleapis.com/fcm/send/admin-reminder-04e',
+        p256dhKey: 'BAdminRemindKey0123456789012345',
+        authKey: 'AdminAuthKey123',
+      },
+      update: { userId: adminId },
+    })
+
+    const baseNow = new Date('2026-12-30T03:00:00.000Z') // 11:00 WITA on 2026-12-30
+    const todayWita = getWitaDateIso(baseNow)
+
+    const [farOrder, h3Order, h1Order, dueTodayOrder, overdueOrder, pendingReviewOrder] =
+      await Promise.all([
+        createTestOrder(customerACookie, 'INVOICE'),
+        createTestOrder(customerACookie, 'INVOICE'),
+        createTestOrder(customerACookie, 'INVOICE'),
+        createTestOrder(customerACookie, 'INVOICE'),
+        createTestOrder(customerACookie, 'INVOICE'),
+        createTestOrder(customerACookie, 'INVOICE'),
+      ])
+
+    const setApprovedDue = (id: string, offsetDays: number) =>
+      prisma.order.update({
+        where: { id },
+        data: {
+          status: 'INVOICE_APPROVED',
+          invoiceApprovalStatus: 'APPROVED',
+          invoiceDueAt: new Date(`${addDaysToIsoDate(todayWita, offsetDays)}T00:00:00.000Z`),
+        },
+      })
+
+    await Promise.all([
+      setApprovedDue(farOrder.id, 4), // H-4: outside lead window, must NOT remind
+      setApprovedDue(h3Order.id, 3), // H-3
+      setApprovedDue(h1Order.id, 1), // H-1
+      setApprovedDue(dueTodayOrder.id, 0), // Hari-H -> notifies Admin too
+      setApprovedDue(overdueOrder.id, -1), // Overdue H+1 -> notifies Admin too
+    ])
+
+    // 1. First daily sweep on baseNow -> reminds exactly 4 orders (H3, H1, DUE_TODAY, OVERDUE)
+    const sweep1 = await runInvoiceReminderSweepOnce(
+      prisma,
+      { eventHub, webPushAdapter: fakePush },
+      { now: baseNow },
+    )
+    expect(sweep1.acquired).toBe(true)
+    expect(sweep1.remindedCount).toBe(4)
+    const stageByOrderId = new Map(sweep1.items.map((item) => [item.orderId, item]))
+    expect(stageByOrderId.get(h3Order.id)).toMatchObject({ stage: 'H3', notifiedAdmin: false })
+    expect(stageByOrderId.get(h1Order.id)).toMatchObject({ stage: 'H1', notifiedAdmin: false })
+    expect(stageByOrderId.get(dueTodayOrder.id)).toMatchObject({ stage: 'DUE_TODAY', notifiedAdmin: true })
+    expect(stageByOrderId.get(overdueOrder.id)).toMatchObject({ stage: 'OVERDUE', notifiedAdmin: true })
+    expect(stageByOrderId.has(farOrder.id)).toBe(false)
+    expect(stageByOrderId.has(pendingReviewOrder.id)).toBe(false)
+
+    // Customer received 4 pushes; Admin received 2 pushes (DUE_TODAY & OVERDUE only)
+    const custPushes = fakePush.deliveries.filter((d) =>
+      d.target.endpoint.includes('cust-reminder-04e'),
+    )
+    const adminPushes = fakePush.deliveries.filter((d) =>
+      d.target.endpoint.includes('admin-reminder-04e'),
+    )
+    expect(custPushes).toHaveLength(4)
+    expect(adminPushes).toHaveLength(2)
+
+    // Chat message created as unread ADMIN message so NotificationBell lights up
+    const dueMsgs = await prisma.message.findMany({
+      where: { conversation: { orderId: dueTodayOrder.id }, senderRole: 'ADMIN' },
+    })
+    expect(dueMsgs).toHaveLength(1)
+    expect(dueMsgs[0]?.readByCustomer).toBe(false)
+    expect(dueMsgs[0]?.readByAdmin).toBe(true)
+
+    // 2. Second sweep on SAME WITA day -> 100% idempotent (0 reminders)
+    fakePush.reset()
+    const sweepSameDay = await runInvoiceReminderSweepOnce(
+      prisma,
+      { eventHub, webPushAdapter: fakePush },
+      { now: new Date(baseNow.getTime() + 60 * 60_000) },
+    )
+    expect(sweepSameDay.remindedCount).toBe(0)
+    expect(fakePush.deliveries).toHaveLength(0)
+
+    // 3. Next day (+24h WITA) -> daily progression (farOrder now H-3, h3 -> H-2, h1 -> DUE_TODAY, dueToday -> OVERDUE, overdue -> OVERDUE)
+    const nextDay = new Date(baseNow.getTime() + 24 * 60 * 60_000)
+    const sweepNextDay = await runInvoiceReminderSweepOnce(
+      prisma,
+      { eventHub, webPushAdapter: fakePush },
+      { now: nextDay },
+    )
+    expect(sweepNextDay.remindedCount).toBe(5)
+    const nextStages = new Map(sweepNextDay.items.map((item) => [item.orderId, item.stage]))
+    expect(nextStages.get(farOrder.id)).toBe('H3')
+    expect(nextStages.get(h3Order.id)).toBe('H2')
+    expect(nextStages.get(h1Order.id)).toBe('DUE_TODAY')
+    expect(nextStages.get(dueTodayOrder.id)).toBe('OVERDUE')
+
+    // 4. Manual Admin reminder endpoint: CUSTOMER blocked (403), unapproved blocked (409), Admin succeeds (200)
+    await request(app)
+      .post(`/api/admin/orders/${h1Order.id}/invoice/reminder`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', customerACookie)
+      .send({})
+      .expect(403)
+
+    await request(app)
+      .post(`/api/admin/orders/${pendingReviewOrder.id}/invoice/reminder`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({})
+      .expect(409)
+
+    fakePush.reset()
+    const manualRes = await request(app)
+      .post(`/api/admin/orders/${h1Order.id}/invoice/reminder`)
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', adminCookie)
+      .send({ note: 'Mohon konfirmasi bila ada kendala pembayaran.' })
+    expect(manualRes.status).toBe(200)
+    expect(manualRes.body.data.paymentSummary.reminderCount).toBeGreaterThanOrEqual(3)
+    expect(
+      fakePush.deliveries.some((d) => d.target.endpoint.includes('cust-reminder-04e')),
+    ).toBe(true)
   })
 })

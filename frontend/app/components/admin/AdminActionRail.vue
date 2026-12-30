@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
+  AlertTriangle,
   ArrowRight,
   CalendarClock,
   CheckCircle2,
@@ -30,6 +31,7 @@ const totalActiveValueIdr = computed(
 )
 
 function actionIcon(kind: AdminActionQueueItem['kind']) {
+  if (kind === 'INVOICE_DUE') return AlertTriangle
   if (kind === 'INVOICE_REVIEW') return FileCheck2
   if (kind === 'UNREAD_CHAT') return MessageSquareMore
   if (kind === 'PRE_INQUIRY') return HelpCircle

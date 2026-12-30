@@ -218,6 +218,9 @@ export type OrderPaymentSummaryDto =
       poNumber: string
       approvalStatus: InvoiceApprovalStatus
       invoiceDueAt: string | null
+      lastChannel: PaymentChannel | null
+      lastReminderDate: string | null
+      reminderCount: number
       paidIdr: number
       remainingIdr: number
       paidAt: string | null
@@ -420,6 +423,9 @@ function buildPaymentSummary(row: MappableOrderRow): OrderPaymentSummaryDto {
     poNumber: row.invoicePoNumber ?? '',
     approvalStatus: row.invoiceApprovalStatus ?? 'PENDING_REVIEW',
     invoiceDueAt: toIsoDateOnly(row.invoiceDueAt),
+    lastChannel,
+    lastReminderDate: toIsoDateOnly(row.invoiceLastReminderDate),
+    reminderCount: row.invoiceReminderCount,
     paidIdr,
     remainingIdr,
     paidAt: settled?.paidAt ? settled.paidAt.toISOString() : null,

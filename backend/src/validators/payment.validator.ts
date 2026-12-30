@@ -32,7 +32,7 @@ const OptionalFutureWitaDateSchema = z
 
 export const CreateOrderPaymentSchema = z
   .object({
-    purpose: z.enum(['INITIAL', 'DP_SETTLEMENT']).optional().default('INITIAL'),
+    purpose: z.enum(['INITIAL', 'DP_SETTLEMENT', 'INVOICE_SETTLEMENT']).optional().default('INITIAL'),
     channel: z.enum(['QRIS', 'VA_BCA', 'VA_BRI', 'VA_MANDIRI', 'EWALLET']).optional(),
   })
   .strict()
@@ -85,7 +85,20 @@ export const AdminInvoiceActionSchema = z.discriminatedUnion('action', [
     .strict(),
 ])
 
+export const AdminInvoiceReminderSchema = z
+  .object({
+    note: z
+      .string()
+      .trim()
+      .max(240, 'Catatan tambahan pengingat maksimal 240 karakter.')
+      .optional(),
+  })
+  .strict()
+  .optional()
+  .default({})
+
 export type CreateOrderPaymentInput = z.infer<typeof CreateOrderPaymentSchema>
 export type OrderPaymentParamInput = z.infer<typeof OrderPaymentParamSchema>
 export type MidtransNotificationInput = z.infer<typeof MidtransNotificationSchema>
 export type AdminInvoiceActionInput = z.infer<typeof AdminInvoiceActionSchema>
+export type AdminInvoiceReminderInput = z.infer<typeof AdminInvoiceReminderSchema>

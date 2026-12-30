@@ -7,7 +7,7 @@ export interface InitiatedMidtransPayment {
   orderId: string
   orderCode: string
   midtransOrderId: string
-  paymentPurpose: 'FULL' | 'DP_INITIAL' | 'DP_SETTLEMENT'
+  paymentPurpose: 'FULL' | 'DP_INITIAL' | 'DP_SETTLEMENT' | 'INVOICE_SETTLEMENT'
   channel: PaymentChannel
   amountIdr: number
   snapToken: string
@@ -97,7 +97,12 @@ function loadSnapScript(scriptUrl: string, clientKey: string): Promise<MidtransS
   return snapLoadPromise
 }
 
-export function resolvePaymentPurpose(order: OrderRecord): 'INITIAL' | 'DP_SETTLEMENT' {
+export function resolvePaymentPurpose(
+  order: OrderRecord,
+): 'INITIAL' | 'DP_SETTLEMENT' | 'INVOICE_SETTLEMENT' {
+  if (order.paymentSummary.scheme === 'INVOICE') {
+    return 'INVOICE_SETTLEMENT'
+  }
   if (order.paymentSummary.scheme === 'DP' && order.paymentSummary.paidIdr > 0) {
     return 'DP_SETTLEMENT'
   }

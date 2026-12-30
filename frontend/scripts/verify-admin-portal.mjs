@@ -407,6 +407,15 @@ test('02D.1c time-series, monotonic spline bounds, action queue & Kanban board g
   assert.ok(queue.some((i) => i.kind === 'PRE_INQUIRY'))
   assert.ok(queue.some((i) => i.kind === 'NEEDS_SCHEDULE'))
 
+  // 04E: Approved Invoice due today must surface in Admin Action Queue with HIGH urgency
+  const todayIso = getWitaIsoDate(Date.now())
+  const approvedDueToday = applyPreviewInvoiceAction(seededOrders[1], 'APPROVE', { dueDateIso: todayIso })
+  assert.equal(approvedDueToday.ok, true)
+  const dueQueue = buildAdminActionQueue([approvedDueToday.order], [])
+  const dueItem = dueQueue.find((i) => i.kind === 'INVOICE_DUE')
+  assert.ok(dueItem, 'Approved Invoice due today must appear in Admin Action Queue')
+  assert.equal(dueItem.urgency, 'HIGH')
+
   const boardCols = groupOrdersForKanbanBoard([...seededOrders, expiredOrder, cancelledOrder])
   assert.equal(boardCols.length, 4)
   assert.equal(boardCols[0]?.orders.length, 1) // WAITING_INVOICE_APPROVAL

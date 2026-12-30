@@ -18,6 +18,7 @@ export interface RateLimitOverrides {
   orderQuoteLimit?: number
   createOrderLimit?: number
   paymentInitLimit?: number
+  invoiceReminderLimit?: number
   materialUploadLimit?: number
   webhookLimit?: number
   inquirySubmitLimit?: number
@@ -96,6 +97,12 @@ export function createDefaultRateLimiters(overrides?: RateLimitOverrides) {
       windowMs: 15 * 60_000,
       limit: overrides?.paymentInitLimit ?? 30,
       message: 'Terlalu banyak permintaan pembayaran. Tunggu beberapa menit sebelum mencoba lagi.',
+      keyByUser: true,
+    }),
+    invoiceReminder: createRateLimiter({
+      windowMs: 15 * 60_000,
+      limit: overrides?.invoiceReminderLimit ?? 10,
+      message: 'Batas pengiriman pengingat tagihan (10 kali per 15 menit) terlampaui.',
       keyByUser: true,
     }),
     materialUpload: createRateLimiter({

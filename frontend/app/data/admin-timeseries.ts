@@ -1,5 +1,6 @@
 import type { AdminInquiryItem } from './assistant-widget.ts'
 import { formatIdr } from './catalog.ts'
+import { resolveInvoiceDueState } from './invoice-paylater.ts'
 import type { OrderRecord } from './orders.ts'
 
 export type AdminChartWindow = '7D' | '30D' | '90D' | 'ALL'
@@ -20,7 +21,7 @@ export interface AdminSplinePoint {
 
 export interface AdminActionQueueItem {
   id: string
-  kind: 'INVOICE_REVIEW' | 'UNREAD_CHAT' | 'PRE_INQUIRY' | 'NEEDS_SCHEDULE'
+  kind: 'INVOICE_REVIEW' | 'INVOICE_DUE' | 'UNREAD_CHAT' | 'PRE_INQUIRY' | 'NEEDS_SCHEDULE'
   title: string
   subtitle: string
   badgeLabel: string
@@ -233,6 +234,19 @@ export function buildAdminActionQueue(
         badgeLabel: 'Invoice',
         to: `/admin/orders/${order.id}`,
         urgency: 'HIGH',
+      })
+    }
+
+    const invDue = resolveInvoiceDueState(order)
+    if (invDue && (invDue.kind === 'OVERDUE' || invDue.kind === 'DUE_TODAY' || invDue.kind === 'DUE_TOMORROW')) {
+      items.push({
+        id: `act-inv-due-${order.id}`,
+        kind: 'INVOICE_DUE',
+        title: `${invDue.badgeLabel} · ${order.brandName}`,
+        subtitle: `Sisa ${formatIdr(order.paymentSummary.remainingIdr)} · ${order.orderCode}`,
+        badgeLabel: invDue.kind === 'OVERDUE' ? 'Overdue' : 'Jatuh Tempo',
+        to: `/admin/orders/${order.id}`,
+        urgency: invDue.kind === 'DUE_TOMORROW' ? 'MEDIUM' : 'HIGH',
       })
     }
 
