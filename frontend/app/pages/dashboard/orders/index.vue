@@ -10,6 +10,7 @@ import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { getAdminStatusBadgeClass } from '~/data/admin-analytics'
 import { DISTRIBUTION_MODE_LABELS, PAYMENT_SCHEME_LABELS, SERVICE_TYPE_LABELS, formatIdr } from '~/data/catalog'
+import { resolveInvoiceDueState } from '~/data/invoice-paylater'
 import { ORDER_DASHBOARD_TABS, computeDashboardMetrics, countOrderUnreadAdmin, filterAndSearchOrders, matchesOrderTab, resolveOrderCardAction, type OrderDashboardFilter, type OrderDashboardTab } from '~/data/order-dashboard'
 import { ORDER_PAYMENT_EXPIRY_HOURS, ORDER_STATUS_LABELS, formatIndonesianFullDateTime, formatRemainingPaymentWindow, formatShortDateTime, formatWitaExpiryTimestamp, resolveEffectivePaymentExpiryIso, type OrderRecord } from '~/data/orders'
 
@@ -59,6 +60,8 @@ function handleQuickPaymentSynced() {
 }
 
 function getOrderExpiryHint(order: OrderRecord): string | null {
+  const due = resolveInvoiceDueState(order, nowMs.value)
+  if (due && 'dueDateLabel' in due) return `Invoice: ${due.badgeLabel} (${due.dueDateLabel})`
   const iso = resolveEffectivePaymentExpiryIso(order)
   if (!iso) return null
   const label = formatWitaExpiryTimestamp(iso)
@@ -66,34 +69,24 @@ function getOrderExpiryHint(order: OrderRecord): string | null {
   return label && rem && !rem.isExpired ? `Batas bayar: ${label} (${rem.label})` : null
 }
 
-async function handleRecreateFromCard(orderId: string) {
+function handleRecreateFromCard(orderId: string) {
   recreateError.value = ''
-  await hydrateCatalogOverrides(true)
-  const res = await recreateDraftFromOrder(orderId, accounts.value, packages.value)
-  if (!res.ok) {
-    recreateError.value = res.error
-    return
-  }
-  await navigateTo('/checkout')
+  void hydrateCatalogOverrides(true).then(async () => {
+    const res = await recreateDraftFromOrder(orderId, accounts.value, packages.value)
+    if (!res.ok) { recreateError.value = res.error; return }
+    await navigateTo('/checkout')
+  })
 }
 
 onMounted(async () => {
   await hydrateAuth()
-  if (!currentCustomer.value) {
-    await navigateTo({ path: '/login', query: { redirect: '/dashboard/orders' } })
-    return
-  }
+  if (!currentCustomer.value) { await navigateTo({ path: '/login', query: { redirect: '/dashboard/orders' } }); return }
   await hydrateOrders(true)
   syncExpiredOrders()
-  expiryTimer = setInterval(() => {
-    nowMs.value = Date.now()
-    syncExpiredOrders()
-  }, 60_000)
+  expiryTimer = setInterval(() => { nowMs.value = Date.now(); syncExpiredOrders() }, 60_000)
 })
 
-onBeforeUnmount(() => {
-  if (expiryTimer) clearInterval(expiryTimer)
-})
+onBeforeUnmount(() => { if (expiryTimer) clearInterval(expiryTimer) })
 </script>
 
 <template>

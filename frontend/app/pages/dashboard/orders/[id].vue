@@ -12,6 +12,7 @@ import { useCustomerAuth } from '~/composables/useCustomerAuth'
 import { useOrderPortal } from '~/composables/useOrderPortal'
 import { getAdminStatusBadgeClass } from '~/data/admin-analytics'
 import { CONTENT_FORMAT_LABELS, DISTRIBUTION_MODE_LABELS, PAYMENT_SCHEME_LABELS, SERVICE_TYPE_LABELS, formatIdr } from '~/data/catalog'
+import { canPayInvoiceOnline, resolveInvoiceDueState } from '~/data/invoice-paylater'
 import { ORDER_PAYMENT_EXPIRY_HOURS, ORDER_STATUS_LABELS, formatRemainingPaymentWindow, formatShortDateTime, formatWitaExpiryTimestamp, resolveEffectivePaymentExpiryIso } from '~/data/orders'
 
 definePageMeta({ middleware: 'auth' })
@@ -37,16 +38,17 @@ const orderRemainingWindow = computed(() => formatRemainingPaymentWindow(orderEx
 const unreadAdminCount = computed(() =>
   order.value ? order.value.messages.filter((m) => m.senderRole === 'ADMIN' && !m.readByCustomer).length : 0,
 )
-const canTriggerPaymentModal = computed(() =>
-  Boolean(
-    order.value &&
-      order.value.status !== 'CANCELLED' &&
-      order.value.status !== 'EXPIRED' &&
-      order.value.paymentSummary.scheme !== 'INVOICE' &&
-      !orderRemainingWindow.value?.isExpired &&
-      order.value.paymentSummary.remainingIdr > 0,
-  ),
-)
+const canTriggerPaymentModal = computed(() => {
+  if (!order.value || order.value.status === 'CANCELLED' || order.value.status === 'EXPIRED') return false
+  if (canPayInvoiceOnline(order.value)) return true
+  return order.value.paymentSummary.scheme !== 'INVOICE' && !orderRemainingWindow.value?.isExpired && order.value.paymentSummary.remainingIdr > 0
+})
+const invoiceDueState = computed(() => (order.value ? resolveInvoiceDueState(order.value, nowMs.value) : null))
+const paymentCtaLabel = computed(() => {
+  if (!order.value) return 'Bayar Sekarang'
+  if (order.value.paymentSummary.scheme === 'INVOICE') return 'Bayar Tagihan Invoice'
+  return order.value.paymentSummary.paidIdr === 0 ? 'Bayar Sekarang' : 'Lunasi Sisa Tagihan'
+})
 const invoiceStatusLabel = computed(() => {
   if (!order.value || order.value.paymentSummary.scheme !== 'INVOICE') return ''
   const s = order.value.paymentSummary.approvalStatus
@@ -189,7 +191,7 @@ async function openUnreadAdminChat() {
                 @click="isPaymentModalOpen = true"
               >
                 <CreditCard class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-                <span>{{ order.paymentSummary.paidIdr === 0 ? 'Bayar Sekarang' : 'Lunasi Sisa Tagihan' }}</span>
+                <span>{{ paymentCtaLabel }}</span>
               </button>
               <button
                 v-else-if="order.status === 'EXPIRED'"
@@ -213,6 +215,7 @@ async function openUnreadAdminChat() {
               {{ order.paymentSummary.companyName }}
               <span v-if="order.paymentSummary.poNumber"> · PO/Ref: {{ order.paymentSummary.poNumber }}</span>
               · Status: <strong class="text-white print:text-[#0b0b0b]">{{ invoiceStatusLabel }}</strong>
+              <span v-if="invoiceDueState && 'badgeLabel' in invoiceDueState" class="font-bold text-[#ff858d] print:text-[#0b0b0b]"> · {{ invoiceDueState.badgeLabel }}</span>
             </span>
           </div>
           <div

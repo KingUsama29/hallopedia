@@ -3,6 +3,14 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { CATALOG_PACKAGES, MEDIA_ACCOUNTS, normalizeNotaDraft } from '../app/data/catalog.ts'
 import {
+  addWitaDaysIso,
+  buildAdminInvoiceWaReminderText,
+  canPayInvoiceOnline,
+  getWitaTodayIsoDate,
+  resolveDefaultInvoiceDueIso,
+  resolveInvoiceDueState,
+} from '../app/data/invoice-paylater.ts'
+import {
   applyOrderCancellation,
   applyPreviewInvoiceAction,
   buildOrderPaymentMilestones,
@@ -1120,4 +1128,37 @@ if (recreatedLegacyVisit.ok) {
 }
 
 console.log('[PASS] Tahap 2C.8 (Batas Bayar 12 Jam, Status EXPIRED, Kebal INVOICE/DP_PAID & Zero-Trust Re-Pricing Buat Ulang Nota) terverifikasi.')
-console.log('\nSEMUA PENGECEKAN PORTAL PELANGGAN (2A + 2B + 2B.1 + 2C + 2C.3 + 2C.5 + 2C.8) LULUS (0 ERROR).')
+
+// 10. Tahap 04E: PayLater Invoice Online (Midtrans Snap) & Klasifikasi Jatuh Tempo WITA (H-3..Overdue)
+if (invoiceTarget.ok) {
+  assert.equal(canPayInvoiceOnline(invoiceTarget.order), false, 'Invoice PENDING_REVIEW belum boleh dibayar online')
+  assert.equal(resolveOrderCardAction(invoiceTarget.order).canQuickPay, false)
+  const todayIso = getWitaTodayIsoDate()
+  assert.equal(resolveDefaultInvoiceDueIso(new Date().toISOString()), addWitaDaysIso(todayIso, 7))
+  const approvedDueTomorrow = applyPreviewInvoiceAction(invoiceTarget.order, 'APPROVE', {
+    dueDateIso: addWitaDaysIso(todayIso, 1),
+  })
+  assert.equal(approvedDueTomorrow.ok, true)
+  if (approvedDueTomorrow.ok) {
+    assert.equal(canPayInvoiceOnline(approvedDueTomorrow.order), true, 'Invoice APPROVED wajib bisa dibayar online via Midtrans Snap')
+    assert.equal(resolveOrderCardAction(approvedDueTomorrow.order).canQuickPay, true)
+    assert.equal(resolveOrderCardAction(approvedDueTomorrow.order).quickPayLabel, 'BAYAR INVOICE')
+    assert.equal(resolveInvoiceDueState(approvedDueTomorrow.order)?.kind, 'DUE_TOMORROW')
+
+    const dueTodayOrder = {
+      ...approvedDueTomorrow.order,
+      paymentSummary: { ...approvedDueTomorrow.order.paymentSummary, invoiceDueAt: todayIso },
+    }
+    assert.equal(resolveInvoiceDueState(dueTodayOrder)?.kind, 'DUE_TODAY')
+    assert.ok(buildAdminInvoiceWaReminderText(dueTodayOrder).includes('HARI INI'))
+
+    const overdueOrder = {
+      ...approvedDueTomorrow.order,
+      paymentSummary: { ...approvedDueTomorrow.order.paymentSummary, invoiceDueAt: addWitaDaysIso(todayIso, -2) },
+    }
+    assert.equal(resolveInvoiceDueState(overdueOrder)?.kind, 'OVERDUE')
+    assert.equal(canPayInvoiceOnline(overdueOrder), true, 'Invoice Overdue wajib tetap terbuka untuk dilunasi via Midtrans Snap')
+  }
+}
+console.log('[PASS] Tahap 04E (PayLater Invoice Online, Default +7 Hari, & Status Jatuh Tempo WITA H-3..Overdue) terverifikasi.')
+console.log('\nSEMUA PENGECEKAN PORTAL PELANGGAN (2A + 2B + 2B.1 + 2C + 2C.3 + 2C.5 + 2C.8 + 04E) LULUS (0 ERROR).')

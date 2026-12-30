@@ -8,6 +8,7 @@ import { formatIdr } from '~/data/catalog'
 import {
   ORDER_PAYMENT_EXPIRY_HOURS,
   PAYMENT_CHANNEL_OPTIONS,
+  formatIndonesianFullDateTime,
   formatWitaExpiryTimestamp,
   resolveEffectivePaymentExpiryIso,
   type OrderRecord,
@@ -79,7 +80,13 @@ const paymentStageLabel = computed(() => {
   if (pay.scheme === 'DP') {
     return pay.paidIdr === 0 ? 'Pembayaran Awal Uang Muka (DP 50%)' : 'Pelunasan Sisa Tagihan DP'
   }
-  return 'Tagihan Invoice'
+  return 'Pelunasan Tagihan Invoice (PayLater)'
+})
+
+const invoiceDueDateLabel = computed(() => {
+  if (!props.order || props.order.paymentSummary.scheme !== 'INVOICE') return null
+  const due = props.order.paymentSummary.invoiceDueAt
+  return due ? formatIndonesianFullDateTime(due) ?? due : null
 })
 
 const paymentExpiryLabel = computed(() => {
@@ -222,7 +229,14 @@ async function handleManualReconcile() {
               {{ order.sourceName }} · {{ order.brandName }}
             </div>
             <div
-              v-if="paymentExpiryLabel"
+              v-if="invoiceDueDateLabel"
+              class="mt-3 flex items-center gap-2 border-t border-white/10 pt-2.5 text-[12px] text-[#e5e5ea]"
+            >
+              <Clock class="h-4 w-4 shrink-0 text-[#ff6b74]" :stroke-width="2" aria-hidden="true" />
+              <span><strong class="text-[#ff6b74]">Jatuh Tempo Invoice:</strong> {{ invoiceDueDateLabel }}</span>
+            </div>
+            <div
+              v-else-if="paymentExpiryLabel"
               class="mt-3 flex items-center gap-2 border-t border-white/10 pt-2.5 text-[12px] text-[#e5e5ea]"
             >
               <Clock class="h-4 w-4 shrink-0 text-[#ff6b74]" :stroke-width="2" aria-hidden="true" />

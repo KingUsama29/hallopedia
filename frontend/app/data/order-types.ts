@@ -61,6 +61,9 @@ export type OrderPaymentSummary =
       poNumber: string
       approvalStatus: 'PENDING_REVIEW' | 'APPROVED' | 'SETTLED'
       invoiceDueAt?: string | null
+      lastChannel?: PaymentChannel | null
+      lastReminderDate?: string | null
+      reminderCount?: number
       paidIdr: number
       remainingIdr: number
       paidAt: string | null

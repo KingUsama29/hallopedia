@@ -156,16 +156,24 @@ export function resolveOrderCardAction(order: OrderRecord): {
     return { primaryLabel: 'LIHAT ARSIP', canQuickPay: false, quickPayLabel: null, canRecreateNota: false }
   }
 
+  const canQuickPayInvoice =
+    order.paymentSummary.scheme === 'INVOICE' &&
+    order.paymentSummary.approvalStatus === 'APPROVED' &&
+    order.paymentSummary.remainingIdr > 0
+
   const canQuickPay =
-    order.paymentSummary.scheme !== 'INVOICE' &&
-    order.paymentSummary.remainingIdr > 0 &&
-    !isOrderPaymentExpired(order)
+    canQuickPayInvoice ||
+    (order.paymentSummary.scheme !== 'INVOICE' &&
+      order.paymentSummary.remainingIdr > 0 &&
+      !isOrderPaymentExpired(order))
 
   const quickPayLabel = !canQuickPay
     ? null
-    : order.paymentSummary.paidIdr === 0
-      ? 'BAYAR SEKARANG'
-      : 'LUNASI SISA DP'
+    : canQuickPayInvoice
+      ? 'BAYAR INVOICE'
+      : order.paymentSummary.paidIdr === 0
+        ? 'BAYAR SEKARANG'
+        : 'LUNASI SISA DP'
 
   if (!order.brief && canSubmitOrderBrief(order)) {
     return { primaryLabel: 'KIRIM BRIEF & MATERI', canQuickPay, quickPayLabel, canRecreateNota: false }
@@ -373,8 +381,8 @@ export function buildOrderPaymentMilestones(order: OrderRecord): OrderPaymentMil
             ? closedDetail
             : approved
               ? pay.invoiceDueAt
-                ? `Jatuh tempo ${formatIndonesianFullDateTime(pay.invoiceDueAt) ?? pay.invoiceDueAt}`
-                : 'Tagihan aktif sesuai termin'
+                ? `Jatuh tempo ${formatIndonesianFullDateTime(pay.invoiceDueAt) ?? pay.invoiceDueAt} · Bayar via Midtrans`
+                : 'Siap dilunasi langsung via Midtrans'
               : 'Menunggu persetujuan Invoice',
       state: closedState ?? (settled ? 'DONE' : approved ? 'ACTIVE' : 'UPCOMING'),
     },

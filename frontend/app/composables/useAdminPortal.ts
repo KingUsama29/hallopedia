@@ -222,6 +222,19 @@ export function useAdminPortal() {
     }
   }
 
+  async function sendOrderInvoiceReminder(orderId: string, note?: string) {
+    try {
+      const res = await apiFetch<OrderRecord>(`/admin/orders/${encodeURIComponent(orderId)}/invoice/reminder`, {
+        method: 'POST',
+        body: note?.trim() ? { note: note.trim() } : {},
+      })
+      upsertOrder(res.data)
+      return { ok: true as const, order: res.data }
+    } catch (error) {
+      return { ok: false as const, error: toAdminErrorMessage(error, 'Gagal mengirim pengingat jatuh tempo Invoice.') }
+    }
+  }
+
   async function rejectOrCancelOrder(orderId: string, reason?: string) {
     const target = getOrderById(orderId)
     const trimmedReason = (reason ?? '').trim()
@@ -375,7 +388,7 @@ export function useAdminPortal() {
     allOrders, isOrdersHydrated, preTransactionInquiries, pendingInquiriesCount,
     totalUnreadCustomerMessages, totalInboxAttentionCount, conversationThreads, globalAnalytics,
     hydrateAdminOrders, fetchAdminOrderById, fetchAdminAnalytics, hydratePreTransactionInquiries,
-    syncExpiredOrders, getOrderById, approveOrderInvoice, settleOrderInvoice, rejectOrCancelOrder,
+    syncExpiredOrders, getOrderById, approveOrderInvoice, settleOrderInvoice, sendOrderInvoiceReminder, rejectOrCancelOrder,
     replyToOrderChat, markOrderCustomerMessagesRead, sendOrderAdminTyping, sendAdminConversationTyping,
     confirmOrderSchedule, markOrderPublished, sendAdminInquiryMessage, markAdminInquiryRead,
     replyAndResolveInquiry, applyAdminRealtimeChatMessage, applyAdminRealtimeChatRead,

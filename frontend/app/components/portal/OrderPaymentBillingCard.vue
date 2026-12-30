@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowRight, Ban, Building2, CheckCircle2, Clock, CreditCard, Printer, ReceiptText, RotateCcw } from '@lucide/vue'
+import { ArrowRight, Ban, CheckCircle2, Clock, CreditCard, Printer, ReceiptText, RotateCcw } from '@lucide/vue'
+import InvoicePayLaterBanner from '~/components/portal/InvoicePayLaterBanner.vue'
 import { useAppToast } from '~/composables/useAppToast'
 import { useCatalogData } from '~/composables/useCatalogData'
 import { useOrderPortal } from '~/composables/useOrderPortal'
@@ -8,7 +9,6 @@ import { PAYMENT_SCHEME_LABELS, formatIdr } from '~/data/catalog'
 import { buildOrderPaymentMilestones, canCancelOrder } from '~/data/order-dashboard'
 import {
   ORDER_PAYMENT_EXPIRY_HOURS,
-  formatIndonesianFullDateTime,
   formatPaymentChannelLabel,
   formatRemainingPaymentWindow,
   formatWitaExpiryTimestamp,
@@ -51,14 +51,7 @@ const isClosedOrder = computed(() => props.order.status === 'CANCELLED' || props
 const expiryIso = computed(() => resolveEffectivePaymentExpiryIso(props.order))
 const expiryTimestampLabel = computed(() => formatWitaExpiryTimestamp(expiryIso.value))
 const remainingWindow = computed(() => formatRemainingPaymentWindow(expiryIso.value, nowMs.value))
-const invoiceSummary = computed(() =>
-  props.order.paymentSummary.scheme === 'INVOICE' ? props.order.paymentSummary : null,
-)
-const invoiceDueDateLabel = computed(() =>
-  invoiceSummary.value?.invoiceDueAt
-    ? formatIndonesianFullDateTime(invoiceSummary.value.invoiceDueAt)
-    : null,
-)
+const lastPaymentChannel = computed(() => props.order.paymentSummary.lastChannel ?? null)
 const canPayMidtrans = computed(
   () =>
     !isClosedOrder.value &&
@@ -172,11 +165,11 @@ async function handleRecreateNota() {
     </div>
 
     <p
-      v-if="order.paymentSummary.scheme !== 'INVOICE' && order.paymentSummary.lastChannel"
+      v-if="lastPaymentChannel"
       class="mt-3 mb-0 inline-flex items-center gap-1.5 text-[12px] text-[#525252]"
     >
       <CreditCard class="h-3.5 w-3.5 text-[#737373]" :stroke-width="2" aria-hidden="true" />
-      <span>Kanal transaksi terakhir: <strong class="text-[#0b0b0b]">{{ formatPaymentChannelLabel(order.paymentSummary.lastChannel) }}</strong></span>
+      <span>Kanal transaksi terakhir: <strong class="text-[#0b0b0b]">{{ formatPaymentChannelLabel(lastPaymentChannel) }}</strong></span>
     </p>
 
     <!-- Batas Bayar 12 Jam -->
@@ -284,38 +277,8 @@ async function handleRecreateNota() {
       </button>
     </div>
 
-    <!-- Panduan Pelunasan Skema Invoice Resmi B2B -->
-    <div
-      v-if="invoiceSummary && !isClosedOrder && invoiceSummary.remainingIdr > 0"
-      class="no-print mt-4 rounded-xl border border-black/10 border-l-4 border-l-[#0b0b0b] bg-[#f4f3ef] p-4 text-[13px]"
-    >
-      <template v-if="invoiceSummary.approvalStatus === 'PENDING_REVIEW'">
-        <div class="inline-flex items-center gap-1.5 font-extrabold text-[#0b0b0b]">
-          <Building2 class="h-4 w-4 text-[#c81e2b]" :stroke-width="2" aria-hidden="true" />
-          <span>Menunggu Verifikasi Invoice Admin Keuangan</span>
-        </div>
-        <p class="mt-1.5 mb-0 text-[13px] leading-[1.6] text-[#404040]">
-          Pengajuan Invoice atas nama <strong class="text-[#0b0b0b]">{{ invoiceSummary.companyName }}</strong> sedang ditinjau tim PT Hallopedia. Setelah disetujui, formulir brief &amp; penjadwalan langsung terbuka.
-        </p>
-      </template>
-
-      <template v-else>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="inline-flex items-center gap-1.5 font-extrabold text-[#0b0b0b]">
-            <Building2 class="h-4 w-4 text-[#047857]" :stroke-width="2" aria-hidden="true" />
-            <span>Cara Pelunasan Invoice Resmi (Transfer Bank · Rp 0 Biaya Gateway)</span>
-          </span>
-          <span v-if="invoiceDueDateLabel" class="rounded-full border border-black/15 bg-white px-3 py-0.5 text-[11px] font-bold text-[#0b0b0b]">
-            Jatuh Tempo: {{ invoiceDueDateLabel }}
-          </span>
-        </div>
-        <ol class="mt-2.5 mb-0 space-y-1.5 pl-5 text-[13px] leading-[1.6] text-[#404040]">
-          <li>Klik <strong class="text-[#0b0b0b]">Cetak Bukti Pesanan</strong> di kanan atas sebagai dokumen tagihan/PO resmi sebesar <strong class="text-[#0b0b0b]">{{ formatIdr(invoiceSummary.remainingIdr) }}</strong>.</li>
-          <li>Lakukan transfer langsung ke rekening bank resmi PT Hallopedia sesuai termin jatuh tempo.</li>
-          <li>Kirimkan bukti transfer melalui panel <strong class="text-[#0b0b0b]">Live Chat Admin</strong> agar Admin Keuangan segera menandai tagihan <strong class="text-[#0b0b0b]">Lunas 100%</strong>.</li>
-        </ol>
-      </template>
-    </div>
+    <!-- Kartu Tagihan Invoice Tempo (PayLater) & Pelunasan Online Midtrans Snap -->
+    <InvoicePayLaterBanner :order="order" :now-ms="nowMs" @open-payment="emit('openPayment')" />
 
     <!-- Pembatalan Aman Order Belum Dibayar -->
     <div v-if="canCancel" class="no-print mt-4 border-t border-black/[0.08] pt-4">

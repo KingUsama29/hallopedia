@@ -3,42 +3,52 @@ import { computed, ref, watch } from 'vue'
 import {
   AlertTriangle,
   Ban,
+  BellRing,
   Building2,
   CalendarClock,
   CheckCircle2,
   CreditCard,
   FileCheck2,
+  Phone,
   ReceiptText,
 } from '@lucide/vue'
-import { getWitaIsoDate } from '~/data/admin-timeseries'
 import { useAppToast } from '~/composables/useAppToast'
+import { buildWhatsappDirectUrl } from '~/data/admin-analytics'
+import { getWitaIsoDate } from '~/data/admin-timeseries'
 import { formatIdr, PAYMENT_SCHEME_LABELS } from '~/data/catalog'
-import { buildOrderPaymentMilestones, canCancelOrder } from '~/data/order-dashboard'
 import {
-  formatIndonesianFullDateTime,
-  formatPaymentChannelLabel,
-  type OrderRecord,
-} from '~/data/orders'
+  addWitaDaysIso,
+  buildAdminInvoiceWaReminderText,
+  resolveDefaultInvoiceDueIso,
+  resolveInvoiceDueState,
+} from '~/data/invoice-paylater'
+import { buildOrderPaymentMilestones, canCancelOrder } from '~/data/order-dashboard'
+import { formatIndonesianFullDateTime, formatPaymentChannelLabel, type OrderRecord } from '~/data/orders'
 
-const props = defineProps<{
-  order: OrderRecord
-}>()
+const props = defineProps<{ order: OrderRecord }>()
 
-const { approveOrderInvoice, settleOrderInvoice, rejectOrCancelOrder } = useAdminPortal()
+const { approveOrderInvoice, settleOrderInvoice, sendOrderInvoiceReminder, rejectOrCancelOrder } = useAdminPortal()
 const { toastSuccess, toastError } = useAppToast()
 
 const todayIso = getWitaIsoDate(Date.now())
-const invoiceDueDate = ref('')
+const invoiceDueDate = ref(resolveDefaultInvoiceDueIso(props.order.createdAt))
 const isCancelConfirmOpen = ref(false)
 const cancelReason = ref('')
 const isSubmitting = ref(false)
 const feedbackStatus = ref('')
 const feedbackError = ref('')
 
+const dueDatePresets = computed(() => [
+  { label: 'Besok (H+1)', value: addWitaDaysIso(todayIso, 1) },
+  { label: '+7 Hari (Default)', value: resolveDefaultInvoiceDueIso(props.order.createdAt) },
+  { label: '+14 Hari', value: addWitaDaysIso(todayIso, 14) },
+  { label: '+30 Hari', value: addWitaDaysIso(todayIso, 30) },
+])
+
 watch(
   () => props.order.id,
   () => {
-    invoiceDueDate.value = ''
+    invoiceDueDate.value = resolveDefaultInvoiceDueIso(props.order.createdAt)
     isCancelConfirmOpen.value = false
     cancelReason.value = ''
     feedbackStatus.value = ''
@@ -51,78 +61,64 @@ const canAdminCancel = computed(() => canCancelOrder(props.order))
 const invoiceSummary = computed(() =>
   props.order.paymentSummary.scheme === 'INVOICE' ? props.order.paymentSummary : null,
 )
-const lastChannelLabel = computed(() =>
-  props.order.paymentSummary.scheme !== 'INVOICE' && props.order.paymentSummary.lastChannel
-    ? formatPaymentChannelLabel(props.order.paymentSummary.lastChannel)
+const invoiceDueState = computed(() => resolveInvoiceDueState(props.order))
+const invoiceWaReminderUrl = computed(() =>
+  invoiceSummary.value && invoiceSummary.value.approvalStatus === 'APPROVED' && invoiceSummary.value.remainingIdr > 0
+    ? buildWhatsappDirectUrl(props.order.customerWhatsapp, buildAdminInvoiceWaReminderText(props.order))
     : null,
 )
-const isClosedOrder = computed(
-  () => props.order.status === 'CANCELLED' || props.order.status === 'EXPIRED',
+const lastChannelLabel = computed(() =>
+  props.order.paymentSummary.lastChannel ? formatPaymentChannelLabel(props.order.paymentSummary.lastChannel) : null,
 )
+const isClosedOrder = computed(() => props.order.status === 'CANCELLED' || props.order.status === 'EXPIRED')
 
-async function handleApproveInvoice() {
+async function runAction(fn: () => Promise<{ ok: true } | { ok: false; error: string }>, onOk: () => string) {
   if (isSubmitting.value) return
   feedbackStatus.value = ''
   feedbackError.value = ''
   isSubmitting.value = true
   try {
-    const res = await approveOrderInvoice(props.order.id, invoiceDueDate.value || null)
-    if (!res.ok) {
-      feedbackError.value = res.error
-      toastError(res.error)
-      return
-    }
-    feedbackStatus.value = invoiceDueDate.value
-      ? `Invoice resmi disetujui dengan jatuh tempo ${formatIndonesianFullDateTime(invoiceDueDate.value)}.`
-      : 'Invoice resmi disetujui. Pelanggan kini dapat melengkapi brief & penjadwalan.'
+    const res = await fn()
+    if (!res.ok) { feedbackError.value = res.error; toastError(res.error); return }
+    feedbackStatus.value = onOk()
     toastSuccess(feedbackStatus.value)
   } finally {
     isSubmitting.value = false
   }
 }
 
-async function handleSettleInvoice() {
-  if (isSubmitting.value) return
-  feedbackStatus.value = ''
-  feedbackError.value = ''
-  isSubmitting.value = true
-  try {
-    const res = await settleOrderInvoice(props.order.id)
-    if (!res.ok) {
-      feedbackError.value = res.error
-      toastError(res.error)
-      return
-    }
-    feedbackStatus.value = 'Pelunasan Invoice dicatat resmi. Status pembayaran kini LUNAS.'
-    toastSuccess(feedbackStatus.value)
-  } finally {
-    isSubmitting.value = false
-  }
-}
+const handleApproveInvoice = () =>
+  runAction(
+    () => approveOrderInvoice(props.order.id, invoiceDueDate.value || null),
+    () =>
+      invoiceDueDate.value
+        ? `Invoice resmi disetujui dengan jatuh tempo ${formatIndonesianFullDateTime(invoiceDueDate.value)}.`
+        : 'Invoice resmi disetujui. Pelanggan kini dapat melengkapi brief & penjadwalan.',
+  )
 
-async function handleRejectOrCancel() {
-  if (isSubmitting.value) return
-  feedbackStatus.value = ''
-  feedbackError.value = ''
-  isSubmitting.value = true
-  try {
-    const res = await rejectOrCancelOrder(props.order.id, cancelReason.value)
-    if (!res.ok) {
-      feedbackError.value = res.error
-      toastError(res.error)
-      return
-    }
-    isCancelConfirmOpen.value = false
-    cancelReason.value = ''
-    feedbackStatus.value =
-      invoiceSummary.value
+const handleSettleInvoice = () =>
+  runAction(
+    () => settleOrderInvoice(props.order.id),
+    () => 'Pelunasan Invoice dicatat resmi. Status pembayaran kini LUNAS.',
+  )
+
+const handleSendInvoiceReminder = () =>
+  runAction(
+    () => sendOrderInvoiceReminder(props.order.id),
+    () => 'Pengingat jatuh tempo terkirim ke Live Chat, Lonceng Notifikasi & Web Push pelanggan.',
+  )
+
+const handleRejectOrCancel = () =>
+  runAction(
+    () => rejectOrCancelOrder(props.order.id, cancelReason.value),
+    () => {
+      isCancelConfirmOpen.value = false
+      cancelReason.value = ''
+      return invoiceSummary.value
         ? 'Pengajuan Invoice ditolak/dibatalkan dan tercatat di jejak audit.'
         : 'Pesanan yang belum dibayar berhasil dibatalkan oleh Admin.'
-    toastSuccess(feedbackStatus.value)
-  } finally {
-    isSubmitting.value = false
-  }
-}
+    },
+  )
 </script>
 
 <template>
@@ -180,13 +176,29 @@ async function handleRejectOrCancel() {
       </div>
     </div>
 
-    <div v-if="invoiceSummary" class="mt-3 flex flex-wrap gap-x-6 gap-y-2 border-b border-[var(--adm-border)] pb-3 text-[12px] text-[var(--adm-text-muted)]">
+    <div v-if="invoiceSummary" class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[var(--adm-border)] pb-3 text-[12px] text-[var(--adm-text-muted)]">
       <div>Instansi: <strong class="text-[var(--adm-text)]">{{ invoiceSummary.companyName || order.brandName }}</strong></div>
       <div>Nomor PO: <strong class="text-[var(--adm-text)]">{{ invoiceSummary.poNumber || 'Tidak dicantumkan' }}</strong></div>
       <div v-if="invoiceSummary.invoiceDueAt" class="inline-flex items-center gap-1">
         <CalendarClock class="h-3.5 w-3.5 text-[var(--adm-accent-text)]" :stroke-width="2" aria-hidden="true" />
         <span>Jatuh Tempo: <strong class="text-[var(--adm-text)]">{{ formatIndonesianFullDateTime(invoiceSummary.invoiceDueAt) }}</strong></span>
       </div>
+      <span
+        v-if="invoiceDueState && 'badgeLabel' in invoiceDueState"
+        class="rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold uppercase"
+        :class="
+          invoiceDueState.kind === 'OVERDUE' || invoiceDueState.kind === 'DUE_TODAY'
+            ? 'adm-badge-crimson'
+            : invoiceDueState.kind === 'DUE_TOMORROW' || invoiceDueState.kind === 'DUE_SOON'
+              ? 'adm-badge-amber'
+              : 'adm-badge-neutral'
+        "
+      >
+        {{ invoiceDueState.badgeLabel }}
+      </span>
+      <span v-if="(invoiceSummary.reminderCount ?? 0) > 0" class="text-[11px] font-semibold tabular-nums">
+        Pengingat terkirim: {{ invoiceSummary.reminderCount }}x
+      </span>
     </div>
 
     <div class="mt-4 grid gap-2.5 sm:grid-cols-2">
@@ -247,41 +259,79 @@ async function handleRejectOrCancel() {
       <form
         v-if="invoiceSummary && invoiceSummary.approvalStatus === 'PENDING_REVIEW'"
         novalidate
-        class="flex flex-wrap items-end gap-3"
+        class="space-y-3"
         @submit.prevent="handleApproveInvoice"
       >
-        <div class="w-full sm:w-auto">
-          <label for="admin-invoice-due-date" class="mb-1 block text-[10px] font-bold tracking-[1.1px] text-[var(--adm-text-muted)] uppercase">
-            Tanggal Jatuh Tempo Invoice (Opsional)
-          </label>
-          <input
-            id="admin-invoice-due-date"
-            v-model="invoiceDueDate"
-            type="date"
-            :min="todayIso"
-            class="min-h-[44px] w-full rounded-xl border border-[var(--adm-border-strong)] bg-[var(--adm-surface-muted)] px-3 text-[13px] text-[var(--adm-text)] focus:border-[#ed3541] focus:bg-[var(--adm-surface)] focus:outline-none sm:w-[220px]"
-          />
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="preset in dueDatePresets"
+            :key="preset.label"
+            type="button"
+            class="min-h-[34px] cursor-pointer rounded-full border px-3 text-[10px] font-bold transition-colors max-lg:min-h-[44px]"
+            :class="invoiceDueDate === preset.value ? 'border-transparent bg-[var(--adm-pill-active-bg)] text-[var(--adm-pill-active-text)]' : 'border-[var(--adm-border)] bg-[var(--adm-surface-muted)] text-[var(--adm-text)] hover:border-[var(--adm-border-strong)]'"
+            @click="invoiceDueDate = preset.value"
+          >
+            {{ preset.label }}
+          </button>
         </div>
-        <button
-          type="submit"
-          :disabled="isSubmitting"
-          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[11px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-wait disabled:opacity-60"
-        >
-          <FileCheck2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-          <span>{{ isSubmitting ? 'Menyimpan...' : 'Setujui Invoice & Buka Brief' }}</span>
-        </button>
+        <div class="flex flex-wrap items-end gap-3">
+          <div class="w-full sm:w-auto">
+            <label for="admin-invoice-due-date" class="mb-1 block text-[10px] font-bold tracking-[1.1px] text-[var(--adm-text-muted)] uppercase">
+              Tanggal Jatuh Tempo Invoice (Default +7 Hari)
+            </label>
+            <input
+              id="admin-invoice-due-date"
+              v-model="invoiceDueDate"
+              type="date"
+              :min="todayIso"
+              class="min-h-[44px] w-full rounded-xl border border-[var(--adm-border-strong)] bg-[var(--adm-surface-muted)] px-3 text-[13px] text-[var(--adm-text)] focus:border-[#ed3541] focus:bg-[var(--adm-surface)] focus:outline-none sm:w-[220px]"
+            />
+          </div>
+          <button
+            type="submit"
+            :disabled="isSubmitting"
+            class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-5 text-[11px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-wait disabled:opacity-60"
+          >
+            <FileCheck2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+            <span>{{ isSubmitting ? 'Menyimpan...' : 'Setujui Invoice & Buka Brief' }}</span>
+          </button>
+        </div>
       </form>
 
-      <div v-else-if="invoiceSummary && invoiceSummary.remainingIdr > 0">
-        <button
-          type="button"
-          :disabled="isSubmitting"
-          class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--adm-pill-active-bg)] px-5 text-[11px] font-extrabold text-[var(--adm-pill-active-text)] transition-colors hover:bg-emerald-800 hover:text-white disabled:cursor-wait disabled:opacity-60"
-          @click="handleSettleInvoice"
-        >
-          <CheckCircle2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
-          <span>{{ isSubmitting ? 'Memproses...' : `Tandai Invoice Lunas (${formatIdr(invoiceSummary.remainingIdr)})` }}</span>
-        </button>
+      <div v-else-if="invoiceSummary && invoiceSummary.remainingIdr > 0" class="space-y-2.5">
+        <p class="m-0 text-[12px] text-[var(--adm-text-muted)]">
+          Pelanggan dapat melunasi langsung via Midtrans Snap. Sistem otomatis mengirim pengingat harian mulai H-3 hingga lunas; gunakan tombol di bawah untuk pengingat manual atau konfirmasi transfer bendahara.
+        </p>
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            :disabled="isSubmitting"
+            class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[#c81e2b] px-4 text-[11px] font-extrabold text-white transition-colors hover:bg-[#ed3541] disabled:cursor-wait disabled:opacity-60"
+            @click="handleSendInvoiceReminder"
+          >
+            <BellRing class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+            <span>{{ isSubmitting ? 'Mengirim...' : 'Kirim Pengingat Sistem' }}</span>
+          </button>
+          <a
+            v-if="invoiceWaReminderUrl"
+            :href="invoiceWaReminderUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--adm-border-strong)] bg-[var(--adm-surface-muted)] px-4 text-[11px] font-bold text-[var(--adm-text)] no-underline transition-colors hover:bg-[var(--adm-pill-active-bg)] hover:text-[var(--adm-pill-active-text)]"
+          >
+            <Phone class="h-3.5 w-3.5" :stroke-width="2" aria-hidden="true" />
+            <span>Ingatkan via WA</span>
+          </a>
+          <button
+            type="button"
+            :disabled="isSubmitting"
+            class="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--adm-pill-active-bg)] px-4 text-[11px] font-extrabold text-[var(--adm-pill-active-text)] transition-colors hover:bg-emerald-800 hover:text-white disabled:cursor-wait disabled:opacity-60"
+            @click="handleSettleInvoice"
+          >
+            <CheckCircle2 class="h-4 w-4" :stroke-width="2" aria-hidden="true" />
+            <span>{{ isSubmitting ? 'Memproses...' : `Konfirmasi Lunas Manual (${formatIdr(invoiceSummary.remainingIdr)})` }}</span>
+          </button>
+        </div>
       </div>
 
       <div v-if="canAdminCancel">
